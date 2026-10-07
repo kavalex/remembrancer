@@ -1,0 +1,476 @@
+# DECISIONS.md — Remembrancer
+
+Реестр ключевых технических решений. Каждое решение имеет идентификатор `D-XXX`, используемый как краткая ссылка в других документах.
+
+**Статус записей:**
+- Актуальное — действует.
+- Заменённое — помечено «заменяет D-YYY»; описание сохранено кратко.
+- Отменённое — помечено «отменено в D-XXX».
+
+**Правило ссылок.** Этот документ — источник истины для нормативных решений. Downstream-документы ссылаются на `D-*`, а не пересказывают решения. При конфликте с любым другим документом приоритет у `DECISIONS.md` (кроме терминов — приоритет у `GLOSSARY.md`).
+
+---
+
+## 1. Технический фундамент
+
+### D-A1. Java 25 + Spring Boot 4.x
+- Java 25 несовместим со Spring Boot 3.x — используем 4.x.
+- Достаточно **OpenJDK 25**; GraalVM не используется (D-GRAALVM-OPTIONAL).
+
+### D-A2. Формулировка jpackage
+- «Не требует отдельно установленной JVM» (JRE включён), а не «без JVM».
+
+### D-A3. Промпты в workspace/prompts/
+- Вынесены из resources в `workspace/prompts/<task>.md`.
+- Правятся без пересборки. Создаются при первом запуске из шаблонов.
+
+### D-A4. Docker не требуется
+- Ни для одной функции.
+
+### D-A5. Упаковка в три платформы
+- `.deb`, `.dmg`, `.exe` — в отдельной фазе (см. D-PHASE-RESTRUCTURE).
+
+### D-A6. Смена LLM-провайдера — одной настройкой
+- `remembrancer.llm.provider: ollama | openai | anthropic`.
+- Без перекомпиляции, без смены стартера Spring AI.
+- Облачные провайдеры используются только для генерации текста; эмбеддинги всегда локальные (D-EMBEDDINGS-LOCAL-ONLY).
+
+---
+
+## 2. Хранение и схема
+
+### D-ALL-IN-SQLITE. Все данные в SQLite
+- Все структурированные и курируемые данные — в `remembrancer.db`.
+- Файлами остаются только архивы (ZIP), промпты, generated, логи.
+- Добавлены таблицы: `soul`, `user_profile`, `topics`, `knowledge`, `artifacts`, `calendar_events`, `pending_briefs`, `reflection_runs`, `soul_proposals`.
+- Экспорт/импорт markdown — опциональные команды, не автоматическая синхронизация.
+- **Заменяет:** D-B4 (две версии схемы), D-B6 (имя файла артефакта), D-B7 (путь L3-overview), D-B9 (файловые миграции), D-C4 (frontmatter для саммари), D-E12 (порядок миграции SQLite → файлы).
+- **Адаптирует:** D-B8 (шаблоны категории `self` в БД), D-C1 (enum без директорий), D-F5 (инициализация в БД), D-F6 (душа в БД), D-NO-VERIFIED-AT (поле в БД), D-B10 (resolutions в БД), D-E4 (proposals в БД).
+
+### D-B1. chat_memory без tool-calls
+- Только реплики. Tool-calls и thinking живут в памяти активной сессии.
+- При крахе контекст неполный — приемлемо.
+
+### D-B2. Очистка chat_memory
+- При `/end` (после архивации) и при `/new`.
+
+### D-B3. Маппинг chat_memory ↔ session_id
+- `conversationId = session_id` (`session-<hex>`).
+
+### D-B5. session_id для L3
+- Nullable; L3 создаётся без сессии.
+
+### D-B10. resolutions в reflection_runs
+- `reflection_runs.resolutions`: `{resolution_id, summary_a, summary_b, action, resolved_at}`.
+- `action`: `accept_new` | `keep_old` | `deferred`.
+- **Семантика обновления** — см. D-RESOLUTIONS-UPDATE.
+
+### D-B11. messages.json без schema_version
+- Версия — в `metadata.json`.
+
+### D-FLYWAY-CHAT-MEMORY. Flyway для chat_memory
+- **Все таблицы, включая `chat_memory`, создаются Flyway.**
+- Spring AI — `initialize-schema=never`.
+
+### D-CHAT-MEMORY-SCHEMA-LOCK. Фиксация схемы chat_memory
+- **Причина:** схема `chat_memory` зависит от версии Spring AI. При её обновлении возможна несовместимость.
+- **Правило:** точная версия Spring AI фиксируется в `gradle/libs.versions.toml`.
+- **Проверка:** интеграционный тест — Flyway создаёт `chat_memory`, `JdbcChatMemoryRepository` успешно пишет и читает. Тест входит в pre-flight-сборку.
+- **При обновлении Spring AI:** обязательная проверка миграций `chat_memory` до мёржа.
+
+### D-VEC-EMBEDDINGS-ONE-TABLE. Одна таблица vec_embeddings
+- `vec0` с metadata columns `+scope`, `+entity_id`, `+model`, `+updated_at`.
+- `scope`: `summary` | `knowledge` | `artifact`.
+
+### D-VEC-UNIQUE-LOGICAL-KEY. Логический ключ vec_embeddings
+- **Причина:** `vec0` не поддерживает `UNIQUE` и `ALTER`. Без явного правила возможны дубликаты при повторной индексации.
+- **Правило:** логический ключ `(scope, entity_id)` — уникален. Перед `INSERT` выполняется `DELETE FROM vec_embeddings WHERE scope=? AND entity_id=?`.
+- Операция — в той же транзакции, что и запись сущности.
+
+### D-EMBEDDINGS-LOCAL-ONLY. Эмбеддинги только локальные
+- **Причина:** фиксированная размерность `float[768]` в `vec_embeddings`; смена размерности ломает `vec0` и требует DROP/CREATE/re-embed (D-VEC0-ALTER-DESTRUCTIVE). Облачные эмбеддинги (`text-embedding-3-small`, 1536) несовместимы без миграции.
+- **Правило:** модель эмбеддингов — всегда `nomic-embed-text` (768 измерений), независимо от `remembrancer.llm.provider`.
+- **Заменяет:** подразумевавшуюся ранее возможность облачных эмбеддингов.
+- **Следствие:** реестр моделей (`ARCHITECTURE §18`) не содержит облачных эмбеддингов.
+
+### D-SQLITE-VEC-EXTENSION. sqlite-vec setup
+- Загрузка через `enableLoadExtension(true)` + `load_extension("vec0")`.
+- Native-библиотеки в `app/native/`.
+
+### D-VEC0-ALTER-DESTRUCTIVE. vec0 не поддерживает ALTER
+- Изменение схемы — только через `DROP`/`CREATE`/re-embed.
+- Выполняется только при явной смене модели эмбеддингов в конфигурации.
+
+### D-CONCURRENCY. Конкурентность SQLite
+- Writer-pool: `maximumPoolSize=1`. Read-pool: 4–8.
+- `journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`.
+- Все записи проходят через `ConcurrencyGuard`.
+- Retry-операции не блокируют UI, но сериализуют запись через writer-pool.
+- **UI-блокировка** — см. D-REFLECTION-NON-BLOCKING-UI.
+
+### D-REFLECTION-NON-BLOCKING-UI. Рефлексия не блокирует UI
+- **Причина:** рефлексия может идти 10–20 минут. Полная блокировка UI через `OverlayBlocker` неприемлема для дневного ручного `/reflect`.
+- **Правило:** `OverlayBlocker` применяется только при `processing.step ∈ {archive, summarize, persist}`.
+- Операции `reflect-L1`, `reflect-L2`, `reflect-L3`, `reflect-user`, `reflect-soul`, `reflect-knowledge` отображаются в **статус-баре** с прогрессом; UI остаётся доступным.
+- Во время рефлексии разрешены чтение и правки; запись в `summaries`/`knowledge`/`soul`/`user_profile` временно сериализуется через writer-pool.
+- **Уточняет:** D-CONCURRENCY в части UI-блокировки.
+
+### D-SESSION-WITHOUT-MESSAGES. Сессия без реплик
+- Закрывается с `ended_at`, `end_reason`, `message_count=0`; архив не создаётся.
+
+### D-SESSION-ACTIVE-NULLABLE. Активная сессия — nullable end_reason
+- **Причина:** активная сессия имеет `ended_at IS NULL`; `end_reason NOT NULL` несовместим с этим состоянием.
+- **Правило:** `sessions.end_reason` — nullable. `CHECK ((ended_at IS NULL) = (end_reason IS NULL))`.
+- Активная сессия: `ended_at IS NULL` и `end_reason IS NULL`.
+- Значения при завершении: `user_command` | `timeout` | `crash` | `shutdown`.
+- **Инвариант:** см. `INVARIANTS.md §2`.
+
+### D-COMMIT-HASH-NULLABLE. commit_hash может быть NULL
+- **Причина:** проект может не находиться в git-репозитории.
+- **Правило:** `knowledge.commit_hash` — nullable. Вне git — NULL.
+- **Следствие:** `self_stale[]` пуст, не считается сбоем рефлексии. `KnowledgeInitializer` вне git создаёт знания без `commit_hash`.
+
+### D-CALENDAR-VALIDATION. Валидация календарных событий
+- **Причина:** бессмысленные комбинации (`repeat_until < start`) не должны попадать в БД.
+- **Правило:** при создании/редактировании события — валидация: `repeat_until ≥ start`, если `repeat_until` задан. Нарушение → ERROR в UI, запись не создаётся.
+- **Также:** при `end < start` (если задан) — ERROR.
+
+---
+
+## 3. Retrieval и LLM
+
+### D-D1. getProfile как @Tool
+- Добавлен в `RetrievalService`.
+
+### D-D4. @Tool-наборы по задачам
+- `dialog` — полный; `summarize`, `greeting-router`, `reflection-*`, `user-reflection`, `soul-reflection` — без `@Tool`.
+
+### D-D5. searchMemory scope и ranking
+- `searchMemory(query)`, `searchTopicMemory(topic, query)`.
+- RRF — только для саммари (FTS5 + vector). Знания/артефакты — cosine.
+- Merge: knowledge > summary > artifact.
+
+### D-C6. Термин router
+- Единственный «router» — `greeting-router`.
+
+### D-DIALOG-NO-QUEUE. Диалог не ставится в очередь
+- **Причина:** реплики диалога — интерактивная операция; отложенный повтор не имеет смысла без пользователя. Ранее в `ARCHITECTURE §23` упоминалось «операция в очередь» для сбоя LLM — противоречило `WF-1`.
+- **Правило:** при сбое LLM во время диалога — ERROR в UI. Реплика пользователя сохраняется в `messages`, ответ не ставится в `pending_operations`.
+- Тип `dialog` в `pending_operations` не вводится.
+- **Заменяет:** формулировку `ARCHITECTURE §23` «LLM недоступна во время сессии → операция в очередь».
+
+---
+
+## 4. Workflows
+
+### D-E1. Приветствие vs бриф
+- Есть необработанный бриф (`deferred=0`) → показываем бриф.
+- Иначе — приветствие.
+
+### D-E3. superseded_by для on_clarification
+- Хранить только актуальный вариант. Вытесненные удаляются при разрешении конфликта.
+
+### D-E4. История души
+- Не хранится. Только `version` и `applied_at` в `soul_proposals`.
+
+### D-E5. Отложенные брифы
+- Доступ через `/brief`; новая рефлексия добавляет новый бриф, не перезаписывает.
+
+### D-E6/E14. Догоняющие напоминания
+- При старте пересчитываются; пропущенные за 24 часа — одним сообщением.
+
+### D-E7. L3 supersession
+- Новый L3 — `UPDATE summaries` (одна запись на тему, `level='L3'`).
+- Формат `l3_history` — см. D-L3-REVISION-HISTORY (не `old_id → new_id`).
+
+### D-L3-REVISION-HISTORY. Ревизии L3 и формат l3_history
+- **Причина:** при `UPDATE` `summary_id` не меняется, значит `old_id → new_id` бессмысленно. Нужна модель версионирования.
+- **Правило:**
+  - `summaries.revision INTEGER NOT NULL DEFAULT 1` — инкрементируется при каждом UPDATE L3 (и при правке через UI-редактор).
+  - `summaries.content_hash TEXT` — хэш содержимого (SHA-256), для проверки изменений.
+  - `reflection_runs.l3_history` хранит массив `{topic_id, revision, updated_at, content_hash}`.
+- **Идемпотентность:** если `content_hash` не изменился — ревизия не инкрементируется, в `l3_history` запись не добавляется.
+- **Заменяет:** формат `old_id → new_id` из предыдущей версии D-E7 и `D-L3-HISTORY-LOCATION` в части содержимого.
+
+### D-L3-HISTORY-LOCATION. Расположение l3_history
+- Массив внутри `reflection_runs`, не отдельная сущность.
+- **Содержимое** — по D-L3-REVISION-HISTORY.
+
+### D-E8. Attempts и backoff
+- `attempts` с 1; backoff 1 мин → 5 → 15 → 1 час; `failed` после 4.
+
+### D-E9. External: cwd, env, лимит
+- cwd — параметр, дефолт `workspace/`. env — whitelist (`PATH`, `HOME`, `LANG`). stdout — 1 МБ с усечением.
+
+### D-E11. WF-8 точка продолжения
+- Идемпотентность: архив есть → пропустить архивацию; саммари есть → пропустить суммаризацию.
+
+### D-C5. Термин «напоминание»
+- Reminder — уведомление о событии календаря за N минут/часов/дней до начала.
+
+### D-RESOLUTIONS-UPDATE. resolutions обновляется через UPDATE
+- **Причина:** `reflection_runs` создаётся в WF-3, но решения по конфликтам приходят в WF-5. Отдельная таблица для `resolutions` не вводится (в MVP).
+- **Правило:** WF-3 создаёт `reflection_runs` с `resolutions='[]'`. WF-5 добавляет решение через `ReflectionRunRepository.addResolution(run_id, resolution)`, что выполняет `UPDATE reflection_runs SET resolutions = ...`.
+- **Расширяет:** D-B10.
+
+---
+
+## 5. Терминология и категории
+
+### D-C1. Категории знаний
+- Enum: `self`, `tool`, `repo`, `general`. Поле в таблице `knowledge`.
+
+### D-C2. session-g7h8i9
+- Заменён на `session-a1b2c3` / `session-d4e5f6`.
+
+### D-C3. Термины в GLOSSARY
+- Включены: `System One`, `Noul`, `Choice`, `Score`, `Whisper`, `Voices`, `STT`, `TTS`, `Push-to-talk`, `Result-marker`, `ImageMessage`, `SSRF`, `Promotion артефакта`, `Web Search`, `URL Fetch`, `Ralph loop`, `opencode`, `pi`, `Greeting-router`, `Reminder`.
+- Не включать: `Jev`, `Laya`, `GraalJS`, `Mermaid`, `Batik`, `pandoc`.
+- **Дополнение:** термины `FileAccessValidator`, `INVARIANTS`, `l3_history`, `revision` включены в GLOSSARY (см. текущую версию).
+
+---
+
+## 6. Приоритеты и фазы
+
+### D-F1. REQUIREMENTS §5 перерабатывается
+- Всё, что входит в DoD — Must или Should.
+
+### D-F4. rebuildIndex разделён
+- Phase 4: агрегаты UI + FTS5. Phase 5: плюс оглавление знаний.
+
+### D-F5. Инициализация vs обновление категории self
+- Первый старт: полная инициализация из шаблонов.
+- Последующие: только проверка существования.
+- Обновление — только через `/knowledge refresh self` или `reflect-knowledge`.
+
+### D-F6. Душа init в pre-flight
+- Создаётся дефолтная запись в таблице `soul`, если нет.
+
+### D-F7. Web Search — чисто Java
+- `WebSearchService` + `@Tool webSearch`. MCP не используется.
+
+### D-F8. L2 обязательна
+- L1, L2, L3 в DoD.
+
+### D-G1. Команды души
+- `/soul apply <id>`, `/soul reject <id>`.
+- **`/soul edit` не вводится** — см. D-SOUL-EDIT-COMMAND.
+
+### D-SOUL-EDIT-COMMAND. Редактирование души — через `/edit soul`
+- **Причина:** единая точка входа для всех сущностей (`/edit <entity> <id>`) лучше, чем отдельная команда для души.
+- **Правило:** ручная правка души — `/edit soul` или кнопка «Редактировать» в `SoulView`. Открывается `MarkdownEditorDialog`, сохранение — через `EditService`.
+- **Заменяет:** упоминание `/soul edit` в WF-15 и `D-G1`.
+
+### D-G2. Рефлексия о пользователе
+- `/reflect` — полный цикл; `/reflect user` — только reflect-user.
+
+### D-G3. /logs
+- Открывает `workspace/logs/external/` в системном менеджере.
+
+### D-G4. Привязка команд к фазам
+- `/pending`, `/retry`, `/cancel` — Phase 6.
+- `/help` — Phase 0.
+- `/brief` — Phase 7.
+
+### D-G5. /reindex
+- Phase 4: агрегаты UI + FTS5. Phase 5: плюс оглавление знаний.
+
+---
+
+## 7. Ralph loop артефакты
+
+### D-H1. ralph/* — структура
+- `ralph/PROMPT.md`, `STATE.md`, `BLOCKED.md`, `DECISIONS.md` (лог отклонений от плана).
+
+### D-H2. Число шагов
+- Только в `INDEX.md`. В PROMPT не хардкодить.
+
+### D-H4. Обязательность шагов
+- Колонка «Обязательность» в `INDEX.md`. Опциональные — если не блокируют; отложенные — не выполнять.
+
+### D-H5. STATE.md формат
+- `STATUS: pending | in_progress | done | blocked`.
+
+### D-H6. Один шаг за итерацию
+- Один успешный шаг = одна итерация. Переход — внутри той же итерации.
+
+---
+
+## 8. Fail-fast и обработка сбоев
+
+### D-FAIL-FAST. Принцип проекта
+- Функциональные сбои → ERROR + сообщение в UI. Fallback не используется.
+- WARN — только для ресурсов (RAM, диск).
+
+### D-NO-FALLBACK-REFLECTION. Рефлексия падает явно
+- NLI, LLM или GLiNER2.5-Decide недоступны → вся рефлексия падает.
+- Бриф содержит `failed_reason`. Пользователь исправляет и запускает `/reflect` вручную.
+
+### D-NLI-NOT-CRITICAL. NLI — условная проверка
+- **Статус: заменено в D-NLI-CRITICAL-IF-REFLECTION.**
+- Ранее: NLI не критична в pre-flight, проверяется только если сконфигурирована.
+- Причина замены: рефлексия входит в MVP (D-F8), без NLI она падает. «Условность» создавала риск запуска без NLI с гарантированным падением ночью.
+
+### D-NLI-CRITICAL-IF-REFLECTION. NLI критична при включённой рефлексии
+- **Правило:**
+  - Если `remembrancer.reflection.enabled=true` (default) — NLI критична в pre-flight, проверяется обязательно.
+  - Если `remembrancer.reflection.enabled=false` — NLI не проверяется.
+- **Критичные проверки pre-flight:** LLM, модели, workspace, SQLite, `sqlite-vec`, GLiNER2.5-Decide, **NLI (при reflection.enabled=true)**.
+- **Заменяет:** D-NLI-NOT-CRITICAL.
+
+### D-NO-TMP. Убрать .jsonl.tmp
+- Реплики — только в `messages` (SQLite), транзакционно.
+- Crash: `sessions.ended_at IS NULL` → `end_reason=crash`, архивация, суммаризация.
+
+### D-NO-VERIFIED-AT. Убрать verified_at
+- Остаётся только `review_after` (поле в таблице `knowledge`).
+
+### D-ERROR-NOT-WARN. Функциональные сбои → ERROR
+- Ошибки чтения, `rebuildIndex`, инициализации БД, записи — ERROR + UI.
+- WARN — только для ресурсов и устаревших знаний.
+
+### D-HTTP-KNOWLEDGE-FAILURE-MODES. Три режима HTTP
+- 404 → `needs_review=1`. 5xx/сеть → ERROR в лог, пометку не ставить.
+
+---
+
+## 9. Замены рискованных зависимостей
+
+### D-MERMAID-REPLACED. Mermaid → PlantUML + JFreeChart
+- Удалены: Mermaid, GraalJS, `mermaid.min.js`, Batik, DOM-полифил.
+- PlantUML — диаграммы; JFreeChart — графики.
+- Два режима сбоя: инфраструктурный → ERROR в UI; per-diagram → код-блок с пометкой.
+
+### D-PLANTUML-ELK. ELK вместо Graphviz
+- ELK встроен в `plantuml.jar` с V1.2024.6.
+- Поддерживаемые типы: sequence, activity, gantt, mindmap.
+- Class/component — с пометкой о возможных артефактах.
+- **Spike:** проверить факт встроенности ELK в выбранной версии до Phase 17.
+
+### D-LAYA-REPLACED. Laya/Jev → GLiNER2.5-Decide + Spring AI + LLM + правила
+- Удалены: `laya-java`, Jev, TAMEV, IntentGuard.
+- 10 точек: GLiNER2.5-Decide (3), Spring AI advisors (2), основная LLM (3), правила (2).
+
+### D-GLINER-ONNX-SETUP. GLiNER2.5-Decide setup
+- ONNX Runtime Java API; ONNX-модель `onnx-community/GLiNER2.5-Decide-ONNX`.
+- Tokenizer: DeBERTa-v3.
+- `DecisionService`: `choose`, `score`, `noul`. Загрузка при старте (~1.5 ГБ RAM).
+- Latency ~167 мс на CPU.
+- **Spike (Phase 0/3):** подтвердить наличие модели, лицензию Apache-2.0, работоспособность DeBERTa-v3 tokenizer на Java, реальную latency.
+
+### D-GLINER-PARALLEL-GUARDRAILS. Guardrails параллельно генерации
+- Input guardrails — параллельно с генерацией ответа LLM. `deny` прерывает генерацию.
+
+### D-DECISION-SCOPE. Распределение decision-точек
+- **GLiNER2.5-Decide:** greeting-router, input guardrails, confidence gating.
+- **Spring AI встроенные:** gate tool calls, tool selection.
+- **Основная LLM:** judge, RAG post-processor, model router.
+- **Правила:** queue prioritization, reflection check.
+
+### D-TOOL-SELECTION-SPRING-AI. Tool selection через Spring AI
+- `ToolSearchToolCallingAdvisor`. Экономия токенов 34–64%.
+
+### D-SSRF-SPRING-AI. SSRF → Spring AI MediaFetcher
+- Самописный `SsrfFilter` удалён. Используется `MediaFetcher` с `SsrfSafeDnsResolver`.
+- **Область применения:** только HTTP/URL. Для локальных путей — см. D-LOCAL-PATH-VALIDATOR.
+
+### D-LOCAL-PATH-VALIDATOR. FileAccessValidator для локальных путей
+- **Причина:** `MediaFetcher` (D-SSRF-SPRING-AI) предназначен для HTTP/SSRF, а не для проверки локальных файлов. В предыдущей версии он ошибочно применялся к path из result-marker.
+- **Правило:**
+  - `ResultMarkerParser`: если path — URL → `MediaFetcher`; если локальный файл → `FileAccessValidator`.
+  - `FileAccessValidator` — общий компонент для `@Tool showImage` и result-marker.
+  - Проверки: whitelist директорий (`workspace/`, `~/Downloads/`, `/tmp/`), whitelist расширений (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`), лимит 10 МБ.
+- **Заменяет:** применение `MediaFetcher` к локальным путям в `ARCHITECTURE §15`, `WF-16`, `GLOSSARY` (Result-marker).
+
+### D-GRAALVM-OPTIONAL. GraalVM не используется
+- Достаточно OpenJDK 25.
+
+### D-MERMAID-REPLACED-ADDENDUM. Стек после замен
+- **Добавлено:** PlantUML, JFreeChart (+ JFreeSVG для SVG), GLiNER2.5-Decide (ONNX).
+- **Удалено:** GraalJS, `mermaid.min.js`, Batik, DOM-полифил, `laya-java`, Jev API, TAMEV, IntentGuard.
+- **В Spring AI:** `ToolSearchToolCallingAdvisor`, `ToolCallingAdvisor`, `ToolExecutionEligibilityChecker`, `MediaFetcher`.
+
+---
+
+## 10. Результаты спайков
+
+### D-UI-EDITOR. Редактор через UI
+- `MarkdownEditorDialog` (RichTextFX + flexmark-java + WebView).
+- Сохранение через `EditService` в одной транзакции.
+- Пересчёт эмбеддинга для знаний/артефактов.
+- **Область применения:** душа, профиль, знания, артефакты, **саммари (включая L3)** — см. D-EDIT-SERVICE-SUMMARY.
+- Экспорт/импорт markdown — опционально.
+
+### D-EDIT-SERVICE-SUMMARY. EditService покрывает саммари
+- **Причина:** `FR-M-04` требует правку саммари через UI-редактор, но `EditService` ранее покрывал только душу, профиль, знания и артефакты. Противоречие.
+- **Правило:** `EditService.save(Summary, id, content)`:
+  - L1/L2: `UPDATE summaries.content` без изменения статуса.
+  - L3: `UPDATE summaries.content`, `revision++`, `content_hash=sha256(content)`, запись в `l3_history`.
+  - Пересчёт эмбеддинга — в той же транзакции.
+- **Расширяет:** D-UI-EDITOR.
+- **Согласуется:** D-L3-REVISION-HISTORY.
+
+### D-WHISPER-JPACKAGE. Whisper JNI в jpackage
+- Native-библиотеки извлекаются из JAR при сборке, упаковываются в `app/native/`.
+- Загрузка через `System.load()` (или `-Djna.library.path`).
+- `whisper-jni` как `runtimeOnly`, не shaded.
+- **Spike:** подтвердить работу на Java 25 (совместимость не гарантирована a priori).
+
+### D-PHASE-RESTRUCTURE. Реструктуризация фаз
+- Phase 10 разделена на: L2, Web Search + URL Fetch, Миграции, jpackage, UI-полировка.
+- Крупные шаги разбиты (03-02, 05-04, 05-07, 07-03, 07-06, 07-08, 10-03, 10-04, 14-01, 16-01).
+- GLiNER guardrails перенесены в Phase 3 (из Phase 15).
+- Порядок 04-04 и 04-06 изменён (vector index → search).
+- Удалены: `02-01-frontmatter.md`, `01-06-retrieval-tools.md`.
+- Итог: Phase 0–20, 107 шагов.
+
+### D-VOICE-INDICATORS-ORDER. Порядок индикаторов голоса
+- Слушаю → Распознаю → Думаю → Говорю.
+
+### D-FULL-NL-MAPPING. Полный маппинг NL-команд
+- Полная таблица «команда → @Tool» для всех команд из README.
+- Phase 20 разбит на 4 группы.
+- **Уточнение:** `FR-D-12` ссылается на Phase 20 (не Phase 16).
+
+### D-SPIKE-EXTERNAL-DEPS. Spike внешних зависимостей в Phase 0
+- **Причина:** несколько критичных для архитектуры зависимостей имеют неподтверждённую работоспособность в заявленном стеке. Ошибка обнаружения в поздних фазах дорого стоит.
+- **Правило:** до начала Phase 1 (после 00-04) выполнить короткие spike-проверки:
+  - GLiNER2.5-Decide: ONNX-модель, токенизатор, latency на CPU, RAM.
+  - `sqlite-vec` в jpackage-сборке.
+  - NLI ONNX: конвертация, tokenizer.
+  - PlantUML ELK — факт встроенности.
+  - JFreeChart SVG — через JFreeSVG.
+  - Whisper JNI на Java 25.
+  - `chat_memory` с фиксированной версией Spring AI.
+- **При провале spike:** пересмотр соответствующей фазы **до** её начала.
+- **Формализация:** шаги `00-08-spike-external-deps.md` в `INDEX.md`.
+
+---
+
+## 11. Редакционные правки (без новых D-*)
+
+Следующие правки внесены по итогам ревизии документации. Они не меняют нормативных решений и не требуют новых `D-*`:
+
+1. `REQUIREMENTS §1` — «MVP = Phase 0–16» → «Phase 0–20».
+2. `FR-D-12` — «ROADMAP Phase 16» → «Phase 20».
+3. `INDEX 05-07` — убрана ссылка на несуществующий `D-I-INT-4`.
+4. `DATA_MODEL §5` — из списка промптов убраны `greeting-router` и `knowledge-check` (не LLM-задачи).
+5. Унифицировано понятие «версия схемы БД»: таблица `schema_version`; имя `db_schema_version` не используется.
+6. `FR-M-04` — добавлено «через `EditService`» (см. D-EDIT-SERVICE-SUMMARY).
+7. `GLOSSARY §Soul` — в `status` добавлено `edited`.
+8. В `ARCHITECTURE §1` добавлен `INVARIANTS.md` в карту документов.
+
+---
+
+## 12. Связанные документы
+
+- `CONCEPT.md` — общее видение, принципы.
+- `INVARIANTS.md` — инварианты проекта, проверяемые при разработке и в CI.
+- `REQUIREMENTS.md` — требования.
+- `DATA_MODEL.md` — схема SQLite.
+- `ARCHITECTURE.md` — слои, задачи, модели.
+- `WORKFLOWS.md` — бизнес-процессы.
+- `ROADMAP.md` — порядок реализации.
+- `INDEX.md` — сводная таблица шагов.
+- `GLOSSARY.md` — термины.
+- `README.md` — установка, команды.

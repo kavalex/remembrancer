@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: remembrancer
+  datasource:
+    url: jdbc:sqlite:${user.home}/.remembrancer/dev.db
+    driver-class-name: org.sqlite.JDBC
+  ai:
+    chat:
+      client:
+        enabled: false
+      memory:
+        repository:
+          jdbc:
+            initialize-schema: never

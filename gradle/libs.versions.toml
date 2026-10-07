@@ -1,0 +1,67 @@
+[versions]
+java = "25"
+springBoot = "4.1.1"
+springAi = "2.0.1"
+
+sqliteJdbc = "3.53.2.1"
+flyway = "12.4.0"
+onnxruntime = "1.20.0"
+
+javafx = "25.0.2"
+javafxPlugin = "0.1.0"
+richtextfx = "0.11.7"
+commonmark = "0.30.0"
+
+plantuml = "1.2026.7"
+jfreechart = "1.5.6"
+jfreesvg = "4.0"
+
+whisperJni = "1.7.1"
+ical4j = "4.1.1"
+
+[libraries]
+# --- Spring ---
+spring-boot-starter-jdbc   = { module = "org.springframework.boot:spring-boot-starter-jdbc" }
+spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
+spring-boot-starter-test   = { module = "org.springframework.boot:spring-boot-starter-test" }
+
+# --- Spring AI ---
+spring-ai-bom                       = { module = "org.springframework.ai:spring-ai-bom", version.ref = "springAi" }
+spring-ai-starter-model-ollama      = { module = "org.springframework.ai:spring-ai-starter-model-ollama" }
+spring-ai-starter-chat-memory-jdbc  = { module = "org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc" }
+spring-ai-starter-tool-search       = { module = "org.springframework.ai:spring-ai-starter-tool-search-advisor" }
+
+# --- Storage ---
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
+flyway-database-nc-sqlite = { module = "org.flywaydb:flyway-database-nc-sqlite", version.ref = "flyway" }
+
+# --- ONNX Runtime ---
+onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
+
+# --- JavaFX ---
+javafx-controls = { module = "org.openjfx:javafx-controls", version.ref = "javafx" }
+javafx-fxml     = { module = "org.openjfx:javafx-fxml",     version.ref = "javafx" }
+javafx-web      = { module = "org.openjfx:javafx-web",      version.ref = "javafx" }
+
+# --- UI Editor ---
+richtextfx = { module = "org.fxmisc.richtext:richtextfx", version.ref = "richtextfx" }
+commonmark = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
+
+# --- Media ---
+plantuml   = { module = "net.sourceforge.plantuml:plantuml", version.ref = "plantuml" }
+jfreechart = { module = "org.jfree:jfreechart", version.ref = "jfreechart" }
+jfreesvg   = { module = "org.jfree:org.jfree.svg", version.ref = "jfreesvg" }
+
+# --- Voice ---
+whisper-jni = { module = "io.github.givimad:whisper-jni", version.ref = "whisperJni" }
+
+# --- Calendar ---
+ical4j = { module = "org.mnode.ical4j:ical4j", version.ref = "ical4j" }
+
+# --- Lombok ---
+lombok = { module = "org.projectlombok:lombok" }
+
+[plugins]
+spring-boot     = { id = "org.springframework.boot", version.ref = "springBoot" }
+spring-dep-mgmt = { id = "io.spring.dependency-management", version = "1.1.7" }
+javafx          = { id = "org.openjfx.javafxplugin", version.ref = "javafxPlugin" }

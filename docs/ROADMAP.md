@@ -1,0 +1,553 @@
+# ROADMAP.md — Remembrancer
+
+## 1. Область применения
+
+Порядок разработки: фазы, содержание, критерии завершения. Каждая фаза заканчивается работающим приложением.
+
+Принцип: **вертикальный срез, а не горизонтальные слои.** Один работающий сценарий end-to-end, потом расширение.
+
+**MVP = Phase 0–20.** Единый план.
+
+**Правило ссылок.** `ROADMAP.md` — владелец фаз и их содержания. Детали (схемы, FR, D-*, I-*) — в `DATA_MODEL.md`, `REQUIREMENTS.md`, `DECISIONS.md`, `ARCHITECTURE.md`, `INVARIANTS.md`. Здесь — только последовательность и содержание фаз. Сводная таблица шагов — в `INDEX.md`.
+
+**Иерархия при конфликте:** `DECISIONS.md` → `INVARIANTS.md` → `DATA_MODEL.md` → `REQUIREMENTS.md` → `ROADMAP.md`.
+
+---
+
+## 2. Общие правила
+
+- Каждая фаза — 1–4 вечера.
+- Фаза не начинается, пока предыдущая не завершена.
+- Каждая фаза заканчивается запуском `./gradlew run` и проверкой в приложении.
+- Тесты на первом этапе не пишутся. Логика тестируется вручную.
+- Промпты — в `workspace/prompts/<task>.md` (D-A3).
+- Модели начинаются с маленьких, переключаются на большие после стабилизации flow.
+- Сборка — Kotlin DSL + Version Catalog.
+- **Java 25, Spring Boot 4.x, OpenJDK 25** (D-A1, D-GRAALVM-OPTIONAL).
+- Один Gradle-модуль.
+- **Flyway** с Phase 0 для всех таблиц, включая `chat_memory` (D-FLYWAY-CHAT-MEMORY).
+- **Фиксация версии Spring AI** в Version Catalog (D-CHAT-MEMORY-SCHEMA-LOCK).
+- **i18n** — все UI-строки в `ResourceBundle` (ru + en).
+- **Fail-fast** — функциональные сбои → ERROR в UI; WARN — только для ресурсов (D-FAIL-FAST).
+- **Всё в SQLite**, кроме архивов, промптов, generated и логов (D-ALL-IN-SQLITE).
+- **UI-редактор** для души, профиля, знаний, артефактов, **саммари (включая L3)** (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY).
+- **Single writer** (D-CONCURRENCY); UI-блокировка **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23).
+- **Эмбеддинги всегда локальные** (`nomic-embed-text`, 768) (D-EMBEDDINGS-LOCAL-ONLY, I-14).
+- **`dialog` не ставится в очередь** при сбое LLM (D-DIALOG-NO-QUEUE, I-22).
+- **Локальные пути — через `FileAccessValidator`**; URL — через `MediaFetcher` (D-LOCAL-PATH-VALIDATOR, D-SSRF-SPRING-AI, I-29, I-30).
+- **Нет** `.jsonl.tmp`, `frontmatter`, `file_schema_version`, `.state/migrations/`, `verified_at`.
+
+---
+
+## 3. Фаза 0: Скелет и spike внешних зависимостей
+
+**Цель:** работающее JavaFX-приложение с pre-flight check, SQLite и одним вызовом LLM. Плюс — короткие проверки критичных внешних зависимостей до начала Phase 1.
+
+**Содержание:**
+- Gradle: 1 модуль, Kotlin DSL, Version Catalog.
+- Java 25, Spring Boot 4.x внутри JavaFX.
+- SQLite + `sqlite-vec` (**загрузка extension через `enableLoadExtension(true)` + `load_extension("vec0")`**, D-SQLITE-VEC-EXTENSION).
+- **Flyway-миграции с Phase 0** для **всех** таблиц, включая `chat_memory` (D-FLYWAY-CHAT-MEMORY). Spring AI — `initialize-schema=never`. **Версия Spring AI зафиксирована** в Version Catalog (D-CHAT-MEMORY-SCHEMA-LOCK).
+- Writer-pool (max=1) и read-pool (4–8) с `journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=ON` (D-CONCURRENCY).
+- `ConcurrencyGuard` — сервис захвата writer-lock.
+- `SplashScreen` с pre-flight: workspace, SQLite, LLM, модели.
+- `MainWindow` с пустым чатом, один `ChatClient` (`qwen2.5:14b-instruct`).
+- Простая форма: ввод → отправка → ответ.
+- i18n: `messages_ru.properties` и `messages_en.properties`.
+- **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS) — короткие проверки:
+  - GLiNER2.5-Decide: ONNX-модель, токенизатор DeBERTa-v3, latency, RAM.
+  - `sqlite-vec` в jpackage-сборке.
+  - NLI ONNX: конвертация, tokenizer.
+  - PlantUML ELK — факт встроенности.
+  - JFreeChart SVG — через JFreeSVG.
+  - Whisper JNI на Java 25.
+  - `chat_memory` с фиксированной версией Spring AI.
+
+**Критерий:** приложение запускается как JavaFX-окно; splash показывает прогресс; ввод → ответ; `remembrancer.db` создан через Flyway; `sqlite-vec` загружен; все spike-проверки пройдены или выявлены проблемы до Phase 1.
+
+**Что НЕ делается:** стриминг, история, темы, саммари, архивы, очередь, артефакты, знания, профиль, душа, decision-слой, NLI.
+
+**При провале spike:** пересмотр соответствующей фазы (3, 7, 13, 17, 18) **до** её начала.
+
+---
+
+## 4. Фаза 1: Диалог и raw-persist
+
+**Цель:** полноценный чат с историей и сохранением диалога.
+
+**Содержание:**
+- История в `chat_memory`; `conversationId = session_id` (D-B3); только реплики (D-B1, I-15).
+- Очистка при `/end` и `/new` (D-B2).
+- Стриминг ответов через `Platform.runLater`.
+- Запись каждой реплики в `messages` транзакционно (D-NO-TMP).
+- Кнопка «Завершить сессию».
+- `raw-persist`: читает `messages` по `session_id`, формирует `messages.json` и `metadata.json`, упаковывает в `archives/YYYY-MM-DD/session-<id>.zip` (атомарно), пишет метаданные в `sessions`.
+- **Активная сессия:** `ended_at IS NULL` и `end_reason IS NULL`; завершённая — оба заполнены (D-SESSION-ACTIVE-NULLABLE, I-1, I-2).
+- Crash-сценарий: при старте `sessions.ended_at IS NULL` → `end_reason = crash`, архивация, суммаризация (D-NO-TMP).
+- Сессия без реплик: закрывается с `ended_at`, `end_reason`, `message_count=0`; архив не создаётся (D-SESSION-WITHOUT-MESSAGES).
+- **Сбой LLM во время диалога:** ERROR в UI, **без очереди** (D-DIALOG-NO-QUEUE, I-22).
+- Статус-бар с состоянием LLM.
+
+**Критерий:** диалог с историей и стримингом; по «Завершить» — ZIP в `archives/`; реплики в `messages`; статус-бар «Ollama: OK»; сбой LLM не создаёт запись в `pending_operations`.
+
+**Что НЕ делается:** суммаризация, темы, рефлексия.
+
+---
+
+## 5. Фаза 2: Суммаризация
+
+**Цель:** после завершения сессии создаётся саммари в SQLite.
+
+**Содержание:**
+- `summarize` со structured output (JSON Schema): `summary`, `facts`, `decisions`, `open_questions`.
+- Запись в `summaries` (метаданные + содержимое). Статус `on_clarification`. `revision=1`, `content_hash` (D-L3-REVISION-HISTORY, I-6).
+- Индексация в `summaries_fts` (через триггеры, I-18).
+- `EmbeddingService` + `nomic-embed-text` (D-EMBEDDINGS-LOCAL-ONLY, I-14); **запись в `vec_embeddings` (`scope='summary'`)** в одной транзакции с `summaries` (I-16).
+- **`upsert` через `DELETE` + `INSERT`** по `(scope, entity_id)` (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
+- Приветствие после завершения (если нет брифа).
+- Экран просмотра саммари (клик — в чате).
+
+**Критерий:** после сессии запись в `summaries`, индексирована в FTS5 и `vec_embeddings`; в чате приветствие; клик показывает содержимое; `revision=1`.
+
+**Что НЕ делается:** определение темы, рефлексия, L3.
+
+---
+
+## 6. Фаза 3: Темы и greeting-router (GLiNER2.5-Decide setup)
+
+**Цель:** диалоги привязываются к темам; greeting-router работает на GLiNER2.5-Decide; input guardrails и confidence gating готовы.
+
+**Содержание:**
+- **Setup GLiNER2.5-Decide** (D-GLINER-ONNX-SETUP):
+  - ONNX Runtime Java API, загрузка ONNX-модели при старте.
+  - **DeBERTa-v3 tokenizer** (DJL или собственная реализация).
+  - `DecisionService` с тремя методами: `choose`, `score`, `noul`.
+- Список тем по умолчанию в `application.yml`.
+- Задача `greeting-router`: GLiNER2.5-Decide `Choice`. Пороги: авто 0.7, показать список 0.4.
+- **Input guardrails** (`Noul`) — вызываются **параллельно** с генерацией ответа LLM (D-GLINER-PARALLEL-GUARDRAILS). Если `deny` — генерация прерывается.
+- **Confidence gating** (`Score`) — пост-обработка; при `score` ниже порога — пометка в UI.
+- Fallback **не используется**: модель недоступна → операция падает с ERROR (D-LAYA-REPLACED).
+- Левая панель `TreeView`, заголовок чата с темой.
+- Команды `/topic`, `/topics`, `/new`.
+- Саммари без темы — `topic_id = NULL`.
+- Кэш эмбеддингов темы в `topics.embedding` (для retrieval, не как fallback).
+
+**Критерий:** тема определяется через GLiNER2.5-Decide; низкая уверенность → кнопки; тема в заголовке и в дереве; `/topic` переключает; guardrails работают параллельно; confidence gating добавляет пометку; модель недоступна → ERROR.
+
+**Что НЕ делается:** рефлексия.
+
+---
+
+## 7. Фаза 4: Управление саммари и векторный поиск
+
+**Цель:** полное управление саммари; семантический поиск через RRF.
+
+**Содержание (порядок: сначала vector, потом search):**
+- Кнопки «Удалить», «Перепривязать», «Перегенерировать».
+- Обновление агрегатов UI.
+- Экран списка сессий и экран обработки архива.
+- **Векторный индекс:** интеграция `sqlite-vec`; `vec_embeddings` с `+scope='summary'`, `+entity_id`, `+model`, `+updated_at`, размерность 768; индексация существующих и новых саммари.
+- **`upsert` через `DELETE` + `INSERT`** по `(scope, entity_id)` (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
+- `/search` — RRF-поиск по саммари (FTS5 + vector) с приоритетом knowledge > summary > artifact (I-19).
+- `/reindex` — агрегаты UI + FTS5 + `vec_embeddings` (для саммари).
+
+**Критерий:** клик на теме — список саммари; удаление/перепривязка/перегенерация работают; `/search` через RRF; `/reindex` пересобирает; после двойной индексации — одна запись на `(scope, entity_id)`.
+
+**Что НЕ делается:** артефакты, знания, рефлексия, L3, календарь.
+
+---
+
+## 8. Фаза 5: Артефакты, знания, promotion, UI-редактор
+
+**Цель:** артефакты, курируемая база знаний, promotion, UI-редактор.
+
+**Содержание (артефакты):**
+- `ArtifactRepository` (таблица `artifacts`).
+- Типы: `note`, `excerpt`, `search_result`, `draft`.
+- `@Tool`: `saveArtifact`, `listArtifacts`, `readArtifact`.
+- Индексация в `vec_embeddings` (`scope='artifact'`) в одной транзакции (I-13, I-17).
+
+**Содержание (знания):**
+- `KnowledgeRepository` (таблица `knowledge`).
+- Enum `category`: `self|tool|repo|general`. Поля: `sources`, `review_after`, `commit_hash` (только `self`, nullable), `needs_review`, `version`, `source`. **`verified_at` отсутствует** (D-NO-VERIFIED-AT).
+- `KnowledgeInitializer` — только первичная инициализация (D-F5, I-33). Категория `self` из шаблонов, `commit_hash = git rev-parse HEAD` (или NULL вне git, D-COMMIT-HASH-NULLABLE, I-8).
+- Retrieval через `@Tool`: `listKnowledge`, `readKnowledge`.
+- Команды: `/knowledge add|self|tools|stale|open|verify|from|postpone|refresh`.
+- Promotion: `/knowledge from` или `@Tool promoteToKnowledge`.
+- Автодополнение `/knowledge`.
+
+**Содержание (UI-редактор, D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY):**
+- `MarkdownEditorDialog` (RichTextFX + flexmark-java + WebView).
+- `EditService` — сохранение правок в одной транзакции; пересчёт эмбеддинга для знаний/артефактов (I-17).
+- **`EditService` покрывает саммари** (включая L3 — для L3 `revision++`, `content_hash`, `l3_history`; D-EDIT-SERVICE-SUMMARY).
+- Команда `/edit <entity> <id>`.
+- **`/edit soul`** для души (D-SOUL-EDIT-COMMAND); `/soul edit` не вводится.
+- Экспорт/импорт markdown (`/export`, `/export l3 <topic>`, `/import`) — опционально.
+
+**Критерий:** сохранение/просмотр/удаление артефактов; promotion; структура `knowledge` при первом запуске; retrieval через `@Tool`; `/search` возвращает знания с 📚; `/knowledge *` работают; UI-редактор сохраняет правки с пересчётом эмбеддингов, включая саммари.
+
+**Что НЕ делается:** git-check `self` (в Phase 7), рефлексия, L3, календарь.
+
+---
+
+## 9. Фаза 6: Pre-flight, очередь и конкурентность
+
+**Цель:** устойчивость к недоступности ресурсов; блокировка UI только при критичных операциях.
+
+**Содержание:**
+- `StartupChecker`: workspace, SQLite, `sqlite-vec` extension, LLM, модели; **GLiNER2.5-Decide — критичная**; **NLI — критичная, если `remembrancer.reflection.enabled=true` (default)** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); внешние CLI — если whitelist не пуст; `processing`, `pending_operations`, версия в таблице `schema_version`; душа — создать дефолтную (D-F6); таблица `knowledge` — только проверка (D-F5, I-33).
+- `DiagnosticScreen` с инструкциями.
+- `ResourceMonitor` — фоновая проверка LLM раз в 30 сек.
+- `PendingOperationsService`: `attempts` с 1; backoff 1 мин → 5 → 15 → 1 час; `failed` после 4 (D-E8, I-4, I-25, I-26). **Тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22).
+- Retry по событию.
+- Ручной retry: `/pending`, `/retry <id>`, `/retry all`, `/cancel <id>`.
+- **`OverlayBlocker`** — блокировка UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Шаги `reflect-*` не блокируют UI; статус — в статус-баре.
+- Отображение очереди в статус-баре и чате.
+
+**Критерий:** критичные проверки при старте; GLiNER2.5-Decide блокирует запуск; NLI проверяется при включённой рефлексии; при провале LLM операция в очередь с `attempts = 1` (кроме `dialog`); auto-retry; команды работают; `failed` после 4; душа создана; UI блокируется только при `archive/summarize/persist`.
+
+**Что НЕ делается:** рефлексия, L3, календарь.
+
+---
+
+## 10. Фаза 7: Рефлексия, профиль и душа
+
+**Цель:** конфликты, профиль, предложения по душе.
+
+**Содержание:**
+- ONNX Runtime; NLI-модель `cointegrated/rubert-base-cased-nli-threeway`.
+- `reflection-l1` (внутри темы): эмбеддинг-фильтр + NLI. Поле `contradicts` в `summaries`.
+- Ночной запуск (Spring Scheduler) + `/reflect`. Отдельно `/reflect user` (D-G2).
+- **Рефлексия не блокирует UI** (D-REFLECTION-NON-BLOCKING-UI, I-23): `OverlayBlocker` не активируется; статус в статус-баре.
+- Бриф в `pending_briefs`; экран разрешения конфликтов:
+  - «Принять новое» → старое удаляется (D-E3); решение добавляется в `reflection_runs.resolutions` через **`UPDATE`** (D-RESOLUTIONS-UPDATE, D-B10);
+  - «Оставить старое» → новое удаляется;
+  - «Отложить» → оба остаются.
+- `UserProfileService` + `user-reflection`: 7 дней, чанки по дням, UPDATE таблицы `user_profile`.
+- `SoulService` + `soul-reflection`: предложения в `soul_proposals` (`status=pending`); без применения; история не хранится (D-E4).
+- `reflect-knowledge`: `reviews[]` (`review_after < now`), `self_stale[]` (`commit_hash ≠ git rev-parse HEAD`); HTTP-проверка `sources` не выполняется; `self_stale` неоткладываемо.
+- Fail-fast (D-NO-FALLBACK-REFLECTION, I-21): NLI/LLM/GLiNER2.5-Decide недоступны → вся рефлексия падает, `failed_reason`; git недоступен (в git-проекте) → падает; **проект не в git → `self_stale[]` пустой, не сбой** (D-COMMIT-HASH-NULLABLE, I-8).
+- Команды `/profile`, `/soul`, `/soul proposals`, `/soul apply <id>`, `/soul reject <id>` (D-G1).
+- **UI-редактор для души и профиля** (`MarkdownEditorDialog` → `EditService`); доступ по **`/edit soul`** (D-SOUL-EDIT-COMMAND).
+
+**Критерий:** пары проверяются; `contradicts` фиксируются; без конфликтов → `saved`; бриф утром; кнопки разрешения и применения; `user_profile` обновляется; душа меняется только по подтверждению или через UI-редактор; `self_stale[]` повторяется; `/reflect user` только `reflect-user`; сбои → `failed_reason`; UI не блокируется во время рефлексии; `resolutions` заполняется через `UPDATE`.
+
+**Что НЕ делается:** L2, L3, календарь, внешние инструменты.
+
+---
+
+## 11. Фаза 8: L3-обзоры
+
+**Цель:** у каждой темы обзорное саммари.
+
+**Содержание:**
+- Задача L3 (Суть, Состояние, Решения, Вопросы, Шаги).
+- `UPDATE summaries` (`level = L3`) для темы (D-E7).
+- **При изменении содержимого:** `revision++`, `content_hash = sha256(content)`, запись `{topic_id, revision, updated_at, content_hash}` в `l3_history` внутри `reflection_runs` (D-L3-REVISION-HISTORY, D-L3-HISTORY-LOCATION, I-6, I-11).
+- Уникальный частичный индекс: одна L3 на тему (I-11).
+- Отображение L3 сверху; ссылки `source_summaries`; визуальное выделение в дереве; агрегаты UI.
+- Экспорт L3 в markdown — опционально (`/export l3 <topic>`).
+- Правка L3 через UI-редактор — с `revision++`, `content_hash`, `l3_history` (D-EDIT-SERVICE-SUMMARY).
+
+**Критерий:** L3 появляется после рефлексии; первый в списке; клик показывает; `l3_history` записан с `revision` и `content_hash`; ровно одна L3 на тему.
+
+**Что НЕ делается:** L2, календарь.
+
+---
+
+## 12. Фаза 9: Календарь и напоминания
+
+**Цель:** календарь через чат.
+
+**Содержание:**
+- `CalendarRepository` (таблица `calendar_events`).
+- `@Tool`: `createEvent`, `listEvents`, `findEvent`, `deleteEvent`.
+- **Валидация при создании/редактировании:** `end ≥ start` (если задан `end`), `repeat_until ≥ start` (если задан `repeat_until`). Нарушение → ERROR, запись не создаётся (D-CALENDAR-VALIDATION, I-7).
+- Spring Scheduler раз в минуту.
+- Напоминания в чате; очередь при закрытом UI.
+- Догоняющие: пропущенные за 24 часа — одним сообщением (D-E6/E14).
+- `reminder_minutes` дефолт 15; `repeat_until`.
+- Опционально: CalendarFX, `.ics` через ical4j.
+
+**Критерий:** событие через чат → `calendar_events` с валидацией; напоминание в чат; догоняющие при следующем запуске; CalendarFX (если реализовано); невалидные события отклоняются.
+
+**Что НЕ делается:** L2, внешние инструменты.
+
+---
+
+## 13. Фаза 10: L2
+
+**Цель:** рефлексия между темами.
+
+**Содержание:**
+- L2 (D-F8): группировка по тегам, эмбеддинг + NLI.
+- Запись `contradicts` в `summaries`; `cross_topic_pairs_checked`, `cross_topic_contradictions` в `reflection_runs`.
+- Отображение в брифе.
+
+**Критерий:** L2 работает; `contradicts` между темами фиксируются; счётчики в `reflection_runs` корректны.
+
+---
+
+## 14. Фаза 11: Web Search и URL Fetch
+
+**Цель:** нативные Java-инструменты для веба (без MCP).
+
+**Содержание (D-F7, D-SSRF-SPRING-AI):**
+- `WebSearchService` — DuckDuckGo HTML-эндпоинт; топ-5; `@Tool webSearch(query)`.
+- `UrlFetchService` — `HttpClient` + `jsoup`; лимит 50 000 символов; `@Tool fetchUrl(url)`.
+- Защита от SSRF — через `MediaFetcher` из Spring AI с `SsrfSafeDnsResolver` (только для URL, I-30).
+- Rate limit 5/мин; лимит редиректов 5.
+- **MCP не используется.**
+
+**Критерий:** Web Search и `fetchUrl` работают; `MediaFetcher` блокирует SSRF; rate limit соблюдается.
+
+---
+
+## 15. Фаза 12: Миграции схемы и vec0
+
+**Цель:** версионирование схемы и миграции.
+
+**Содержание:**
+- Flyway-миграции; **единственная версия схемы БД — таблица `schema_version`** (D-ALL-IN-SQLITE). Имя `db_schema_version` как таблицы/поля не используется.
+- Бэкап `remembrancer.db` перед миграцией.
+- Dry-run и откат из бэкапа.
+- **Миграция `chat_memory`** (D-CHAT-MEMORY-SCHEMA-LOCK): при обновлении версии Spring AI — обязательная проверка схемы до мёржа.
+- **Миграция `vec_embeddings`** (D-VEC0-ALTER-DESTRUCTIVE): `DROP TABLE` → `CREATE VIRTUAL TABLE` → пакетный re-embed. **Только при явной смене модели эмбеддингов.**
+- Команда `/migrate` (опционально).
+
+**Критерий:** миграции работают с dry-run и бэкапом; при явной смене модели эмбеддингов выполняется `DROP`/`CREATE`/re-embed; миграция `chat_memory` проверяется интеграционным тестом.
+
+---
+
+## 16. Фаза 13: jpackage (упаковка)
+
+**Цель:** нативный дистрибутив для трёх платформ.
+
+**Содержание (D-A5, D-A2, D-WHISPER-JPACKAGE, D-SQLITE-VEC-EXTENSION, D-PLANTUML-ELK, D-SPIKE-EXTERNAL-DEPS):**
+- `.deb` (Linux), `.dmg` (macOS), `.exe` (Windows).
+- JRE включён; **не требует отдельно установленной JVM** (D-A2).
+- Native-библиотеки в `app/native/`:
+  - `sqlite-vec` (`vec0.so`/`.dylib`/`.dll`).
+  - Whisper JNI (загрузка через `System.load()`).
+  - ONNX Runtime.
+- Модели: NLI, GLiNER2.5-Decide, Whisper `ggml-base`, Voices.
+- PlantUML (с ELK) и JFreeChart (jar, SVG через JFreeSVG).
+- SQLite.
+
+**Критерий:** приложение упаковано для трёх платформ; запуск без установки JVM; native-библиотеки загружаются; `sqlite-vec` работает в упакованном приложении; Whisper native lib загружается.
+
+---
+
+## 17. Фаза 14: UI-полировка и i18n
+
+**Цель:** завершённый UX.
+
+**Содержание:**
+- Горячие клавиши (Tab-автодополнение команд, shortcuts).
+- Автодополнение слэш-команд.
+- Полировка i18n (`messages_ru.properties`, `messages_en.properties`); переключение языка в настройках.
+- Настройки: голос, язык, провайдер LLM.
+- Splash screen polish.
+
+**Критерий:** все UI-строки в `ResourceBundle`; переключение языка без перезапуска; автодополнение работает.
+
+---
+
+## 18. Фаза 15: Внешние инструменты и result-marker
+
+**Цель:** запуск CLI-инструментов; парсинг result-marker.
+
+**Содержание:**
+- `ExternalToolService` через `ProcessBuilder`; `@Tool runExternalAgent(name, task, cwd?, timeout?)`.
+- cwd — параметр, дефолт `workspace/`; env — whitelist (`PATH`, `HOME`, `LANG`); stdout — 1 МБ с усечением (D-E9).
+- Белый список в `application.yml`; `ExternalToolValidator`; запрет интерпретаторов (`sh`, `bash`, `python`, `node`) (NFR-S-03, I-28).
+- Логи в `logs/external/`; аудит в `logs/external/audit.jsonl` (I-31).
+- Result-marker: `<result path="..." type="image|text|log"/>`. **Проверка path** (D-LOCAL-PATH-VALIDATOR, D-SSRF-SPRING-AI):
+  - **URL** → `MediaFetcher` (Spring AI, I-30);
+  - **локальный файл** → `FileAccessValidator` (whitelist директорий и расширений, лимит 10 МБ, I-29).
+- Очистка stdout от тегов.
+- Команды `/tools`, `/run`, `/logs`.
+- Условная проверка в pre-flight.
+
+**Критерий:** запуск из чата; cwd и env из параметров; логи сохраняются; result-marker парсится с корректной проверкой path (URL vs локальный файл); таймауты работают; команды работают.
+
+---
+
+## 19. Фаза 16: Изображения
+
+**Цель:** отображение изображений.
+
+**Содержание:**
+- `ImageMessage` — JavaFX `VBox` с `Label` и `ImageView`.
+- `@Tool showImage(path, caption)`.
+- `ImageService` + **`FileAccessValidator`** (D-LOCAL-PATH-VALIDATOR, I-29): whitelist директорий (`workspace/`, `~/Downloads/`, `/tmp/`), whitelist расширений (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`), лимит 10 МБ.
+- Интеграция с result-marker (Phase 15): `type="image"` → автопоказ.
+- Клик — внешний просмотрщик.
+
+**Критерий:** `showImage` показывает картинку; result-marker `type="image"` показывает автоматически; клик открывает; файлы вне whitelist и > 10 МБ блокируются.
+
+---
+
+## 20. Фаза 17: Диаграммы и графики
+
+**Цель:** локальный рендеринг схем и графиков без Docker.
+
+**Содержание (D-MERMAID-REPLACED, D-PLANTUML-ELK):**
+- **PlantUML** (Java, SVG headless) с **ELK layout** (встроен в `plantuml.jar` с V1.2024.6; Graphviz не требуется). `@Tool generateDiagram(code)`.
+- **JFreeChart** (Java, SVG через **JFreeSVG** / PNG / PDF). `@Tool generateChart(spec)` (D-MERMAID-REPLACED-ADDENDUM).
+- `DiagramService` и `ChartService`.
+- Файлы в `workspace/generated/diagrams/` и `workspace/generated/charts/`.
+- Отображение через `ImageMessage` (Phase 16).
+- **Failure modes:**
+  - инфраструктурный сбой (движок не загрузился) → ERROR в UI;
+  - per-diagram сбой (невалидный код от LLM) → показать код как код-блок с пометкой.
+- **Docker не требуется**, GraalJS не используется.
+
+**Критерий:** `generateDiagram("...")` и `generateChart(...)` показывают результат; файлы сохранены; sequence/activity работают без Graphviz; инфраструктурный сбой → ERROR; невалидный код → код-блок.
+
+---
+
+## 21. Фаза 18: Голос (STT/TTS)
+
+**Цель:** голосовой ввод и озвучка.
+
+**Содержание (D-WHISPER-JPACKAGE, D-VOICE-INDICATORS-ORDER):**
+- STT: Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`).
+- TTS: Voices (ONNX Runtime).
+- `AudioService` (`javax.sound.sampled`).
+- UI: «🎤» push-to-talk, «🔊» на репликах; индикаторы **«Слушаю…» → «Распознаю…» → «Думаю…» → «Говорю…»** (D-VOICE-INDICATORS-ORDER).
+- Настройки: голос, язык, скорость.
+- LLM не участвует в STT/TTS.
+- **jpackage:** native-библиотеки Whisper в `app/native/`; загрузка через `System.load()`.
+- Windows: предупреждение о AVX2/FMA/F16C.
+
+**Критерий:** «🎤» → распознанный текст в поле ввода; «🔊» → воспроизведение; настройки доступны; на Windows — предупреждение при несовместимом CPU; в упакованном приложении native-библиотеки загружаются.
+
+---
+
+## 22. Фаза 19: Decision-слой (остальные 7 точек)
+
+**Цель:** интеграция оставшихся точек decision-слоя.
+
+**Содержание (D-DECISION-SCOPE, D-TOOL-SELECTION-SPRING-AI):**
+- GLiNER2.5-Decide (greeting-router, guardrails, confidence gating) уже в Phase 3.
+- **Оставшиеся 7 точек:**
+  1. **gate tool calls** — Spring AI `ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`.
+  2. **model router** — основная LLM (`@Tool selectModel`).
+  3. **tool selection** — Spring AI `ToolSearchToolCallingAdvisor`.
+  4. **judge** — основная LLM.
+  5. **queue prioritization** — правила.
+  6. **reflection check** — правила.
+  7. **RAG post-processor** — основная LLM + RRF/cosine.
+- Fallback **не используется** (D-LAYA-REPLACED).
+
+**Критерий:** все 10 точек интегрированы; gate tool calls и tool selection — через Spring AI; model router, judge, RAG — через основную LLM; queue prioritization и reflection check — правила; при недоступности модели — ERROR без fallback.
+
+---
+
+## 23. Фаза 20: Natural language access
+
+**Цель:** все команды доступны через естественный язык.
+
+**Содержание (D-FULL-NL-MAPPING):**
+- Полная таблица «команда → `@Tool`» для всех команд из `README §Команды`.
+- **Группа 1 (reflection/brief/topic/session):** `runReflection`, `getBrief`, `switchTopic`, `endSession`, `startNewSession`, `listTopics`.
+- **Группа 2 (profile/soul):** `getProfile`, `getSoul`, `listSoulProposals`, `applySoulProposal`, `rejectSoulProposal`, **`editSoul`** (открывает UI-редактор, D-SOUL-EDIT-COMMAND).
+- **Группа 3 (tools/knowledge/migration):** `listTools`, `listPending`, `listArtifacts`, `listKnowledgeCategories`, `startMigration`, `applyMigration`, `runExternal`, `searchMemory`.
+- Слэш-команды остаются как ускоритель.
+- NL-команда «отредактируй душу» → открытие UI-редактора.
+
+**Критерий:** «Запусти рефлексию» → `runReflection`; «Покажи бриф» → `getBrief`; «Отредактируй душу» → открытие `MarkdownEditorDialog`; все команды из FR-D-05 имеют аналог; слэш-команды работают.
+
+---
+
+## 24. Порядок и зависимости
+
+| Фаза | Зависит от | Разблокирует |
+|---|---|---|
+| 0. Скелет + spike внешних зависимостей | — | всё (при успехе spike) |
+| 1. Диалог | 0 | 2, 3 |
+| 2. Суммаризация | 1 | 3, 4 |
+| 3. Темы + greeting-router + GLiNER | 1, 2 | 4, 5, 19 |
+| 4. Управление саммари + vector | 2, 3 | 5, 6 |
+| 5. Артефакты, знания, promotion + UI-редактор | 3, 4 | 6 |
+| 6. Pre-flight + очередь + конкурентность | 1, 2, 5 | 7, 9, 11 |
+| 7. Рефлексия, профиль, душа | 3, 4, 5, 6 | 8, 10 |
+| 8. L3 | 7 | 10 |
+| 9. Календарь | 6 | — |
+| 10. L2 | 7, 8 | — |
+| 11. Web Search + URL Fetch | 6 | 15 |
+| 12. Миграции + vec0 | 4 | — |
+| 13. jpackage | 11, 18 | — |
+| 14. UI-полировка + i18n | 6 | — |
+| 15. Внешние инструменты + result-marker | 6, 11 | 16, 17, 19 |
+| 16. Изображения | 15 | 17 |
+| 17. Диаграммы и графики | 16 | — |
+| 18. Голос | — | 13 |
+| 19. Decision-слой (остаток) | 3, 15 | — |
+| 20. Natural language access | 2–19 | — |
+
+**Порядок гибкий:** фазы 9, 11, 12, 14, 18 можно менять местами в пределах зависимостей. Фазы 16–20 не блокируют основные сценарии.
+
+**Spike в Phase 0 (D-SPIKE-EXTERNAL-DEPS)** — предусловие для фаз 3, 7, 13, 17, 18. При провале spike соответствующая фаза пересматривается до начала.
+
+---
+
+## 25. Definition of Done
+
+**MVP = Phase 0–20.** Все фазы обязательны.
+
+- Все FR из `REQUIREMENTS.md` реализованы.
+- JavaFX-окно без браузера.
+- **Java 25, Spring Boot 4.x, OpenJDK 25**, Kotlin DSL, Version Catalog.
+- LLM: локальная (Ollama) по умолчанию; облачная — одной настройкой (D-A6).
+- **NLI, GLiNER2.5-Decide, Whisper, Voices — локальные.**
+- **Эмбеддинги всегда локальные** (`nomic-embed-text`, 768) (D-EMBEDDINGS-LOCAL-ONLY, I-14).
+- SQLite через Flyway (**все таблицы, включая `chat_memory`**); `initialize-schema=never`; версия Spring AI зафиксирована (D-CHAT-MEMORY-SCHEMA-LOCK).
+- Writer-pool max=1, read-pool 4–8, WAL, `busy_timeout=5000`, `foreign_keys=ON`.
+- **UI блокируется оверлеем только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23); во время рефлексии UI доступен.
+- `sqlite-vec` загружается; `vec0` не поддерживает ALTER; миграция — через DROP/CREATE/re-embed; **логический ключ `(scope, entity_id)` уникален** (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
+- Pre-flight: **LLM, модели, workspace, SQLite, `sqlite-vec`, GLiNER2.5-Decide — критичные; NLI критична при `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, I-24); внешние CLI — если whitelist не пуст.
+- Очередь с retry (`attempts` с 1, `failed` после 4); не блокирует UI; **тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22).
+- **Диалог при сбое LLM — ERROR в UI, без очереди.**
+- Рефлексия: L1, **L2**, L3, reflect-user, reflect-soul, reflect-knowledge.
+- Fail-fast рефлексии: NLI/LLM/GLiNER2.5-Decide недоступны → падение, `failed_reason` (D-NO-FALLBACK-REFLECTION, I-21).
+- Утренний бриф с `contradictions`, `reviews[]`, `self_stale[]`, `failed_reason`.
+- **`resolutions` обновляется через `UPDATE`** (D-RESOLUTIONS-UPDATE).
+- Календарь и напоминания, догоняющие; **валидация `end ≥ start`, `repeat_until ≥ start`** (D-CALENDAR-VALIDATION, I-7).
+- `vec_embeddings` для саммари, знаний, артефактов; RRF-поиск; приоритет knowledge > summary > artifact (I-19).
+- Отмена, перегенерация, перепривязка саммари.
+- Артефакты: создание, хранение, поиск, promotion, редактирование.
+- Знания: init категории `self`, команды, git-check. **`verified_at` отсутствует.** `commit_hash` nullable (D-COMMIT-HASH-NULLABLE, I-8).
+- **UI-редактор** для души, профиля, знаний, артефактов, **саммари (включая L3)** (RichTextFX + flexmark-java + WebView; D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY).
+- **Правка L3** — `revision++`, `content_hash`, `l3_history` (D-L3-REVISION-HISTORY, I-6, I-11).
+- Профиль обновляется; предложения по душе не применяются автоматически (I-32).
+- Внешние инструменты через whitelist; result-marker с проверкой path: **URL → `MediaFetcher`, локальный файл → `FileAccessValidator`** (D-LOCAL-PATH-VALIDATOR, D-SSRF-SPRING-AI, I-29, I-30).
+- Изображения, PlantUML (ELK) + JFreeChart (SVG через JFreeSVG; без Docker), голос, decision-слой (GLiNER2.5-Decide + Spring AI + правила + LLM), natural language access.
+- **Мультиязычность:** ru + en.
+- **Всё в SQLite**, кроме архивов, промптов, generated, логов.
+- Приложение не требует Python, Node.js, uvx, Docker, браузера.
+- Упаковка через `jpackage` для `.exe`, `.dmg`, `.deb`; native-библиотеки в `app/native/`.
+- Документация актуальна. Все `D-*` и `I-*` разрешаются.
+
+---
+
+## 26. Что отложено на потом
+
+- Семантическая кластеризация тем (вместо группировки по тегам).
+
+---
+
+## 27. Связанные документы
+
+- `CONCEPT.md` — общее видение, принципы.
+- `INVARIANTS.md` — инварианты проекта (I-*).
+- `DECISIONS.md` — принятые решения (D-*).
+- `REQUIREMENTS.md` — FR/NFR, AC.
+- `DATA_MODEL.md` — схемы SQLite.
+- `WORKFLOWS.md` — бизнес-процессы (WF-*).
+- `ARCHITECTURE.md` — слои, задачи, модели.
+- `INDEX.md` — сводная таблица шагов.
+- `GLOSSARY.md` — термины.
+- `README.md` — установка, команды.
+- `ralph/PROMPT.md`, `ralph/STATE.md`, `ralph/BLOCKED.md`, `ralph/DECISIONS.md`.
