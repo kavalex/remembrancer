@@ -1,728 +1,466 @@
-# DATA_MODEL.md — Remembrancer
+# REQUIREMENTS.md — Remembrancer
 
 ## 1. Область применения
 
-Форматы хранения данных: структура workspace, схема SQLite, форматы архивов, служебных файлов. **Источник истины** для репозиториев и парсеров.
+Функциональные и нефункциональные требования к приложению. Основа для проектирования, разработки и приёмки.
 
-**Хранение:** всё структурированное и курируемое — в SQLite (`remembrancer.db`). Файлами остаются только архивы (ZIP), промпты, сгенерированные медиа и логи (D-ALL-IN-SQLITE).
+**MVP = Phase 0–20** (см. `ROADMAP.md`, `INDEX.md`). Все FR входят в MVP, кроме явно помеченных как отложенные (§6).
 
-**Правило ссылок.** Downstream-документы (`ARCHITECTURE`, `WORKFLOWS`, `REQUIREMENTS`) ссылаются на `DATA_MODEL` по номеру раздела (`§3.2`) и имени поля (`table.field`), а не пересказывают схемы. При конфликте приоритет у этого документа.
+**Правило ссылок.** `REQUIREMENTS.md` — владелец требований (FR/NFR) и acceptance criteria (AC). Downstream-документы (`ROADMAP`, `INDEX`, `phases/*`) ссылаются на `FR-*` и `NFR-*`, а не пересказывают их. Технические решения — `D-*` в `DECISIONS.md`. Инварианты — `I-*` в `INVARIANTS.md`. Схема — `DATA_MODEL.md`. Сценарии — `WORKFLOWS.md`. Слои — `ARCHITECTURE.md`. При конфликте: `DECISIONS.md` → `GLOSSARY.md` → `DATA_MODEL.md` → `REQUIREMENTS.md`.
 
-**Инварианты схемы** — в `INVARIANTS.md §2` (E1-инварианты). Здесь фиксируются сами `CHECK`-констрейнты.
-
----
-
-## 2. Структура workspace
-
-```
-workspace/
-├── remembrancer.db                    # SQLite: все структурированные и курируемые данные
-│
-├── archives/                       # холодный бэкап диалогов (ZIP)
-│   └── YYYY-MM-DD/
-│       └── session-<id>.zip
-│
-├── prompts/                        # пользовательские промпты (<task>.md)
-│
-├── generated/                      # diagrams/, charts/, images/ (может очищаться)
-│
-├── scratch/                        # зона пользователя, приложение не пишет
-│
-└── logs/
-    ├── app.log
-    └── external/
-        ├── YYYY-MM-DD-<tool>-<HHMMSS>.log
-        └── audit.jsonl
-```
-
-**Принципы:**
-- `remembrancer.db` — источник истины для всего структурированного и курируемого.
-- `archives/` — иммутабельно, генерируется из `messages` при завершении сессии. Промежуточный `.jsonl.tmp` не используется (D-NO-TMP).
-- `prompts/` — правятся без пересборки (D-A3).
-- `generated/` — выход PlantUML (SVG), JFreeChart (SVG/PNG), изображений.
-- `scratch/` — только пользователь; приложение не пишет.
-- `logs/` — app.log + логи внешних инструментов.
-
-**Не используются:** `.state/`, `knowledge/`, `topics/`, `calendar.json`, `file_schema_version`, `.state/migrations/`.
+**E1-констрейнты** (schema-level) вынесены в `INVARIANTS.md §2`; FR ссылаются на `I-*`, а не дублируют `CHECK`.
 
 ---
 
-## 3. Схема SQLite
-
-Файл: `workspace/remembrancer.db`. Драйвер: `org.sqlite.JDBC`. Расширение: `sqlite-vec` (загружается через `enableLoadExtension(true)` и `load_extension("vec0")`).
-
-**Инициализация:** Flyway-миграции в `src/main/resources/db/migration/`. **Все таблицы, включая `chat_memory`, создаются Flyway** (D-FLYWAY-CHAT-MEMORY). Spring AI настраивается на `initialize-schema=never`.
-
-**Конкурентность** (D-CONCURRENCY):
-- Writer-pool: `maximumPoolSize=1`.
-- Read-pool: `maximumPoolSize=4–8`.
-- PRAGMA: `journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=ON`.
-
-### 3.1 messages
-
-Реплики сессий.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| id | INTEGER PRIMARY KEY AUTOINCREMENT | |
-| session_id | TEXT NOT NULL | ID сессии |
-| role | TEXT NOT NULL | `user` \| `assistant` |
-| content | TEXT NOT NULL | Текст реплики |
-| ts | TEXT NOT NULL | ISO-8601 UTC |
-
-Индексы: `idx_messages_session_ts (session_id, ts)`, `idx_messages_role (role)`.
-
-**CHECK:**
-```sql
-CHECK (role IN ('user','assistant'))
-```
-
-**Правило:** только `user.content` и `assistant.content`. Tool-calls, tool-responses, thinking не сохраняются (D-B1, I-15).
-
-### 3.2 sessions
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| session_id | TEXT PRIMARY KEY | `session-<hex>` |
-| started_at | TEXT NOT NULL | ISO-8601 |
-| ended_at | TEXT | ISO-8601 или NULL (активная сессия) |
-| topic_id | TEXT | FK `topics.topic_id` или NULL |
-| model | TEXT NOT NULL | Модель диалога |
-| message_count | INTEGER NOT NULL DEFAULT 0 | Число реплик |
-| **end_reason** | **TEXT** | `user_command` \| `timeout` \| `crash` \| `shutdown` или **NULL** (активная) |
-| archive_path | TEXT | Путь к ZIP |
-| processed | INTEGER NOT NULL DEFAULT 0 | 0 \| 1 |
-
-Индексы: `idx_sessions_started (started_at DESC)`, `idx_sessions_topic (topic_id)`.
-
-**CHECK** (D-SESSION-ACTIVE-NULLABLE, I-1, I-2):
-```sql
-CHECK ((ended_at IS NULL) = (end_reason IS NULL))
-CHECK (end_reason IS NULL OR end_reason IN ('user_command','timeout','crash','shutdown'))
-CHECK (processed IN (0, 1))
-```
-
-**Правила:**
-- **Активная сессия:** `ended_at IS NULL` и `end_reason IS NULL`.
-- **Завершённая:** оба заполнены.
-- Сессия без реплик (D-SESSION-WITHOUT-MESSAGES): закрывается с `ended_at`, `end_reason`, `message_count=0`; архив не создаётся.
-
-### 3.3 summaries
-
-Саммари L1/L2/L3.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| summary_id | TEXT PRIMARY KEY | 8 hex |
-| session_id | TEXT NULL | NULL для L3 |
-| topic_id | TEXT | FK `topics.topic_id` или NULL |
-| level | TEXT NOT NULL | `L1` \| `L2` \| `L3` |
-| status | TEXT NOT NULL | `saved` \| `on_clarification` |
-| **revision** | **INTEGER NOT NULL DEFAULT 1** | Номер ревизии (для L3) |
-| **content_hash** | **TEXT** | SHA-256 содержимого (для L3) |
-| created | TEXT NOT NULL | ISO-8601 |
-| model | TEXT NOT NULL | Модель суммаризации |
-| content | TEXT NOT NULL | Markdown |
-| contradicts | TEXT | JSON-массив ID |
-| supersedes | TEXT | JSON-массив ID |
-| superseded_by | TEXT | ID или NULL |
-| source_archives | TEXT | JSON-массив ID сессий |
-| source_summaries | TEXT | JSON-массив ID |
-| tags | TEXT | JSON-массив строк |
-
-Индексы:
-- `idx_summaries_topic (topic_id, level, created DESC)`
-- `idx_summaries_status (status)`
-- **`idx_summaries_one_l3_per_topic`** — частичный уникальный:
-```sql
-CREATE UNIQUE INDEX idx_summaries_one_l3_per_topic
-  ON summaries(topic_id) WHERE level = 'L3' AND topic_id IS NOT NULL;
-```
-
-**CHECK** (D-L3-REVISION-HISTORY, I-6, I-12):
-```sql
-CHECK (level IN ('L1','L2','L3'))
-CHECK (status IN ('saved','on_clarification'))
-CHECK (revision >= 1)
-CHECK (level != 'L3' OR session_id IS NULL)
-```
-
-**Правила:**
-- **L3 — одна запись на тему**, обновляется через `UPDATE` (D-E7). При изменении содержимого — `revision++`, обновление `content_hash`, запись в `l3_history` (D-L3-REVISION-HISTORY).
-- **L1/L2:** `revision = 1` всегда (не инкрементируется).
-- **content_hash** вычисляется как SHA-256 от `content`; для L1/L2 может быть NULL.
-- **Правка через UI-редактор** (`EditService`, D-EDIT-SERVICE-SUMMARY): для L1/L2 — без смены статуса; для L3 — полный цикл ревизии.
-- Все новые саммари — `on_clarification`.
-
-### 3.4 summaries_fts
-
-FTS5-индекс по `summaries.content`.
-
-```sql
-CREATE VIRTUAL TABLE summaries_fts USING fts5(
-  summary_id UNINDEXED,
-  content,
-  content='summaries',
-  content_rowid='rowid'
-);
-```
-
-Триггеры `summaries_ai`, `summaries_ad`, `summaries_au`.
-
-**Инвариант:** количество строк в `summaries_fts` совпадает с `summaries` (I-18).
-
-### 3.5 topics
-
-Темы.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| topic_id | TEXT PRIMARY KEY | kebab-case |
-| display_name | TEXT NOT NULL | Отображаемое имя |
-| description | TEXT | Описание для greeting-router |
-| created | TEXT NOT NULL | ISO-8601 |
-| status | TEXT NOT NULL | `active` \| `archived` |
-| embedding | BLOB | Кэш эмбеддинга для greeting-router (или NULL) |
-
-**CHECK:**
-```sql
-CHECK (status IN ('active','archived'))
-```
-
-### 3.6 knowledge
-
-Курируемая база знаний.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| knowledge_id | TEXT PRIMARY KEY | `kn-<hex>` |
-| category | TEXT NOT NULL | `self` \| `tool` \| `repo` \| `general` |
-| scope | TEXT NOT NULL | `global` \| `<topic_id>` |
-| display_name | TEXT NOT NULL | |
-| slug | TEXT NOT NULL | kebab-case, ≤ 50 символов |
-| content | TEXT NOT NULL | Markdown |
-| version | TEXT | Опционально |
-| sources | TEXT | JSON-массив URL |
-| updated | TEXT NOT NULL | ISO-8601 |
-| review_after | TEXT | ISO-8601 или NULL (`null` — никогда) |
-| **commit_hash** | **TEXT** | Только `self`, полный 40-символьный или **NULL** (вне git) |
-| tags | TEXT | JSON-массив строк |
-| needs_review | INTEGER NOT NULL DEFAULT 0 | 0 \| 1 |
-| source | TEXT | `artifact:<id>` при promotion |
-
-Индексы: `idx_knowledge_category (category)`, `idx_knowledge_scope (scope)`, `idx_knowledge_review_after (review_after)`.
-
-**CHECK** (D-COMMIT-HASH-NULLABLE, I-8):
-```sql
-CHECK (category IN ('self','tool','repo','general'))
-CHECK (needs_review IN (0, 1))
-CHECK (commit_hash IS NULL OR category = 'self')
-```
-
-**Правила:**
-- Поля `verified_at` нет (D-NO-VERIFIED-AT). Единственное поле проверки — `review_after`.
-- `commit_hash` — только для `category='self'`; вне git — NULL (D-COMMIT-HASH-NULLABLE). NULL не считается сбоем; `self_stale[]` пуст.
-- Редактирование через `EditService` (`review_after` не меняется); пересчёт эмбеддинга — в той же транзакции.
-
-**Дефолты `review_after`:**
-- `/knowledge add`: `now + 3 месяца`.
-- `/knowledge verify <id>`: `now + 3 месяца`.
-- `/knowledge postpone <id> <duration>`: `now + duration` (`1y`, `6m`, `3m`, `1m`, `1w`).
-
-### 3.7 artifacts
-
-Артефакты исследований.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| artifact_id | TEXT PRIMARY KEY | `ar-<hex>` |
-| topic_id | TEXT | FK `topics.topic_id` или NULL |
-| type | TEXT NOT NULL | `note` \| `excerpt` \| `search_result` \| `draft` |
-| title | TEXT NOT NULL | |
-| content | TEXT NOT NULL | Markdown |
-| source | TEXT | `user` \| `web_search` \| `dialog` |
-| tags | TEXT | JSON-массив строк |
-| created | TEXT NOT NULL | ISO-8601 |
-| updated | TEXT NOT NULL | ISO-8601 |
-
-Индекс: `idx_artifacts_topic (topic_id, created DESC)`.
-
-**CHECK:**
-```sql
-CHECK (type IN ('note','excerpt','search_result','draft'))
-CHECK (source IS NULL OR source IN ('user','web_search','dialog'))
-```
-
-### 3.8 soul
-
-Душа секретаря. Одна строка.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| id | INTEGER PRIMARY KEY | 1 |
-| content | TEXT NOT NULL | Markdown: `## Характер`, `## Ценности`, `## Стиль` |
-| version | INTEGER NOT NULL | Счётчик версий |
-| updated | TEXT NOT NULL | ISO-8601 |
-
-**CHECK** (I-3):
-```sql
-CHECK (id = 1)
-CHECK (version >= 1)
-```
-
-**Правило:** меняется только с согласия пользователя (через `soul_proposals` или UI-редактор `/edit soul`). История версий не хранится (D-E4). Команда `/soul edit` не вводится (D-SOUL-EDIT-COMMAND).
-
-### 3.9 user_profile
-
-Профиль пользователя. Одна строка.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| id | INTEGER PRIMARY KEY | 1 |
-| content | TEXT NOT NULL | Markdown: `## Интересы`, `## Стиль общения`, `## Эмоциональный фон`, `## Открытые предпочтения` |
-| updated | TEXT NOT NULL | ISO-8601 |
-
-**CHECK** (I-3):
-```sql
-CHECK (id = 1)
-```
-
-### 3.10 soul_proposals
-
-Предложения по душе.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| proposal_id | TEXT PRIMARY KEY | `sp-<hex>` |
-| run_id | TEXT | FK `reflection_runs.run_id` |
-| section | TEXT NOT NULL | `character` \| `values` \| `style` |
-| reason | TEXT NOT NULL | |
-| current | TEXT NOT NULL | Текущий текст секции |
-| proposed | TEXT NOT NULL | Предлагаемый текст |
-| status | TEXT NOT NULL | `pending` \| `accepted` \| `rejected` \| `edited` |
-| created_at | TEXT NOT NULL | ISO-8601 |
-| applied_at | TEXT | ISO-8601 или NULL |
-
-**CHECK:**
-```sql
-CHECK (section IN ('character','values','style'))
-CHECK (status IN ('pending','accepted','rejected','edited'))
-```
-
-### 3.11 calendar_events
-
-События календаря.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| event_id | TEXT PRIMARY KEY | `ev-<hex>` |
-| title | TEXT NOT NULL | |
-| description | TEXT | |
-| start | TEXT NOT NULL | ISO-8601 |
-| end | TEXT | ISO-8601 или NULL |
-| all_day | INTEGER NOT NULL | 0 \| 1 |
-| reminder_minutes | INTEGER | Дефолт 15 |
-| last_reminder_at | TEXT | ISO-8601 или NULL |
-| repeat | TEXT | `daily` \| `weekly` \| `monthly` \| `yearly` или NULL |
-| repeat_until | TEXT | ISO-8601 или NULL |
-| topic_id | TEXT | FK `topics.topic_id` или NULL |
-| created | TEXT NOT NULL | ISO-8601 |
-
-Индекс: `idx_calendar_start (start)`.
-
-**CHECK** (D-CALENDAR-VALIDATION, I-7):
-```sql
-CHECK (all_day IN (0, 1))
-CHECK (repeat IS NULL OR repeat IN ('daily','weekly','monthly','yearly'))
-CHECK (end IS NULL OR end >= start)
-CHECK (repeat_until IS NULL OR repeat_until >= start)
-```
-
-**Правило:** нарушение `end >= start` или `repeat_until >= start` → ERROR в UI, запись не создаётся.
-
-### 3.12 pending_briefs
-
-Брифы.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| brief_id | TEXT PRIMARY KEY | `br-<hex>` |
-| created_at | TEXT NOT NULL | ISO-8601 |
-| run_id | TEXT | FK `reflection_runs.run_id` |
-| summaries_checked | INTEGER NOT NULL | |
-| contradictions_found | INTEGER NOT NULL | |
-| l3_generated | INTEGER NOT NULL | |
-| soul_proposals_count | INTEGER NOT NULL | |
-| deferred | INTEGER NOT NULL DEFAULT 0 | 0 \| 1 |
-| deferred_at | TEXT | ISO-8601 или NULL |
-| failed_reason | TEXT | Или NULL |
-| contradictions | TEXT | JSON-массив (`summary_a`, `summary_b`, `topic_id`, `description`) |
-| reviews | TEXT | JSON-массив (`knowledge_id`, `display_name`, `category`, `review_after`) |
-| self_stale | TEXT | JSON-массив (`knowledge_id`, `commit_hash`, `current_hash`) |
-
-**CHECK:**
-```sql
-CHECK (deferred IN (0, 1))
-```
-
-**Принцип:** `deferred=1` — новая рефлексия не перезаписывает бриф; новый добавляется в таблицу. `self_stale` попадает в каждый бриф, пока не обновлено.
-
-### 3.13 reflection_runs
-
-История рефлексий.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| run_id | TEXT PRIMARY KEY | `run-<hex>` |
-| started_at | TEXT NOT NULL | ISO-8601 |
-| ended_at | TEXT | ISO-8601 или NULL |
-| depth | TEXT | `L1` \| `L2` \| `L3` |
-| topics_processed | TEXT | JSON-массив |
-| summaries_checked | INTEGER | |
-| contradictions_found | INTEGER | |
-| cross_topic_pairs_checked | INTEGER | |
-| cross_topic_contradictions | INTEGER | |
-| l3_generated | INTEGER | |
-| **l3_history** | **TEXT** | **JSON-массив `{topic_id, revision, updated_at, content_hash}`** (D-L3-REVISION-HISTORY, D-L3-HISTORY-LOCATION) |
-| user_profile_updated | INTEGER | 0 \| 1 |
-| soul_proposals_created | INTEGER | |
-| knowledge_reviews_due | INTEGER | |
-| knowledge_self_stale | INTEGER | |
-| resolutions | TEXT | JSON-массив `{resolution_id, summary_a, summary_b, action, resolved_at}` |
-| failed_reason | TEXT | Или NULL |
-| status | TEXT | `completed` \| `partial` \| `failed` |
-
-**CHECK:**
-```sql
-CHECK (depth IS NULL OR depth IN ('L1','L2','L3'))
-CHECK (status IS NULL OR status IN ('completed','partial','failed'))
-CHECK (user_profile_updated IS NULL OR user_profile_updated IN (0, 1))
-```
-
-**`action` в resolutions:** `accept_new` \| `keep_old` \| `deferred`.
-
-**Правило обновления `resolutions`:** создаётся в WF-3 как `[]`; WF-5 добавляет решение через `UPDATE reflection_runs SET resolutions = ...` (D-RESOLUTIONS-UPDATE).
-
-### 3.14 pending_operations
-
-Очередь отложенных операций.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| id | TEXT PRIMARY KEY | `op-<hex>` |
-| type | TEXT NOT NULL | см. payload |
-| session_id | TEXT | NULL если неприменимо |
-| payload | TEXT | JSON-объект или NULL |
-| created_at | TEXT NOT NULL | ISO-8601 |
-| attempts | INTEGER NOT NULL DEFAULT 1 | С 1 |
-| last_attempt | TEXT | ISO-8601 или NULL |
-| last_error | TEXT | Текст ошибки |
-| next_retry | TEXT | ISO-8601 или NULL |
-| status | TEXT NOT NULL | `pending` \| `running` \| `failed` \| `cancelled` |
-
-Индекс: `idx_pending_status_next (status, next_retry)`.
-
-**CHECK** (D-E8, I-4):
-```sql
-CHECK (type IN ('summarize','reflect','l3','restore','reminder','regenerate'))
-CHECK (attempts >= 1 AND attempts <= 4)
-CHECK (status IN ('pending','running','failed','cancelled'))
-```
-
-**Payload по типу:**
-
-| Тип | payload |
+## 2. Функциональные требования
+
+### 2.1 Диалог (dialog)
+
+**FR-D-01.** Диалог в одном окне JavaFX.
+**FR-D-02.** История сессии — в `chat_memory` (SQLite), доступна в течение сессии.
+**FR-D-03.** Ответы стримятся в UI.
+**FR-D-04.** Lazy retrieval: в контекст — только душа, сжатый профиль, L3 темы, список названий саммари, оглавление знаний. Содержимое — через `@Tool`.
+**FR-D-05.** Слэш-команды. Полный список — `README.md §Команды`.
+**FR-D-06.** Автоопределение темы через greeting-router; при низкой уверенности — выбор из списка.
+**FR-D-07.** Активная тема — в заголовке чата.
+**FR-D-08.** При новой сессии с незакрытой — предложить завершить или продолжить.
+**FR-D-09.** Результат отложенной операции — в чате.
+**FR-D-10.** Профиль пользователя и душа используются в ответах.
+**FR-D-11.** При конфликте знаний и саммари приоритет — у знаний; LLM указывает на противоречие.
+**FR-D-12.** Каждая слэш-команда имеет естественно-языковой аналог через `@Tool`. Полная таблица соответствия — в `ROADMAP.md Phase 20` и `DECISIONS.md` (D-FULL-NL-MAPPING).
+**FR-D-13.** Input guardrails выполняются **параллельно** с началом генерации ответа LLM (D-GLINER-PARALLEL-GUARDRAILS). Если guardrail вернул `deny` — генерация прерывается.
+**FR-D-14.** UI блокируется оверлеем «Идёт обработка…» **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Во время рефлексии UI остаётся доступным; статус отображается в статус-баре.
+**FR-D-15.** При сбое LLM во время диалога — ERROR в UI, без отложенного повтора. Реплика пользователя сохраняется в `messages`; ответ не ставится в `pending_operations` (D-DIALOG-NO-QUEUE, I-22).
+
+### 2.2 Сохранение диалога (raw-persist)
+
+**FR-RP-01.** Каждая реплика пишется в `messages` (SQLite) транзакционно. `.jsonl.tmp` не используется.
+**FR-RP-02.** При завершении сессии `messages.json` и `metadata.json` упаковываются в `archives/YYYY-MM-DD/session-<id>.zip`.
+**FR-RP-03.** Архив содержит полный диалог и метаданные (см. `DATA_MODEL §4`).
+**FR-RP-04.** Архивы иммутабельны.
+**FR-RP-05.** Crash-сессия (`sessions.ended_at IS NULL`) при старте закрывается с `end_reason = crash`; архивируется; суммаризация идёт по общему сценарию.
+**FR-RP-06.** В архив и SQLite — только `user.content` и `assistant.content`. Tool-calls, tool-responses, thinking не сохраняются (I-15).
+**FR-RP-07.** Сессия без реплик при завершении закрывается с `ended_at`, `end_reason`, `message_count=0`; архив не создаётся (D-SESSION-WITHOUT-MESSAGES).
+**FR-RP-08.** Активная сессия имеет `ended_at IS NULL` и `end_reason IS NULL`. Завершённая — оба заполнены (D-SESSION-ACTIVE-NULLABLE, I-1, I-2).
+
+### 2.3 Суммаризация (summarize)
+
+**FR-S-01.** После завершения сессии запускается суммаризация.
+**FR-S-02.** Суммаризация определяет затронутые темы.
+**FR-S-03.** Для каждой темы — отдельное саммари.
+**FR-S-04.** Саммари — запись в `summaries` с метаданными (`revision`, `content_hash`) и содержимым (решения, факты, открытые вопросы). Обновление FTS5 (`summaries_fts`, I-18) и `vec_embeddings` (`scope='summary'`, I-16) — в одной транзакции.
+**FR-S-05.** Привязка к теме через `topic_id`; L3 — `session_id = NULL` (I-12).
+**FR-S-06.** Все новые саммари — `on_clarification`.
+**FR-S-07.** Structured output (JSON Schema) для парсимости.
+**FR-S-08.** Сбой суммаризации → операция в `pending_operations` (тип `summarize`).
+
+### 2.4 Приветствие и выбор темы (greeting-router)
+
+**FR-G-01.** При старте: если есть необработанный бриф (`deferred=0`) — показывается бриф; иначе — приветствие с итогом.
+**FR-G-02.** Определение темы — через GLiNER2.5-Decide `Choice`. Порог авто-выбора — 0.7; порог показа списка — 0.4. Конфигурируемо.
+**FR-G-03.** При неуверенности — кнопки с темами + «Создать новую».
+**FR-G-04.** Явное задание темы через `/topic`.
+**FR-G-05.** Возможность начать чат без темы (`topic_id = NULL`).
+**FR-G-06.** Список тем по умолчанию — в конфигурации.
+**FR-G-07.** GLiNER2.5-Decide недоступна → операция падает с ERROR. Fallback не используется (D-LAYA-REPLACED).
+
+### 2.5 Поиск (search)
+
+**FR-SR-01.** Поиск по саммари, артефактам, знаниям.
+**FR-SR-02.** Scope: в теме или глобально; знания — всегда глобально.
+**FR-SR-03.** `/search <query>` — глобальный поиск.
+**FR-SR-04.** Результаты — с типом (📝 / 📄 / 📚) и ссылкой; для знаний — `sources`.
+**FR-SR-05.** Саммари — RRF (FTS5 + vector). Знания и артефакты — cosine similarity по `vec_embeddings`.
+**FR-SR-06.** При равном `score` — приоритет knowledge > summary > artifact (I-19).
+**FR-SR-07.** Web Search и URL Fetch — нативные Java `@Tool`. Защита от SSRF для URL — через `MediaFetcher` из Spring AI (D-SSRF-SPRING-AI, I-30). Для локальных путей — `FileAccessValidator` (D-LOCAL-PATH-VALIDATOR, I-29).
+
+### 2.6 Рефлексия (reflection)
+
+**FR-R-01.** Запуск по расписанию (ночью) или вручную (`/reflect`, `/reflect user`).
+**FR-R-02.** Этапы: L1 (внутри темы) → L2 (между темами) → L3 (обзоры) → reflect-user → reflect-soul → reflect-knowledge. **L2 выделена в отдельную Phase 10** (cross-topic: группировка по тегам, эмбеддинг-фильтр, счётчики `cross_topic_pairs_checked`/`cross_topic_contradictions`); не блокирует Phase 7 (см. D-F8).
+**FR-R-03.** Детекция противоречий: эмбеддинг-фильтр + NLI.
+**FR-R-04.** Результат — `contradicts[]` в саммари.
+**FR-R-05.** Саммари без противоречий → `saved`; с противоречиями → `on_clarification`.
+**FR-R-06.** Результаты — в таблицах `reflection_runs` и `pending_briefs` в SQLite.
+**FR-R-07.** Рефлексия отображается в статус-баре и **не блокирует UI** (D-REFLECTION-NON-BLOCKING-UI, I-23). Оверлей `OverlayBlocker` применяется только при `processing.step ∈ {archive, summarize, persist}`.
+**FR-R-08.** **Fail-fast:** при недоступности NLI, LLM или GLiNER2.5-Decide — вся рефлексия падает. Бриф содержит `failed_reason`. Не «продолжаем без NLI/L3/user/soul». Пользователь исправляет причину и запускает `/reflect` вручную (D-NO-FALLBACK-REFLECTION, I-21).
+**FR-R-09.** `reflect-knowledge` формирует два списка в брифе: `reviews[]` (откладываемо) и `self_stale[]` (неоткладываемо).
+**FR-R-10.** L3 обновляется через `UPDATE summaries` (`level='L3'`). При изменении содержимого инкрементируется `revision`, обновляется `content_hash`, запись добавляется в `l3_history` (формат `{topic_id, revision, updated_at, content_hash}`, D-L3-REVISION-HISTORY, D-L3-HISTORY-LOCATION, I-6, I-11).
+
+### 2.7 Утренний бриф
+
+**FR-B-01.** Формируется после рефлексии.
+**FR-B-02.** Показывается при следующем открытии UI вместо приветствия.
+**FR-B-03.** Содержит: статистику, `contradictions[]`, `reviews[]`, `self_stale[]`, `soul_proposals[]`, `failed_reason` (если упала).
+**FR-B-04.** Пользователь может отложить бриф (`deferred=1`); доступ через `/brief`.
+**FR-B-05.** Новая рефлексия не перезаписывает отложенный бриф; новый добавляется в таблицу `pending_briefs`.
+**FR-B-06.** `self_stale[]` повторяется в каждом брифе, пока не обновлено (I-24 → NFR-R-07).
+
+### 2.8 Просмотр и управление саммари
+
+**FR-M-01.** Дерево тем в левой панели.
+**FR-M-02.** Список саммари темы: L3 → L2 → L1 (хронологически).
+**FR-M-03.** Одинарный клик — просмотр содержимого в чате.
+**FR-M-04.** Кнопка «В редактор» открывает `MarkdownEditorDialog`; сохранение — через `EditService` (D-EDIT-SERVICE-SUMMARY). Для L1/L2 — без смены статуса; для L3 — `revision++`, обновление `content_hash`, запись в `l3_history`. **Реализуется в Phase 5 (шаг `05-09`), не в Phase 4** — редактор появляется вместе с `EditService`. L3-ветка **тестируется в Phase 8 (шаг `08-04`)** после появления L3.
+**FR-M-05.** Кнопки: «Удалить», «Перегенерировать», «Перепривязать».
+**FR-M-06.** Экран обработки архива: показать существующие саммари, создать новые, перегенерировать, удалить.
+**FR-M-07.** Ручная пометка `saved`.
+**FR-M-08.** Удаление саммари не удаляет архив.
+
+### 2.9 Артефакты
+
+**FR-A-01.** Сохранение заметок, выдержек, результатов поиска, черновиков в теме.
+**FR-A-02.** Артефакт — запись в таблице `artifacts` (`artifact_id`, `topic_id`, `type`, `title`, `content`, `source`, `tags`, `created`, `updated`).
+**FR-A-03.** Типы: `note`, `excerpt`, `search_result`, `draft`.
+**FR-A-04.** Не участвуют в рефлексии.
+**FR-A-05.** `@Tool`: `saveArtifact`, `listArtifacts`, `readArtifact`.
+**FR-A-06.** Индексируются в `vec_embeddings` (`scope='artifact'`) в одной транзакции с записью (D-VEC-UNIQUE-LOGICAL-KEY, I-13, I-17).
+**FR-A-07.** Удаление и перепривязка к другой теме.
+**FR-A-08.** Promotion артефакта в знание через `@Tool promoteToKnowledge` или `/knowledge from`. Создаётся знание с `source=artifact:<id>`, URL из артефакта → в `sources`, `needs_review=1`.
+**FR-A-09.** Редактирование артефакта через UI-редактор (`EditService`, WF-23).
+
+### 2.10 Знания
+
+**FR-K-01.** Курируемая база постоянной информации (документация, репозитории, знания о себе, общие факты).
+**FR-K-02.** Scope: `global` или `<topic_id>` (тематическое знание). Знание — запись в таблице `knowledge`.
+**FR-K-03.** Категории (enum): `self`, `tool`, `repo`, `general`.
+**FR-K-04.** Ключевые поля: `sources`, `review_after`, `commit_hash` (только `self`, nullable), `needs_review`, `source` (при promotion). Поле `verified_at` отсутствует (D-NO-VERIFIED-AT).
+**FR-K-05.** Не участвуют в рефлексии L1/L2/L3, не имеют статусов `saved`/`on_clarification`.
+**FR-K-06.** Содержимое — по запросу LLM через `@Tool readKnowledge`. В контексте — только оглавление знаний.
+**FR-K-07.** Включены в `/search` с иконкой 📚.
+**FR-K-08.** При первом запуске — `KnowledgeInitializer` записывает в таблицу `knowledge` структуру и категорию `self` из hardcoded шаблонов. При последующих — только проверка существования (D-F5, I-33).
+**FR-K-09.** Команды: `/knowledge add/open/verify/postpone/refresh/from/stale/self/tools`. Список — `README.md §Команды`.
+**FR-K-10.** `/knowledge stale` — знания с истёкшим `review_after` или `needs_review=1`.
+**FR-K-11.** Дефолт `review_after` — `now + 3 месяца`. `/knowledge verify` обновляет `review_after = now + 3 месяца`, `needs_review=0`. `/knowledge postpone` — `now + duration` (`1y|6m|3m|1m|1w`).
+**FR-K-12.** Знания категории `self` содержат `commit_hash` (полный git-хэш). Вне git-репозитория `commit_hash = NULL`; `self_stale[]` пуст, не считается сбоем (D-COMMIT-HASH-NULLABLE, I-8).
+**FR-K-13.** `/knowledge refresh <id>` — fetch `sources`, diff, решение пользователя. HTTP-режимы (D-HTTP-KNOWLEDGE-FAILURE-MODES): 404 → `needs_review=1`; 5xx/сеть → ERROR без пометки.
+**FR-K-14.** `/knowledge refresh self` — пересборка категории `self` из шаблонов; обновление `commit_hash` (если в git).
+**FR-K-15.** `/knowledge refresh all` — пакетный refresh.
+**FR-K-16.** Редактирование знания через UI-редактор (`EditService`, WF-23), включая обновление эмбеддинга (I-17). `review_after` не меняется.
+
+### 2.11 Векторный индекс
+
+**FR-IDX-01.** Эмбеддинги хранятся в единой виртуальной таблице `vec_embeddings` (`vec0`, `sqlite-vec`) с metadata columns `+scope` (`summary` | `knowledge` | `artifact`), `+entity_id`, `+model`, `+updated_at`. Размерность вектора — 768 (D-EMBEDDINGS-LOCAL-ONLY, I-14).
+**FR-IDX-02.** Индексация при создании/изменении сущности — в одной транзакции с основной записью; пересборка через `/reindex`.
+**FR-IDX-03.** `vec0` не поддерживает `ALTER`. Изменение схемы — только через `DROP`/`CREATE`/re-embed (D-VEC0-ALTER-DESTRUCTIVE).
+**FR-IDX-04.** Загрузка расширения `sqlite-vec` — через `enableLoadExtension(true)` + `load_extension("vec0")` (D-SQLITE-VEC-EXTENSION).
+**FR-IDX-05.** Логический ключ `(scope, entity_id)` — уникален; перед `INSERT` старая запись удаляется (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
+
+### 2.12 Календарь и напоминания
+
+**FR-C-01.** Локальное хранение событий — таблица `calendar_events` в SQLite.
+**FR-C-02.** Создание, редактирование, удаление.
+**FR-C-03.** Напоминания за N минут/часов/дней (дефолт — 15 минут).
+**FR-C-04.** Уведомление в чате при наступлении.
+**FR-C-05.** `@Tool`: `listEvents`, `createEvent`, `findEvent`, `deleteEvent`.
+**FR-C-06.** Экспорт в `.ics` — опционально.
+**FR-C-07.** Календарь может отображаться в окне CalendarFX (опционально).
+**FR-C-08.** Догоняющие напоминания: пропущенные за 24 часа показываются одним сообщением при старте.
+**FR-C-09.** Валидация при создании/редактировании: `end ≥ start` (если задан `end`), `repeat_until ≥ start` (если задан `repeat_until`). Нарушение → ERROR, запись не создаётся (D-CALENDAR-VALIDATION, I-7).
+
+### 2.13 Профиль пользователя
+
+**FR-U-01.** Хранится в таблице `user_profile` (одна строка, I-3). Начальная строка `id=1` создаётся Flyway-миграцией Phase 0 (D-ALL-IN-SQLITE, D-FLYWAY-CHAT-MEMORY); pre-flight (`D-F6`) восстанавливает дефолт только при внешнем удалении.
+**FR-U-02.** Содержит: интересы, стиль общения, эмоциональный фон, открытые предпочтения.
+**FR-U-03.** Обновление ночью (`reflect-user`) с чанкованием по дням; вручную — `/reflect user`.
+**FR-U-04.** Сжатая версия в контексте диалога; полная — через `@Tool getProfile` (D-D1).
+**FR-U-05.** Просмотр через `/profile`, редактирование через UI-редактор (`EditService`, WF-23).
+**FR-U-06.** Профиль не меняет душу автоматически.
+
+### 2.14 Душа
+
+**FR-SO-01.** Хранится в таблице `soul` (одна строка, I-3): `content`, `version`, `updated`. Секции: `## Характер`, `## Ценности`, `## Стиль`. Начальная строка `id=1` создаётся Flyway-миграцией Phase 0 (D-ALL-IN-SQLITE, D-FLYWAY-CHAT-MEMORY); pre-flight (`D-F6`) восстанавливает дефолт только при внешнем удалении.
+**FR-SO-02.** Используется в системном промпте.
+**FR-SO-03.** Меняется только с согласия пользователя (I-32).
+**FR-SO-04.** Предложения формируются ночью (`reflect-soul`) и записываются в таблицу `soul_proposals` (`status=pending`).
+**FR-SO-05.** Пользователь может принять (`/soul apply`), отклонить (`/soul reject`), отредактировать через UI-редактор (`/edit soul` или кнопка в `SoulView`; D-SOUL-EDIT-COMMAND). Команда `/soul edit` не вводится.
+**FR-SO-06.** История версий не хранится — только `version` и `applied_at` в `soul_proposals` (D-E4).
+
+### 2.15 Внешние инструменты
+
+**FR-EXT-01.** Запуск CLI-инструментов из белого списка (I-28).
+**FR-EXT-02.** `@Tool runExternalAgent(name, task, cwd?, timeout?)`.
+**FR-EXT-03.** Результат (stdout/stderr, усечено до 1 МБ) — в чат. stdout очищается от result-marker тегов.
+**FR-EXT-04.** Логи в `workspace/logs/external/`, аудит в `audit.jsonl` (I-31).
+**FR-EXT-05.** Headless-режим.
+**FR-EXT-06.** cwd — параметр или `workspace/`; env — whitelist (`PATH`, `HOME`, `LANG`).
+**FR-EXT-07.** Result-marker: `<result path="..." type="image|text|log"/>`. Проверка path:
+- URL → `MediaFetcher` (Spring AI, D-SSRF-SPRING-AI, I-30);
+- локальный файл → `FileAccessValidator` (whitelist директорий и расширений, лимит 10 МБ, D-LOCAL-PATH-VALIDATOR, I-29).
+**FR-EXT-08.** Команды `/tools`, `/run`, `/logs`.
+
+### 2.16 Очередь отложенных операций
+
+**FR-Q-01.** Хранится в `pending_operations`.
+**FR-Q-02.** Операция попадает в очередь при временном сбое. Тип `dialog` не используется (D-DIALOG-NO-QUEUE, I-22).
+**FR-Q-03.** Auto-retry с backoff: 1 мин → 5 → 15 → 1 час (I-26).
+**FR-Q-04.** Retry по событию «ресурс доступен».
+**FR-Q-05.** Ручной retry: `/pending`, `/retry <id>`, `/retry all`, `/cancel <id>`.
+**FR-Q-06.** `attempts` с 1; `failed` после 4 попыток (I-4, I-25).
+**FR-Q-07.** Идемпотентность (I-27).
+**FR-Q-08.** Retry-операции **не блокируют UI**, но сериализуют запись через writer-pool (D-CONCURRENCY).
+**FR-Q-09.** Проверка очереди при старте.
+**FR-Q-10.** Результат — в чате.
+
+### 2.17 Pre-flight check
+
+**FR-PF-01.** Проверка критичных ресурсов: LLM, модели, workspace, SQLite, `sqlite-vec` extension, `processing`, `pending_operations`, версия схемы БД (таблица `schema_version`), душа, структура БД.
+
+**Критичные проверки:**
+- LLM, модели, workspace, SQLite, `sqlite-vec`;
+- **GLiNER2.5-Decide** — критичная;
+- **NLI** — критичная, если `remembrancer.reflection.enabled=true` (default). Заменяет D-NLI-NOT-CRITICAL (D-NLI-CRITICAL-IF-REFLECTION).
+
+**Условные проверки:** внешние CLI — если whitelist не пуст.
+**FR-PF-02.** Критичные ошибки блокируют запуск; экран диагностики (I-24).
+**FR-PF-03.** WARN — только для ресурсов (RAM, диск); не блокирует.
+**FR-PF-04.** Фоновая проверка LLM раз в 30 секунд.
+**FR-PF-05.** Проверка моделей перед тяжёлыми операциями.
+**FR-PF-06.** `@Tool checkSystemResources()`.
+**FR-PF-07.** При включённой рефлексии NLI обязательна: модель должна быть загружена до открытия `MainWindow`.
+
+### 2.18 Версионирование
+
+**FR-V-01.** Единственная версия схемы БД — таблица `schema_version` (Flyway). `file_schema_version` не существует (D-ALL-IN-SQLITE). Имя `db_schema_version` как таблицы/поля не используется.
+**FR-V-02.** Проверка при старте.
+**FR-V-03.** При расхождении — Flyway-миграция.
+**FR-V-04.** Бэкап `workspace/remembrancer.db` перед миграцией.
+**FR-V-05.** Миграция `vec_embeddings` — разрушительная (`DROP`/`CREATE`/re-embed), выполняется только при явной смене модели эмбеддингов (D-VEC0-ALTER-DESTRUCTIVE).
+
+### 2.19 Мультиязычность
+
+**FR-I18N-01.** Все UI-строки в `ResourceBundle`. **Закладывается в Phase 0 (шаг `00-06`) вместе с базовым UI; полируется в Phase 14 (шаг `14-02`).**
+**FR-I18N-02.** Русский — по умолчанию; английский — опционально.
+**FR-I18N-03.** Новый язык — новый `.properties` без изменений кода.
+
+### 2.20 Изображения
+
+**FR-IMG-01.** `ImageMessage` в `ChatView`.
+**FR-IMG-02.** `@Tool showImage(path, caption)`.
+**FR-IMG-03.** Валидация path через `FileAccessValidator` (D-LOCAL-PATH-VALIDATOR, I-29): whitelist директорий (`workspace/`, `~/Downloads/`, `/tmp/`), whitelist расширений (png/jpg/jpeg/gif/webp/svg), лимит 10 МБ.
+**FR-IMG-04.** Result-marker `type="image"` показывает изображение автоматически.
+**FR-IMG-05.** Клик — открытие во внешнем просмотрщике.
+
+### 2.21 Диаграммы и графики
+
+**FR-DIA-01.** `@Tool generateDiagram(code)` — PlantUML для схем и диаграмм. `@Tool generateChart(spec)` — JFreeChart для графиков данных.
+**FR-DIA-02.** Рендеринг: PlantUML → SVG headless с ELK layout (встроен в `plantuml.jar` с V1.2024.6, Graphviz не требуется). JFreeChart → SVG (через JFreeSVG) / PNG. Отображение через `ImageMessage`. Без Docker (D-PLANTUML-ELK, D-MERMAID-REPLACED-ADDENDUM).
+**FR-DIA-03.** Поддерживаемые типы PlantUML: sequence, activity, gantt, mindmap. Class/component — с пометкой о возможных артефактах раскладки.
+**FR-DIA-04.** **Failure modes:**
+- Инфраструктурный сбой (PlantUML или JFreeChart не загрузился) → ERROR в UI.
+- Per-diagram сбой (невалидный код от LLM) → показать код как код-блок с пометкой.
+
+### 2.22 Голос
+
+**FR-VO-01.** Push-to-talk (кнопка «🎤»).
+**FR-VO-02.** STT — Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`).
+**FR-VO-03.** TTS — Voices (ONNX), кнопка «🔊» на репликах.
+**FR-VO-04.** Индикаторы: **«Слушаю…» → «Распознаю…» → «Думаю…» → «Говорю…»** (D-VOICE-INDICATORS-ORDER).
+**FR-VO-05.** Настройки голоса/языка/скорости.
+**FR-VO-06.** **jpackage:** native-библиотеки Whisper извлекаются из JAR при сборке, упаковываются в `app/native/`, загрузка через `System.load()` (D-WHISPER-JPACKAGE). Smoke-тест упакованного образа — Phase 13 (шаг `13-05`), не Phase 18.
+
+### 2.23 Decision-слой
+
+**FR-JEV-01.** Децентрализованный decision-слой. Заменяет Laya/Jev. Распределение 10 точек по четырём механизмам.
+**FR-JEV-02.** 10 точек: greeting-router, gate tool calls, model router, tool selection, judge, queue prioritization, reflection check, RAG post-processor, input guardrails, confidence gating.
+**FR-JEV-03.** Распределение:
+- **GLiNER2.5-Decide (ONNX):** greeting-router, input guardrails, confidence gating.
+- **Spring AI встроенные:** gate tool calls (`ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`), tool selection (`ToolSearchToolCallingAdvisor`).
+- **Основная LLM:** judge, RAG post-processor, model router.
+- **Правила:** queue prioritization, reflection check.
+**FR-JEV-04.** GLiNER2.5-Decide — 340M параметров, Apache-2.0, ONNX Runtime Java API, DeBERTa-v3-large энкодер. Загружается один раз при старте. Latency ~167 мс на CPU (D-GLINER-ONNX-SETUP). Выбор tokenizer (DJL или собственная реализация) фиксируется по итогам spike `00-08` (D-SPIKE-EXTERNAL-DEPS).
+**FR-JEV-05.** Типизированные решения: `Choice`, `Score`, `Noul`.
+**FR-JEV-06.** **Fail-fast:** GLiNER2.5-Decide недоступна → операция падает. Pre-flight проверяет модель как критичную (FR-PF-01).
+**FR-JEV-07.** Пороги greeting-router конфигурируемы.
+**FR-JEV-08.** Input guardrails выполняются параллельно с генерацией ответа LLM (D-GLINER-PARALLEL-GUARDRAILS).
+
+### 2.24 UI-редактор
+
+**FR-EDIT-01.** Диалоговое окно редактирования (`MarkdownEditorDialog`) для души, профиля, знаний, артефактов и **саммари (включая L3)** (D-EDIT-SERVICE-SUMMARY).
+**FR-EDIT-02.** Markdown-редактор (RichTextFX) + live-превью (commonmark + WebView).
+**FR-EDIT-03.** Сохранение — через `EditService` в транзакции через writer-pool. Для знаний/артефактов — пересчёт эмбеддинга в той же транзакции (I-17).
+**FR-EDIT-04.** Для души — `version++`, `updated=now`. Для знаний — `updated=now`, без изменения `review_after`. Для L3-саммари — `revision++`, обновление `content_hash`, запись в `l3_history` (D-EDIT-SERVICE-SUMMARY, D-L3-REVISION-HISTORY, I-6).
+**FR-EDIT-05.** Команда `/edit <entity> <id>` и NL-аналог («отредактируй душу»).
+**FR-EDIT-06.** Экспорт/импорт markdown (`/export soul`, `/export knowledge <id>`, `/export l3 <topic>`, `/import`) — опционально, через тот же `EditService`.
+**FR-EDIT-07.** Редактор недоступен только при `processing.step ∈ {archive, summarize, persist}` (D-REFLECTION-NON-BLOCKING-UI, I-23). Во время рефлексии редактор доступен.
+**FR-EDIT-08.** Валидация: для души — обязательные секции; для знаний — `display_name`, `category`.
+
+### 2.25 Конкурентность
+
+**FR-CONC-01.** Writer-pool: `maximumPoolSize=1`. Read-pool: 4–8. `journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=ON` (D-CONCURRENCY).
+**FR-CONC-02.** Все записи проходят через `ConcurrencyGuard` (writer-lock).
+**FR-CONC-03.** UI блокируется оверлеем **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Во время рефлексии UI не блокируется.
+**FR-CONC-04.** Retry-операции не блокируют UI, но сериализуют запись через writer-pool.
+
+---
+
+## 3. Нефункциональные требования
+
+### Локальность
+
+**NFR-L-01.** По умолчанию — без облаков. Облачные LLM, Web Search — опционально.
+**NFR-L-02.** Смена LLM-провайдера — одной конфигурационной настройкой, без смены стартера.
+**NFR-L-03.** NLI, GLiNER2.5-Decide, Whisper, Voices — всегда локальные.
+**NFR-L-04.** Эмбеддинги всегда локальные: модель `nomic-embed-text`, размерность 768 (D-EMBEDDINGS-LOCAL-ONLY, I-14). Облачные LLM используются только для генерации текста и не влияют на векторный индекс.
+**NFR-L-05.** Данные — в SQLite (`remembrancer.db`).
+
+### Платформа
+
+**NFR-P-01.** Java 25, Spring Boot 4.x, Gradle (Kotlin DSL, Version Catalog). **OpenJDK 25** — достаточно. GraalVM не требуется (D-GRAALVM-OPTIONAL).
+**NFR-P-02.** JavaFX, нативное оконное приложение.
+**NFR-P-03.** Хранение: SQLite; файлы — только архивы, промпты, generated, логи.
+**NFR-P-04.** Docker не требуется (D-A4).
+**NFR-P-05.** Браузер не требуется.
+**NFR-P-06.** Python, Node.js, uvx не требуются.
+**NFR-P-07.** Web Search, URL Fetch, календарь — нативно на Java (без MCP, D-F7).
+**NFR-P-08.** Один Gradle-модуль.
+
+### Производительность
+
+**NFR-PF-01.** Первый токен ответа < 3 сек (локальная LLM).
+**NFR-PF-02.** Определение темы < 1 сек (GLiNER2.5-Decide, ~167 мс).
+**NFR-PF-03.** Суммаризация сессии ≤ 5 мин.
+**NFR-PF-04.** Поиск по саммари (RRF) < 150 мс при 5000 записях.
+**NFR-PF-05.** Pre-flight < 10 сек.
+**NFR-PF-06.** Retrieval `@Tool` < 200 мс.
+**NFR-PF-07.** Рендеринг PlantUML/JFreeChart < 2 сек.
+**NFR-PF-08.** STT (`ggml-base`) < 5 сек на 10-секундную реплику.
+
+### Надёжность
+
+**NFR-R-01.** Crash: реплики восстанавливаются из `messages`; сессия закрывается с `end_reason = crash`; теряются только tool-calls и thinking.
+**NFR-R-02.** Архивы записываются атомарно (`.zip.tmp` → `.zip`).
+**NFR-R-03.** Фоновые процессы идемпотентны (I-27).
+**NFR-R-04.** **Fail-fast:** функциональные сбои → ERROR + сообщение в UI. WARN — только для ресурсов (D-FAIL-FAST).
+**NFR-R-05.** Висящая запись `processing` → предложить восстановление при старте.
+**NFR-R-06.** Брифы и отложенные операции не теряются при выключении.
+**NFR-R-07.** `self_stale` повторяется в каждом брифе, пока не обновлено.
+
+### Безопасность
+
+**NFR-S-01.** Локальный однопользовательский режим, без аутентификации.
+**NFR-S-02.** Не открывает входящих портов. Исходящие — только Ollama, опционально облачные LLM / Web Search.
+**NFR-S-03.** Не выполняет произвольные команды. Внешние инструменты — только из whitelist (I-28). Интерпретаторы (`sh`, `bash`, `python`, `node`) запрещены в whitelist.
+**NFR-S-04.** Защита от SSRF для URL — через `MediaFetcher` (Spring AI, D-SSRF-SPRING-AI, I-30). Для локальных путей — `FileAccessValidator` (D-LOCAL-PATH-VALIDATOR, I-29).
+**NFR-S-05.** ImageMessage: whitelist директорий и расширений, лимит размера (через `FileAccessValidator`).
+**NFR-S-06.** Душа, профиль, знания не меняются автоматически (кроме первичной инициализации категории `self`, I-32, I-33).
+
+### Удобство
+
+**NFR-U-01.** Все действия в одном окне (CalendarFX — опционально отдельно).
+**NFR-U-02.** Прогресс-бар при блокировке UI.
+**NFR-U-03.** Ошибки — в чате, читаемо.
+**NFR-U-04.** Автодополнение команд по Tab.
+**NFR-U-05.** Статус-бар: состояние LLM, модель, очередь, шаг текущей операции.
+**NFR-U-06.** Splash screen с прогрессом pre-flight.
+**NFR-U-07.** UI-строки в `ResourceBundle` (ru + en).
+
+### Расширяемость
+
+**NFR-E-01.** Модель на задачу — в конфигурации.
+**NFR-E-02.** Промпты в `workspace/prompts/`, правятся без пересборки (D-A3).
+**NFR-E-03.** Новые задачи не требуют изменений UI.
+**NFR-E-04.** `@Tool`-методы регистрируются автоматически; наборы различаются по задачам (D-D4).
+**NFR-E-05.** Белый список и категории знаний расширяемы через конфигурацию.
+
+### Ограничения
+
+**NFR-C-01.** Масштаб: до 50 тем, 5000 саммари, 1000 знаний.
+**NFR-C-02.** Один пользователь.
+**NFR-C-03.** Потери при kill — только tool-calls и thinking.
+**NFR-C-04.** Windows: Whisper требует AVX2/FMA/F16C. macOS и Linux — без ограничений.
+
+---
+
+## 4. Acceptance criteria (ключевые сценарии)
+
+Полные сценарии — в `WORKFLOWS.md`. Здесь — краткие критерии приёмки.
+
+**AC-1. Завершение сессии.** Архив создан, саммари в `summaries` со статусом `on_clarification`, индексы FTS5 и `vec_embeddings` обновлены, `chat_memory` очищен, показан бриф (или приветствие). Сессия имеет заполненные `ended_at` и `end_reason` (I-1).
+
+**AC-2. Определение темы.** GLiNER2.5-Decide `Choice` — порог 0.7 для авто, 0.4 для показа списка.
+
+**AC-3. Ночная рефлексия.** L1/L2/L3, `contradicts` записан, `saved`/`on_clarification` обновлены, `reviews[]` и `self_stale[]` в брифе. При сбое NLI, LLM или GLiNER2.5-Decide — `failed_reason` (I-21). UI не блокируется; статус в статус-баре (I-23).
+
+**AC-4. Утренний бриф.** Показывается вместо приветствия. Кнопки: конфликты, `reviews[]`, `self_stale[]`, `soul_proposals[]`.
+
+**AC-5. Разрешение конфликта.** «Принять новое» → старое удаляется. «Оставить старое» → новое удаляется. Решение обновляется в `reflection_runs.resolutions` через `UPDATE` (D-RESOLUTIONS-UPDATE).
+
+**AC-6. Pre-flight check.** Критичные ошибки → экран диагностики (I-24). GLiNER2.5-Decide — критичная. **NLI — критичная при `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION).
+
+**AC-7. Отложенная операция.** `attempts = 1` (I-25), backoff (I-26), `failed` после 4 попыток (I-4). Не блокирует UI. Тип `dialog` не используется (I-22).
+
+**AC-8. Календарь.** Создание → таблица `calendar_events` с валидацией (I-7); напоминание → чат; догоняющие — окно 24 часа.
+
+**AC-9. Артефакт.** Запись в `artifacts`, тип в поле `type`, индексация в `vec_embeddings` (scope=`artifact`) с уникальностью по `(scope, entity_id)` (I-13, I-17).
+
+**AC-10. Promotion.** Артефакт → знание с `source=artifact:<id>`, `needs_review=1`.
+
+**AC-11. Внешний инструмент.** cwd/env/лимит/result-marker. Локальные пути проверяются `FileAccessValidator` (I-29), URL — `MediaFetcher` (I-30). Аудит в `audit.jsonl` (I-31).
+
+**AC-12. Инициализация знаний.** Первый запуск → категория `self` из шаблонов. Последующие — только проверка (I-33). Вне git `commit_hash = NULL`, не сбой (I-8).
+
+**AC-13. Векторный поиск.** RRF (FTS5 + vector) для саммари; cosine для знаний и артефактов; приоритет knowledge > summary > artifact (I-19).
+
+**AC-14. Мультиязычность.** Переключение языка → перерисовка из `messages_<lang>.properties`, состояние сохраняется.
+
+**AC-15. UI-редактор.** Правка души/профиля/знания/артефакта/саммари через `MarkdownEditorDialog` → `EditService` → транзакционное обновление в БД (для знаний/артефактов — пересчёт эмбеддинга; для L3 — `revision++`, `content_hash`, `l3_history`).
+
+**AC-16. Конкурентность.** UI блокируется оверлеем только при `processing.step ∈ {archive, summarize, persist}` (I-23). Во время рефлексии UI доступен. Retry-операции выполняются в фоне, не блокируя UI.
+
+**AC-17. Голос.** Индикаторы в порядке: Слушаю → Распознаю → Думаю → Говорю.
+
+**AC-18. PlantUML.** Рендеринг sequence/activity без Graphviz через ELK. Class/component — с пометкой о возможных артефактах.
+
+---
+
+## 5. Привязка FR к фазам
+
+Фазы соответствуют `ROADMAP.md` (D-PHASE-RESTRUCTURE). Сводная таблица шагов — `INDEX.md`.
+
+| Фаза | FR |
 |---|---|
-| `summarize` | `{session_id, topic_id?}` |
-| `reflect` | `{run_id, stages[]}` |
-| `l3` | `{topic_id, source_summaries[]}` |
-| `restore` | `{session_id, from_step}` |
-| `reminder` | `{event_id, title, start, minutes_until_start}` |
-| `regenerate` | `{session_id, topic_id?}` |
+| 0. Скелет + spike внешних зависимостей | FR-PF-01..03 (частично), NFR-P-01..08, FR-CONC-01 (инфраструктура), FR-IDX-04, **FR-I18N-01 (закладка)**; spike — `D-SPIKE-EXTERNAL-DEPS` |
+| 1. Диалог и raw-persist | FR-D-01..04, FR-D-15, FR-RP-01..08, FR-D-09 |
+| 2. Суммаризация | FR-S-01..08, FR-M-01..03, FR-M-08 |
+| 3. Темы + greeting-router + GLiNER setup | FR-G-01..07, FR-D-06..07, FR-D-13, FR-JEV-04..08 |
+| 4. Управление саммари + vector | FR-M-05..07, FR-SR-01..06, FR-IDX-01..03, FR-IDX-05 |
+| 5. Артефакты, знания, promotion + vector + UI-редактор | FR-A-01..09, FR-K-01..16, FR-EDIT-01..08, **FR-M-04** |
+| 6. Pre-flight + очередь + конкурентность | FR-PF-01..07, FR-Q-01..10, FR-D-08, FR-D-14, FR-CONC-02..04 |
+| 7. Рефлексия, профиль, душа | FR-R-01..10 (кроме L2), FR-B-01..06, FR-U-01..06, FR-SO-01..06 |
+| 8. L3 | FR-R-10 (в рамках FR-S-04, FR-M-02); тест L3-ветки `EditService` (FR-M-04) |
+| 9. Календарь | FR-C-01..09 |
+| 10. L2 | FR-R-02 (L2 — cross-topic; выделена в отдельную фазу, т.к. не блокирует Phase 7; D-F8) |
+| 11. Web Search + URL Fetch | FR-SR-07 |
+| 12. Миграции | FR-V-01..05, FR-IDX-03 |
+| 13. jpackage | NFR-P-04..06, FR-VO-06 (**smoke-тест Whisper в jpackage-образе** — `13-05`) |
+| 14. UI-полировка | NFR-U-01..07, **FR-I18N-02..03** (FR-I18N-01 — полировка после закладки в Phase 0) |
+| 15. Внешние инструменты + result-marker | FR-EXT-01..08 |
+| 16. Изображения | FR-IMG-01..05 |
+| 17. Диаграммы и графики | FR-DIA-01..04 |
+| 18. Голос | FR-VO-01..05 (FR-VO-06 — см. Phase 13) |
+| 19. Decision-слой (остальные точки) | FR-JEV-01..03 |
+| 20. Natural language access | FR-D-12 |
 
-**Правило (D-DIALOG-NO-QUEUE):** тип `dialog` **не используется**. Сбой LLM во время диалога не приводит к записи в `pending_operations`.
-
-**Backoff:** 1 мин → 5 → 15 → 1 час; `failed` после 4 попыток (D-E8).
-
-### 3.15 processing
-
-Маркер активной обработки. Максимум одна строка.
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| id | INTEGER PRIMARY KEY | 1 |
-| active | INTEGER NOT NULL | 0 \| 1 |
-| session_id | TEXT | ID обрабатываемой сессии |
-| step | TEXT NOT NULL | см. ниже |
-| started_at | TEXT NOT NULL | ISO-8601 |
-| pid | INTEGER | PID процесса |
-
-**step:** `archive` \| `analyze` \| `summarize` \| `persist` \| `cleanup` \| `reflect-L1` \| `reflect-L2` \| `reflect-L3` \| `reflect-user` \| `reflect-soul` \| `reflect-knowledge`.
-
-**CHECK** (I-3, I-9):
-```sql
-CHECK (id = 1)
-CHECK (active IN (0, 1))
-CHECK (step IN ('archive','analyze','summarize','persist','cleanup',
-                'reflect-L1','reflect-L2','reflect-L3',
-                'reflect-user','reflect-soul','reflect-knowledge'))
-```
-
-**Правило UI-блокировки** (D-REFLECTION-NON-BLOCKING-UI, I-23):
-- `OverlayBlocker` активен **только** при `step ∈ {archive, summarize, persist}`.
-- `step ∈ {reflect-L1, reflect-L2, reflect-L3, reflect-user, reflect-soul, reflect-knowledge}` — UI остаётся доступным; прогресс — в статус-баре.
-- Retry-операции (`pending_operations`) не блокируют UI, но сериализуют запись через writer-pool.
-
-### 3.16 chat_memory
-
-Spring AI `JdbcChatMemoryRepository`. Схема создаётся Flyway (`initialize-schema=never`).
-
-**Содержит:** только реплики (роли `user` и `assistant`). Tool-calls, tool-responses, thinking не сохраняются (D-B1, I-15).
-**conversationId = session_id** (D-B3).
-**Очистка:** при `/end` и `/new` (D-B2).
-
-**Lock схемы** (D-CHAT-MEMORY-SCHEMA-LOCK): точная версия Spring AI фиксируется в `gradle/libs.versions.toml`. Интеграционный тест — Flyway создаёт `chat_memory`, `JdbcChatMemoryRepository` пишет и читает.
-
-### 3.17 schema_version
-
-| Колонка | Тип | Описание |
-|---|---|---|
-| version | INTEGER PRIMARY KEY | Номер версии |
-| applied_at | TEXT NOT NULL | ISO-8601 |
-
-**Правило:** **единственная версия схемы БД** (D-ALL-IN-SQLITE). Имя `db_schema_version` как таблица/поле **не используется**. `file_schema_version` не существует.
-
-### 3.18 vec_embeddings
-
-Единая виртуальная таблица (`vec0` из `sqlite-vec`) с metadata columns (D-VEC-EMBEDDINGS-ONE-TABLE). Metadata columns объявляются с префиксом `+`.
-
-```sql
-CREATE VIRTUAL TABLE vec_embeddings USING vec0(
-  vector float[768] distance_metric=cosine,
-  +scope TEXT NOT NULL,
-  +entity_id TEXT NOT NULL,
-  +model TEXT NOT NULL,
-  +updated_at TEXT NOT NULL
-);
-```
-
-- `scope`: `summary` | `knowledge` | `artifact`.
-- `entity_id`: `summary_id` / `knowledge_id` / `artifact_id`.
-- Модель: `nomic-embed-text` (**всегда локальная**, D-EMBEDDINGS-LOCAL-ONLY).
-- Размерность: **768** (I-14).
-
-**Логический ключ** (D-VEC-UNIQUE-LOGICAL-KEY, I-13): `(scope, entity_id)` — уникален. `vec0` не поддерживает `UNIQUE`. Правило обеспечивается `EmbeddingRepository.upsert()`:
-```sql
-DELETE FROM vec_embeddings WHERE scope = ? AND entity_id = ?;
-INSERT INTO vec_embeddings (vector, scope, entity_id, model, updated_at) VALUES (...);
-```
-Операция — в одной транзакции с записью сущности.
-
-**Ограничение (D-VEC0-ALTER-DESTRUCTIVE):** `vec0` не поддерживает `ALTER`. Любое изменение схемы (размерность, метрика, набор metadata columns) — только через `DROP TABLE` / `CREATE VIRTUAL TABLE` / re-embed. Выполняется только при **явной смене модели эмбеддингов** в конфигурации.
-
-**Правило:** все эмбеддинги в SQLite. Файловый кэш не используется.
+**Сквозные:** FR-D-05 (команды — по фазам), FR-D-10, FR-D-11, FR-EDIT-01..08, FR-CONC-01..04.
 
 ---
 
-## 4. Архив сессии
+## 6. Отложено (вне Phase 0–20)
 
-**Путь:** `workspace/archives/YYYY-MM-DD/session-<id>.zip`.
-
-**Генерируется из таблицы `messages`** по `session_id` при завершении сессии. `<date>` — по `started_at`. **Промежуточный `.jsonl.tmp` не используется** (D-NO-TMP).
-
-**Состав ZIP:**
-
-```
-session-a1b2c3.zip
-├── messages.json
-└── metadata.json
-```
-
-### 4.1 messages.json
-
-| Поле | Тип | Обязательно |
-|---|---|---|
-| session_id | string | да |
-| messages | array | да |
-| messages[].ts | ISO-8601 | да |
-| messages[].role | string | да |
-| messages[].content | string | да |
-
-**Без `schema_version`** — версия из `metadata.json` (D-B11).
-
-### 4.2 metadata.json
-
-| Поле | Тип | Обязательно |
-|---|---|---|
-| schema_version | int | да |
-| session_id | string | да |
-| started_at | ISO-8601 | да |
-| ended_at | ISO-8601 | да |
-| topic_id | string \| null | да |
-| model | string | да |
-| message_count | int | да |
-| end_reason | string | да |
+- Семантическая кластеризация тем (вместо группировки по тегам).
 
 ---
 
-## 5. Промпты
-
-**Путь:** `workspace/prompts/<task>.md`.
-
-При первом запуске создаются дефолтные промпты. Правятся пользователем без пересборки приложения (D-A3).
-
-**Список LLM-задач:** `dialog`, `summarize`, `reflection-l1`, `reflection-l2`, `l3-generation`, `user-reflection`, `soul-reflection`, `artifact-save`, `diagram`, `chart`.
-
-**Не являются LLM-задачами** (промпты не создаются):
-- `greeting-router` — GLiNER2.5-Decide `Choice`.
-- `knowledge-check` — детерминированная проверка без LLM.
-
----
-
-## 6. Логи и аудит
-
-### 6.1 app.log
-
-**Путь:** `workspace/logs/app.log`. Ротация 10 МБ или по дате.
-
-### 6.2 Логи внешних инструментов
-
-**Путь:** `workspace/logs/external/YYYY-MM-DD-<tool>-<HHMMSS>.log`
-
-Текстовый файл: заголовок (`Tool`, `Task`, `Cwd`, `Started`, `Timeout`, `ExitCode`) + stdout/stderr (усечено до 1 МБ).
-
-### 6.3 Аудит
-
-**Путь:** `workspace/logs/external/audit.jsonl` (JSON Lines)
-
-| Поле | Тип |
-|---|---|
-| ts | ISO-8601 |
-| tool | string |
-| task | string |
-| cwd | string |
-| exit_code | int \| null |
-| timeout_hit | bool |
-| duration_ms | int |
-
----
-
-## 7. Generated
-
-**Пути:**
-- `workspace/generated/diagrams/` — SVG (PlantUML).
-- `workspace/generated/charts/` — SVG/PNG (JFreeChart).
-- `workspace/generated/images/` — временные изображения.
-
-Может очищаться приложением. Не участвует в идентификации сущностей.
-
----
-
-## 8. Конфигурация
-
-Все настройки — в `application.yml`. Ключевые namespace:
-
-| Namespace | Назначение |
-|---|---|
-| `remembrancer.workspace` | Корневая директория |
-| `remembrancer.llm` | Провайдер LLM и параметры (эмбеддинги всегда локальные, D-EMBEDDINGS-LOCAL-ONLY) |
-| `remembrancer.session` | Таймаут сессии |
-| `remembrancer.reflection` | Расписание, ограничения, knowledge-check, `enabled` (влияет на критичность NLI, D-NLI-CRITICAL-IF-REFLECTION) |
-| `remembrancer.knowledge` | Review intervals, self-check |
-| `remembrancer.decision` | GLiNER2.5-Decide, пороги greeting-router |
-| `remembrancer.calendar` | Напоминания, окно догоняющих |
-| `remembrancer.pending` | Backoff, max attempts |
-| `remembrancer.preflight` | Проверки при старте |
-| `remembrancer.external-tools` | Whitelist, env, лимиты, result-marker |
-| `remembrancer.websearch` | DuckDuckGo, rate limits |
-| `remembrancer.url-fetch` | Лимиты, безопасный fetch через `MediaFetcher` |
-| `remembrancer.diagram` | PlantUML: enabled, output |
-| `remembrancer.charts` | JFreeChart: enabled, output |
-| `remembrancer.images` | Whitelist директорий/расширений, лимит |
-| `remembrancer.voice` | STT / TTS / push-to-talk |
-| `remembrancer.tasks` | Модели и параметры по задачам |
-| `spring.datasource.hikari` | Writer-pool: `maximumPoolSize=1`; read-pool: 4–8 |
-| `spring.flyway` | `locations: classpath:db/migration` |
-| `spring.ai.chat.memory.repository.jdbc.initialize-schema` | `never` |
-
-**Правило pre-flight** (D-NLI-CRITICAL-IF-REFLECTION): при `remembrancer.reflection.enabled=true` (default) NLI — критичная проверка. При `false` — не проверяется.
-
-Полные примеры — в `ARCHITECTURE.md`.
-
----
-
-## 9. Соглашения именования
-
-Идентификаторы (`summary_id`, `session_id`, `operation_id`, `event_id`, `artifact_id`, `knowledge_id`, `proposal_id`, `run_id`, `brief_id`) и slug — в `GLOSSARY.md §6`. Инвариант форматов — `I-42`.
-
-Здесь фиксируется только критичное:
-
-- **Темы (`topic_id`):** `kebab-case`, латиница.
-- **Slug знаний:** `kebab-case`, ≤ 50 символов; при коллизии — суффикс `-2`, `-3`.
-- **Архивы:** `session-<id>.zip` в `archives/YYYY-MM-DD/`.
-- **Промпты:** `<task>.md` в `workspace/prompts/`.
-- **Диаграммы:** SVG в `workspace/generated/diagrams/`.
-- **Графики:** SVG/PNG в `workspace/generated/charts/`.
-- **Логи внешних инструментов:** `YYYY-MM-DD-<tool>-<HHMMSS>.log`.
-- **Экспорт в markdown (опционально):** `<slug>.md`; имя — производное от slug, не участвует в идентификации.
-
----
-
-## 10. Версионирование
-
-**Единственная версия схемы БД** (D-ALL-IN-SQLITE): таблица **`schema_version`**. Flyway в `src/main/resources/db/migration/`.
-
-**Не используются как имена:** `db_schema_version`, `file_schema_version`.
-
-**Перед миграцией** — бэкап `workspace/remembrancer.db` в `workspace-backup-<timestamp>/`.
-
-**Миграция `vec_embeddings`** (D-VEC0-ALTER-DESTRUCTIVE): `DROP TABLE` → `CREATE VIRTUAL TABLE` → re-embed. Выполняется **только при явной смене модели эмбеддингов** в конфигурации. Поскольку модель эмбеддингов всегда локальная и фиксированная (`nomic-embed-text`, 768), миграция требуется только при её явной смене.
-
-**Миграция `chat_memory`** (D-CHAT-MEMORY-SCHEMA-LOCK): при обновлении версии Spring AI — обязательная проверка схемы `chat_memory` до мёржа; интеграционный тест входит в сборку.
-
----
-
-## 11. Сводная таблица `CHECK`-констрейнтов
-
-Все E1-инварианты из `INVARIANTS.md §2`:
-
-| Таблица | CHECK | Инвариант |
-|---|---|---|
-| `messages` | `role IN ('user','assistant')` | I-15 |
-| `sessions` | `(ended_at IS NULL) = (end_reason IS NULL)` | I-1 |
-| `sessions` | `end_reason IS NULL OR end_reason IN (...)` | I-2 |
-| `sessions` | `processed IN (0, 1)` | I-5 |
-| `summaries` | `level IN ('L1','L2','L3')` | I-5 |
-| `summaries` | `status IN ('saved','on_clarification')` | I-5 |
-| `summaries` | `revision >= 1` | I-6 |
-| `summaries` | `level != 'L3' OR session_id IS NULL` | I-12 |
-| `summaries` | partial unique on `(topic_id) WHERE level='L3'` | I-11 |
-| `topics` | `status IN ('active','archived')` | I-5 |
-| `knowledge` | `category IN ('self','tool','repo','general')` | I-5 |
-| `knowledge` | `commit_hash IS NULL OR category = 'self'` | I-8 |
-| `knowledge` | `needs_review IN (0, 1)` | I-5 |
-| `artifacts` | `type IN (...)`, `source IN (...)` | I-5 |
-| `soul` | `id = 1`, `version >= 1` | I-3 |
-| `user_profile` | `id = 1` | I-3 |
-| `soul_proposals` | `section IN (...)`, `status IN (...)` | I-5 |
-| `calendar_events` | `all_day IN (0,1)`, `repeat IN (...)`, `end >= start`, `repeat_until >= start` | I-5, I-7 |
-| `pending_briefs` | `deferred IN (0, 1)` | I-5 |
-| `reflection_runs` | `depth IN (...)`, `status IN (...)`, `user_profile_updated IN (0,1)` | I-5 |
-| `pending_operations` | `type IN (...)`, `attempts ∈ [1,4]`, `status IN (...)` | I-4, I-5 |
-| `processing` | `id = 1`, `active IN (0,1)`, `step IN (...)` | I-3, I-5, I-9 |
-
-**Application-level инварианты** (E2): I-13 (unique logical key `vec_embeddings`), I-14 (размерность), I-16, I-17 (наличие эмбеддингов), I-19 (приоритет retrieval), I-25, I-26 (backoff), I-27 (идемпотентность WF-8), I-42 (форматы ID).
-
----
-
-## 12. Связанные документы
+## 7. Связанные документы
 
 - `CONCEPT.md` — общее видение, принципы.
 - `INVARIANTS.md` — инварианты проекта (I-*).
 - `DECISIONS.md` — принятые решения (D-*).
-- `REQUIREMENTS.md` — требования (FR/NFR).
 - `ARCHITECTURE.md` — слои, задачи, модели.
-- `WORKFLOWS.md` — бизнес-процессы (WF-*).
+- `DATA_MODEL.md` — схемы SQLite.
+- `WORKFLOWS.md` — детальные сценарии (WF-*).
 - `ROADMAP.md` — порядок реализации.
 - `INDEX.md` — сводная таблица шагов.
-- `GLOSSARY.md` — термины, идентификаторы, slug.
+- `GLOSSARY.md` — термины.
+- `README.md` — команды, установка.

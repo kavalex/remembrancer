@@ -92,7 +92,7 @@
 - **основная LLM** — judge, RAG post-processor, model router;
 - **правила** — queue prioritization, reflection check.
 
-**15. UI-редактор.** Для души, профиля, знаний, артефактов и саммари (включая L3) доступен встроенный редактор Markdown (RichTextFX + flexmark-java + WebView с live-превью). Сохранение — через `EditService` в одной транзакции. Для L3 правка инкрементирует ревизию и фиксируется в `l3_history`. Экспорт/импорт в markdown — опциональные команды.
+**15. UI-редактор.** Для души, профиля, знаний, артефактов и саммари (включая L3) доступен встроенный редактор Markdown (RichTextFX + commonmark + WebView с live-превью). Сохранение — через `EditService` в одной транзакции. Для L3 правка инкрементирует ревизию и фиксируется в `l3_history`. Экспорт/импорт в markdown — опциональные команды.
 
 ---
 
@@ -106,7 +106,7 @@
 
 **Всё в SQLite.** Все структурированные и курируемые данные — в `remembrancer.db`. Файлами остаются только архивы (ZIP), промпты, сгенерированные медиа и логи. Это даёт атомарность, единую схему (Flyway), отсутствие рассинхронизации между контентом и эмбеддингами.
 
-**Редактирование через UI.** Душа, профиль, знания, артефакты и саммари редактируются через встроенный Markdown-редактор (`MarkdownEditorDialog`: RichTextFX + flexmark-java + WebView). Экспорт в markdown — опциональная команда, не автоматическая синхронизация.
+**Редактирование через UI.** Душа, профиль, знания, артефакты и саммари редактируются через встроенный Markdown-редактор (`MarkdownEditorDialog`: RichTextFX + commonmark + WebView). Экспорт в markdown — опциональная команда, не автоматическая синхронизация.
 
 **Векторный поиск.** Эмбеддинги сущностей хранятся в SQLite (единая таблица `vec_embeddings` с metadata columns `scope`, `entity_id`, `model`, `updated_at`). Модель эмбеддингов всегда локальная (`nomic-embed-text`, 768 измерений). Саммари ищутся через RRF (FTS5 + vector). Знания и артефакты — через cosine similarity. Логический ключ `(scope, entity_id)` — уникален: перед вставкой старая запись удаляется.
 
@@ -195,7 +195,7 @@
 - **Java 25, Spring Boot 4.x**, Gradle (Kotlin DSL, Version Catalog).
 - **OpenJDK 25** — достаточно. GraalVM не используется.
 - **JavaFX** — UI.
-- **RichTextFX** + **flexmark-java** — Markdown-редактор с live-превью (`MarkdownEditorDialog`).
+- **RichTextFX** + **commonmark** — Markdown-редактор с live-превью (`MarkdownEditorDialog`).
 - **SQLite** + **sqlite-vec** — все структурированные и курируемые данные, FTS5, векторный индекс.
 - **Flyway** — миграции схемы БД (все таблицы, включая `chat_memory`; Spring AI `initialize-schema=never`).
 - **Spring AI** — оркестрация LLM; `ToolSearchToolCallingAdvisor`, `ToolCallingAdvisor`, `ToolExecutionEligibilityChecker`, `MediaFetcher`. Точная версия Spring AI фиксируется в Version Catalog и покрывается интеграционным тестом на совместимость с `chat_memory`.

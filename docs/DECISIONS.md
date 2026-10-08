@@ -46,6 +46,7 @@
 - Экспорт/импорт markdown — опциональные команды, не автоматическая синхронизация.
 - **Заменяет:** D-B4 (две версии схемы), D-B6 (имя файла артефакта), D-B7 (путь L3-overview), D-B9 (файловые миграции), D-C4 (frontmatter для саммари), D-E12 (порядок миграции SQLite → файлы).
 - **Адаптирует:** D-B8 (шаблоны категории `self` в БД), D-C1 (enum без директорий), D-F5 (инициализация в БД), D-F6 (душа в БД), D-NO-VERIFIED-AT (поле в БД), D-B10 (resolutions в БД), D-E4 (proposals в БД).
+- **Seed-строки `soul` и `user_profile`** создаются Flyway-миграцией Phase 0 (`id=1`). Pre-flight (D-F6) только проверяет их наличие и восстанавливает дефолт, если строка удалена внешним вмешательством.
 
 ### D-B1. chat_memory без tool-calls
 - Только реплики. Tool-calls и thinking живут в памяти активной сессии.
@@ -71,6 +72,7 @@
 ### D-FLYWAY-CHAT-MEMORY. Flyway для chat_memory
 - **Все таблицы, включая `chat_memory`, создаются Flyway.**
 - Spring AI — `initialize-schema=never`.
+- Flyway также создаёт **seed-строки** `soul` и `user_profile` (`id=1`) — см. D-F6.
 
 ### D-CHAT-MEMORY-SCHEMA-LOCK. Фиксация схемы chat_memory
 - **Причина:** схема `chat_memory` зависит от версии Spring AI. При её обновлении возможна несовместимость.
@@ -244,13 +246,15 @@
 - Обновление — только через `/knowledge refresh self` или `reflect-knowledge`.
 
 ### D-F6. Душа init в pre-flight
-- Создаётся дефолтная запись в таблице `soul`, если нет.
+- **Основной источник seed-строки** `soul` (`id=1`) — Flyway-миграция Phase 0 (см. D-ALL-IN-SQLITE, D-FLYWAY-CHAT-MEMORY). Аналогично для `user_profile`.
+- Pre-flight **проверяет** наличие строки `soul` и **создаёт** её, только если строка отсутствует (например, удалена внешним вмешательством). Это — fallback-восстановление, не штатный путь.
 
 ### D-F7. Web Search — чисто Java
 - `WebSearchService` + `@Tool webSearch`. MCP не используется.
 
 ### D-F8. L2 обязательна
 - L1, L2, L3 в DoD.
+- **L2 выделена в отдельную Phase 10** (не слита с Phase 7): cross-topic логика (группировка по тегам, эмбеддинг-фильтр, счётчики `cross_topic_pairs_checked`, `cross_topic_contradictions`) имеет собственный критерий завершения и не блокирует Phase 7 (L1, профиль, душа, knowledge-check).
 
 ### D-G1. Команды души
 - `/soul apply <id>`, `/soul reject <id>`.
@@ -353,7 +357,7 @@
 
 ### D-GLINER-ONNX-SETUP. GLiNER2.5-Decide setup
 - ONNX Runtime Java API; ONNX-модель `onnx-community/GLiNER2.5-Decide-ONNX`.
-- Tokenizer: DeBERTa-v3.
+- Tokenizer: DeBERTa-v3. **Конкретная реализация (DJL или собственная) фиксируется по итогам spike `00-08`** (D-SPIKE-EXTERNAL-DEPS) — по критерию «работает на Java 25 + воспроизводимая latency».
 - `DecisionService`: `choose`, `score`, `noul`. Загрузка при старте (~1.5 ГБ RAM).
 - Latency ~167 мс на CPU.
 - **Spike (Phase 0/3):** подтвердить наличие модели, лицензию Apache-2.0, работоспособность DeBERTa-v3 tokenizer на Java, реальную latency.
@@ -395,7 +399,7 @@
 ## 10. Результаты спайков
 
 ### D-UI-EDITOR. Редактор через UI
-- `MarkdownEditorDialog` (RichTextFX + flexmark-java + WebView).
+- `MarkdownEditorDialog` (RichTextFX + commonmark + WebView).
 - Сохранение через `EditService` в одной транзакции.
 - Пересчёт эмбеддинга для знаний/артефактов.
 - **Область применения:** душа, профиль, знания, артефакты, **саммари (включая L3)** — см. D-EDIT-SERVICE-SUMMARY.
@@ -407,6 +411,7 @@
   - L1/L2: `UPDATE summaries.content` без изменения статуса.
   - L3: `UPDATE summaries.content`, `revision++`, `content_hash=sha256(content)`, запись в `l3_history`.
   - Пересчёт эмбеддинга — в той же транзакции.
+- **Тестирование L3-ветки** отнесено к шагу `08-04` (правка L3 через UI-редактор): до появления L3 (`08-02`) ветку невозможно проверить end-to-end. В `05-09` реализуется полный контракт `EditService`, включая L3-ветку.
 - **Расширяет:** D-UI-EDITOR.
 - **Согласуется:** D-L3-REVISION-HISTORY.
 
@@ -414,6 +419,8 @@
 - Native-библиотеки извлекаются из JAR при сборке, упаковываются в `app/native/`.
 - Загрузка через `System.load()` (или `-Djna.library.path`).
 - `whisper-jni` как `runtimeOnly`, не shaded.
+- **Smoke-тест упакованного образа** (проверка загрузки Whisper native lib в jpackage-сборке) выполняется в **Phase 13 (`13-05`)**, не в Phase 18. Phase 18 завершается работающим Whisper в dev-режиме; Phase 13 упаковывает и верифицирует упакованный образ.
+- **Следствие:** зависимость Phase 13 → Phase 18 — односторонняя; Phase 18 не «разблокирует» Phase 13.
 - **Spike:** подтвердить работу на Java 25 (совместимость не гарантирована a priori).
 
 ### D-PHASE-RESTRUCTURE. Реструктуризация фаз
@@ -422,7 +429,7 @@
 - GLiNER guardrails перенесены в Phase 3 (из Phase 15).
 - Порядок 04-04 и 04-06 изменён (vector index → search).
 - Удалены: `02-01-frontmatter.md`, `01-06-retrieval-tools.md`.
-- Итог: Phase 0–20, 107 шагов.
+- Итог: Phase 0–20, 108 шагов.
 
 ### D-VOICE-INDICATORS-ORDER. Порядок индикаторов голоса
 - Слушаю → Распознаю → Думаю → Говорю.
@@ -434,8 +441,8 @@
 
 ### D-SPIKE-EXTERNAL-DEPS. Spike внешних зависимостей в Phase 0
 - **Причина:** несколько критичных для архитектуры зависимостей имеют неподтверждённую работоспособность в заявленном стеке. Ошибка обнаружения в поздних фазах дорого стоит.
-- **Правило:** до начала Phase 1 (после 00-04) выполнить короткие spike-проверки:
-  - GLiNER2.5-Decide: ONNX-модель, токенизатор, latency на CPU, RAM.
+- **Правило:** до начала Phase 1 выполнить короткие spike-проверки:
+  - GLiNER2.5-Decide: ONNX-модель, **tokenizer (DJL vs собственная реализация)**, latency на CPU, RAM.
   - `sqlite-vec` в jpackage-сборке.
   - NLI ONNX: конвертация, tokenizer.
   - PlantUML ELK — факт встроенности.
@@ -443,7 +450,7 @@
   - Whisper JNI на Java 25.
   - `chat_memory` с фиксированной версией Spring AI.
 - **При провале spike:** пересмотр соответствующей фазы **до** её начала.
-- **Формализация:** шаги `00-08-spike-external-deps.md` в `INDEX.md`.
+- **Формализация:** шаг `00-08-spike-external-deps.md` в `INDEX.md`. Шаги `00-05`…`00-07` (concurrency, splash+LLM, чат-форма) выполняются до `00-08` и от spike не зависят.
 
 ---
 
@@ -459,6 +466,16 @@
 6. `FR-M-04` — добавлено «через `EditService`» (см. D-EDIT-SERVICE-SUMMARY).
 7. `GLOSSARY §Soul` — в `status` добавлено `edited`.
 8. В `ARCHITECTURE §1` добавлен `INVARIANTS.md` в карту документов.
+
+---
+
+## Отклонения от плана
+
+### AOT Cache в build.gradle.kts (2026-10-07)
+- **Что:** добавлены задачи `extractAppJar`, `createAotCache`, `buildAotCache` в `build.gradle.kts`.
+- **Причина:** ускорение холодного старта приложения на JDK 24+ через Project Leyden AOT cache.
+- **Не в плане:** `ARCHITECTURE §20` не описывает AOT Cache. Не блокирует, не меняет поведение приложения по умолчанию.
+- **Использование:** `./gradlew buildAotCache` — опционально; production-сборка `bootJar` работает как обычно.
 
 ---
 

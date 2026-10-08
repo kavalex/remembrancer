@@ -70,7 +70,7 @@ Version Catalog — единая точка фиксации версий. **П�
 | SQLite | `sqlite-jdbc`, `flyway-core` |
 | ONNX | `onnxruntime` |
 | JavaFX | `javafx-controls`, `javafx-fxml`, `javafx-web` |
-| UI-редактор | `richtextfx`, `flexmark` |
+| UI-редактор | `richtextfx`, `commonmark` |
 | Media | `plantuml`, `jfreechart`, `jfreesvg` |
 | Voice | `whisper-jni` (`runtimeOnly`) |
 | Calendar | `ical4j` |
@@ -112,7 +112,7 @@ java {
 
 **Зависимости:**
 
-- `implementation` — Spring Boot starter, Spring AI, JDBC, SQLite, Flyway, ONNX, JavaFX (controls, fxml, web), RichTextFX, flexmark, PlantUML, JFreeChart, JFreeSVG, ical4j.
+- `implementation` — Spring Boot starter, Spring AI, JDBC, SQLite, Flyway, ONNX, JavaFX (controls, fxml, web), RichTextFX, commonmark, PlantUML, JFreeChart, JFreeSVG, ical4j.
 - `runtimeOnly` — `whisper-jni`. **Не shaded** (D-WHISPER-JPACKAGE).
 - `testImplementation` — `spring-boot-starter-test`.
 

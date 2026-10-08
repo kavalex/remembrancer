@@ -1,14 +1,32 @@
 spring:
   application:
     name: remembrancer
+  # --- Временные отключения шага 00-02 (критерии №8, №9) ---
+  # Подробности: ralph/DECISIONS.md (00/02).
+  autoconfigure:
+    exclude:
+      # jdbc-репозиторий chat-memory при создании бина определяет диалект БД,
+      # открывая соединение с SQLite. Снимается в 01-01 (история в chat_memory).
+      - org.springframework.ai.model.chat.memory.repository.jdbc.autoconfigure.JdbcChatMemoryRepositoryAutoConfiguration
   datasource:
-    url: jdbc:sqlite:${user.home}/.remembrancer/dev.db
+    url: jdbc:sqlite:${user.home}/.remembrancer/remembrancer.db
     driver-class-name: org.sqlite.JDBC
+  sql:
+    init:
+      # Схема управляется только Flyway (00-04); sql-init не используется.
+      mode: never
+  # Временно: включается в шаге 00-04 (Flyway). См. ralph/DECISIONS.md.
+  flyway:
+    enabled: false
   ai:
+    model:
+      # До шага 00-06 ChatModel не создаётся (критерий №8). Снимается в 00-06.
+      chat: none
     chat:
       client:
         enabled: false
       memory:
         repository:
           jdbc:
+            # Spring AI не создаёт схему chat_memory сам (D-CHAT-MEMORY-SCHEMA-LOCK).
             initialize-schema: never

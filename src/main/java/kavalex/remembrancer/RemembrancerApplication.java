@@ -1,13 +1,38 @@
 package kavalex.remembrancer;
 
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
+import javafx.application.Application;
+import javafx.stage.Stage;
+import kavalex.remembrancer.ui.StageReadyEvent;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
 
-@SpringBootApplication
-public class RemembrancerApplication {
+/**
+ * Точка входа JavaFX-приложения.
+ * Spring-контекст поднимается в init(), публикуется StageReadyEvent,
+ * окно создаётся Spring-бином MainWindow.
+ */
+public class RemembrancerApplication extends Application {
 
-	public static void main(String[] args) {
-		SpringApplication.run(RemembrancerApplication.class, args);
-	}
+    private ConfigurableApplicationContext context;
 
+    @Override
+    public void init() {
+        context = new SpringApplicationBuilder(RemembrancerConfig.class).run(getParameters().getRaw().toArray(new String[0]));
+    }
+
+    @Override
+    public void start(Stage primaryStage) {
+        context.publishEvent(new StageReadyEvent(primaryStage, context));
+    }
+
+    @Override
+    public void stop() {
+        if (context != null) {
+            context.close();
+        }
+    }
+
+    public static void main(String[] args) {
+        launch(args);
+    }
 }

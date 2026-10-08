@@ -12,7 +12,7 @@
 
 | Фаза | Шагов | Статус |
 |---|---|---|
-| 0. Скелет + spike внешних зависимостей | 8 | 🟡 в работе (1/8) |
+| 0. Скелет + spike внешних зависимостей | 8 | 🟡 в работе (2/8) |
 | 1. Диалог и raw-persist | 5 | ⬜ не начата |
 | 2. Суммаризация | 6 | ⬜ не начата |
 | 3. Темы, greeting-router, GLiNER setup | 8 | ⬜ не начата |
@@ -25,12 +25,12 @@
 | 10. L2 | 1 | ⬜ не начата |
 | 11. Web Search и URL Fetch | 2 | ⬜ не начата |
 | 12. Миграции и vec0 | 2 | ⬜ не начата |
-| 13. jpackage | 4 | ⬜ не начата |
+| 13. jpackage | 5 | ⬜ не начата |
 | 14. UI-полировка и i18n | 3 | ⬜ не начата |
 | 15. Внешние инструменты + result-marker | 6 | ⬜ не начата |
 | 16. Изображения | 3 | ⬜ не начата |
 | 17. Диаграммы и графики | 4 | ⬜ не начата |
-| 18. Голос (STT/TTS) | 7 | ⬜ не начата |
+| 18. Голос (STT/TTS) | 6 | ⬜ не начата |
 | 19. Decision-слой (остаток) | 4 | ⬜ не начата |
 | 20. Natural language access | 4 | ⬜ не начата |
 | **Итого** | **108** | |
@@ -42,20 +42,20 @@
 
 ## Фаза 0: Скелет и spike внешних зависимостей
 
-**Цель:** работающее JavaFX-приложение с pre-flight check, SQLite + `sqlite-vec`, Flyway (все таблицы, включая `chat_memory`), writer-pool и одним вызовом LLM. Плюс — короткие проверки критичных внешних зависимостей (D-SPIKE-EXTERNAL-DEPS).
+**Цель:** работающее JavaFX-приложение с pre-flight check, SQLite + `sqlite-vec`, Flyway (все таблицы, включая `chat_memory`, и seed-строки `soul`/`user_profile`), writer-pool и одним вызовом LLM. Плюс — короткие проверки критичных внешних зависимостей (D-SPIKE-EXTERNAL-DEPS).
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
 | ✅ 00-01 | `step-01-gradle.md` | Gradle: Kotlin DSL, Version Catalog, Java 25 | низкая | обязательный |
-| ⬜ 00-02 | `step-02-javafx-spring.md` | JavaFX + Spring Boot 4.x интеграция | средняя | обязательный |
+| ✅ 00-02 | `step-02-javafx-spring.md` | JavaFX + Spring Boot 4.x интеграция | средняя | обязательный |
 | ⬜ 00-03 | `step-03-sqlite-vec.md` | SQLite + `sqlite-vec` (enableLoadExtension + load_extension); native libs (D-SQLITE-VEC-EXTENSION) | средняя | обязательный |
-| ⬜ 00-04 | `step-04-flyway.md` | Flyway: **все таблицы, включая `chat_memory`** (D-FLYWAY-CHAT-MEMORY, D-CHAT-MEMORY-SCHEMA-LOCK); Spring AI `initialize-schema=never`; **версия Spring AI зафиксирована в Version Catalog** | средняя | обязательный |
+| ⬜ 00-04 | `step-04-flyway.md` | Flyway: **все таблицы, включая `chat_memory`** (D-FLYWAY-CHAT-MEMORY, D-CHAT-MEMORY-SCHEMA-LOCK); **seed-строки `soul` (`id=1`) и `user_profile` (`id=1`)** (D-ALL-IN-SQLITE); Spring AI `initialize-schema=never`; **версия Spring AI зафиксирована в Version Catalog** | средняя | обязательный |
 | ⬜ 00-05 | `step-05-concurrency.md` | Writer-pool (max=1) + read-pool (4–8); PRAGMA: WAL, busy_timeout, synchronous, **`foreign_keys=ON`**; `ConcurrencyGuard` (D-CONCURRENCY, I-20) | средняя | обязательный |
-| ⬜ 00-06 | `step-06-splash-llm.md` | Splash screen с pre-flight; подключение к LLM через Spring AI; i18n `ResourceBundle` | средняя | обязательный |
+| ⬜ 00-06 | `step-06-splash-llm.md` | Splash screen с pre-flight; подключение к LLM через Spring AI; **i18n-закладка**: все UI-строки через `ResourceBundle` (ru + en) — полировка в Phase 14 (FR-I18N-01) | средняя | обязательный |
 | ⬜ 00-07 | `step-07-chat-form.md` | Чат-форма с вызовом LLM | низкая | обязательный |
-| ⬜ 00-08 | `step-08-spike-external-deps.md` | **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS): GLiNER2.5-Decide, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG (JFreeSVG), Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI | средняя | обязательный |
+| ⬜ 00-08 | `step-08-spike-external-deps.md` | **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS): GLiNER2.5-Decide, **tokenizer (DJL vs собственная реализация — выбрать)**, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG (JFreeSVG), Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI. **Выполняется до начала Phase 1** (шаги `00-05`…`00-07` от spike не зависят) | средняя | обязательный |
 
-**Критерий завершения:** приложение запускается как JavaFX-окно; splash показывает прогресс; SQLite + `sqlite-vec` работают; Flyway создаёт все таблицы; writer-pool/read-pool настроены; ввод → ответ модели; все UI-строки через `ResourceBundle` (ru + en). **Все spike-проверки пройдены** или проблемы выявлены **до** начала Phase 1.
+**Критерий завершения:** приложение запускается как JavaFX-окно; splash показывает прогресс; SQLite + `sqlite-vec` работают; Flyway создаёт все таблицы **включая seed-строки `soul`/`user_profile`**; writer-pool/read-pool настроены; ввод → ответ модели; все UI-строки через `ResourceBundle` (ru + en). **Все spike-проверки пройдены** (включая **выбор tokenizer GLiNER**) или проблемы выявлены **до** начала Phase 1.
 
 **При провале spike:** пересмотр соответствующей фазы (3, 7, 13, 17, 18) **до** её начала.
 
@@ -87,7 +87,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| 02-01 | `step-01-summarize-task.md` | Задача summarize со structured output (JSON Schema) | средняя | обязательный |
+| ⬜ 02-01 | `step-01-summarize-task.md` | Задача summarize со structured output (JSON Schema) | средняя | обязательный |
 | ⬜ 02-02 | `step-02-summary-storage.md` | Запись в `summaries` (**`revision=1`**, **`content_hash`**, D-L3-REVISION-HISTORY, I-6); FTS5-триггеры (`summaries_fts`, I-18) | средняя | обязательный |
 | ⬜ 02-03 | `step-03-embedding-service.md` | `EmbeddingService` + `nomic-embed-text` (**всегда локальная**, D-EMBEDDINGS-LOCAL-ONLY, I-14); запись в `vec_embeddings` (`scope='summary'`) в одной транзакции с **`upsert` через `DELETE` + `INSERT`** (D-VEC-UNIQUE-LOGICAL-KEY, I-13, I-16) | средняя | обязательный |
 | ⬜ 02-04 | `step-04-greeting.md` | Приветственное сообщение после сессии | низкая | обязательный |
@@ -107,9 +107,9 @@
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
 | ⬜ 03-01 | `step-01-onnx-runtime.md` | ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память (~1.5 ГБ RAM) | высокая | обязательный |
-| ⬜ 03-02 | `step-02-tokenizer.md` | **DeBERTa-v3 tokenizer** (DJL или собственная реализация) | средняя | обязательный |
+| ⬜ 03-02 | `step-02-tokenizer.md` | **DeBERTa-v3 tokenizer — реализация выбрана по итогам spike `00-08`** (DJL или собственная; D-SPIKE-EXTERNAL-DEPS, D-GLINER-ONNX-SETUP) | средняя | обязательный |
 | ⬜ 03-03 | `step-03-decision-service.md` | `DecisionService`: методы `choose`, `score`, `noul` | средняя | обязательный |
-| ⬜ 03-04 | `step-04-topic-model.md` | Модель темы (`topics`) и список по умолчанию | низкая | обязательный |
+| ⬜ 03-04 | `step-04-topic-model.md` | **`TopicRepository`** подключается к **существующей таблице `topics`** (создана Flyway Phase 0); список тем по умолчанию | низкая | обязательный |
 | ⬜ 03-05 | `step-05-greeting-router.md` | Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4). Модель недоступна → ERROR | средняя | обязательный |
 | ⬜ 03-06 | `step-06-guardrails-confidence.md` | **Input guardrails** (`Noul`) параллельно генерации (D-GLINER-PARALLEL-GUARDRAILS); **confidence gating** (`Score`) как пост-обработка | средняя | обязательный |
 | ⬜ 03-07 | `step-07-topic-ui.md` | Дерево тем в UI и заголовок чата | высокая | обязательный |
@@ -127,38 +127,38 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 04-01 | `step-01-summary-actions.md` | Кнопки «Удалить» и «Перепривязать» (с очисткой `vec_embeddings` и ссылок) | средняя | обязательный |
+| ⬜ 04-01 | `step-01-summary-actions.md` | Кнопки «Удалить» и «Перепривязать» (с очисткой `vec_embeddings` и ссылок). **Кнопки «В редактор» здесь нет** — редактор появится в Phase 5 (`05-09`, FR-M-04) | средняя | обязательный |
 | ⬜ 04-02 | `step-02-regenerate.md` | Перегенерация саммари (по умолчанию `superseded_by`) | средняя | обязательный |
 | ⬜ 04-03 | `step-03-session-list.md` | Экран списка сессий из таблицы `sessions` | высокая | обязательный |
 | ⬜ 04-04 | `step-04-vector-index-summaries.md` | Векторный индекс: `vec_embeddings` (`+scope='summary'`, `+entity_id`, `+model`, `+updated_at`, **размерность 768**); индексация через **`upsert`** (D-VEC-UNIQUE-LOGICAL-KEY, I-13) | средняя | обязательный |
-| ⬜ 04-05 | `step-05-search.md` | `/search` — RRF (FTS5 + vector); **приоритет knowledge > summary > artifact** (I-19); `@Tool searchMemory`, `searchTopicMemory` | средняя | обязательный |
+| ⬜ 04-05 | `step-05-search.md` | `/search` — RRF (FTS5 + vector); **приоритет knowledge > summary > artifact** (I-19); **`@Tool searchMemory`, `@Tool searchTopicMemory`** регистрируются в `dialogChatClient` | средняя | обязательный |
 | ⬜ 04-06 | `step-06-reindex.md` | `/reindex`: агрегаты UI + FTS5 + `vec_embeddings` (для саммари) | низкая | обязательный |
 
 **Критерий завершения:** операции с саммари работают; `vec_embeddings` очищаются при удалении; `/search` использует RRF; `/reindex` пересобирает; после двойной индексации — одна запись на `(scope, entity_id)`.
 
-**Что НЕ делается:** артефакты, знания, рефлексия, L3, календарь.
+**Что НЕ делается:** артефакты, знания, рефлексия, L3, календарь, **UI-редактор** (см. Phase 5).
 
 ---
 
 ## Фаза 5: Артефакты, знания, promotion, UI-редактор
 
-**Цель:** артефакты, курируемая база знаний, promotion, UI-редактор для души/профиля/знаний/артефактов/**саммари**.
+**Цель:** артефакты, курируемая база знаний, promotion, UI-редактор для души/профиля/знаний/артефактов/**саммари (включая L3)**.
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 05-01 | `step-01-artifact-model.md` | `artifacts` + `ArtifactRepository`; `@Tool`: `saveArtifact`, `listArtifacts`, `readArtifact` | средняя | обязательный |
+| ⬜ 05-01 | `step-01-artifact-model.md` | **`ArtifactRepository`** подключается к таблице `artifacts` (создана Flyway Phase 0); `@Tool`: `saveArtifact`, `listArtifacts`, `readArtifact` | средняя | обязательный |
 | ⬜ 05-02 | `step-02-artifact-vector-ui.md` | Индексация артефактов (`scope='artifact'`, I-17); UI просмотра артефактов | средняя | обязательный |
-| ⬜ 05-03 | `step-03-knowledge-model.md` | `knowledge` + `KnowledgeRepository`; enum `category`: `self|tool|repo|general`; поля `review_after`, `commit_hash` (**nullable**, D-COMMIT-HASH-NULLABLE, I-8), `source`. **Без `verified_at`** (D-NO-VERIFIED-AT) | средняя | обязательный |
-| ⬜ 05-04 | `step-04-knowledge-initializer.md` | `KnowledgeInitializer` — первичная инициализация (D-F5, I-33). Категория `self` из шаблонов, `commit_hash = git rev-parse HEAD` (или NULL вне git, D-COMMIT-HASH-NULLABLE) | средняя | обязательный |
-| ⬜ 05-05 | `step-05-knowledge-tools.md` | `@Tool`: `listKnowledge`, `readKnowledge`; автодополнение `/knowledge` | средняя | обязательный |
+| ⬜ 05-03 | `step-03-knowledge-model.md` | **`KnowledgeRepository`** подключается к таблице `knowledge` (создана Flyway Phase 0); enum `category`: `self|tool|repo|general`; поля `review_after`, `commit_hash` (**nullable**, D-COMMIT-HASH-NULLABLE, I-8), `source`. **Без `verified_at`** (D-NO-VERIFIED-AT) | средняя | обязательный |
+| ⬜ 05-04 | `step-04-knowledge-initializer.md` | `KnowledgeInitializer` — первичная инициализация (D-F5, I-33). Категория `self` из шаблонов, `commit_hash = git rev-parse HEAD` (или NULL вне git, D-COMMIT-HASH-NULLABLE). Выполняется в pre-flight при первом запуске | средняя | обязательный |
+| ⬜ 05-05 | `step-05-knowledge-tools.md` | `@Tool`: `listKnowledge`, `readKnowledge`, **`getProfile`** (D-D1 — читает seed-строку `user_profile`, созданную Flyway Phase 0); автодополнение `/knowledge` | средняя | обязательный |
 | ⬜ 05-06 | `step-06-knowledge-commands.md` | Команды: `/knowledge add|self|tools|stale|open|verify|postpone|refresh [id|self|all]` | высокая | обязательный |
 | ⬜ 05-07 | `step-07-knowledge-promotion.md` | **`/knowledge from`**, `@Tool promoteToKnowledge` | средняя | обязательный |
 | ⬜ 05-08 | `step-08-knowledge-vector.md` | Индексация знаний в `vec_embeddings` (`scope='knowledge'`, I-17); `rebuildIndex` | средняя | обязательный |
-| ⬜ 05-09 | `step-09-ui-editor.md` | `MarkdownEditorDialog` (RichTextFX + flexmark-java + WebView); `EditService`; `/edit`; экспорт/импорт markdown (опционально). **`EditService` покрывает душа, профиль, знания, артефакты, саммари (включая L3)** (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY). **`/edit soul` для души** (D-SOUL-EDIT-COMMAND) | высокая | обязательный |
+| ⬜ 05-09 | `step-09-ui-editor.md` | `MarkdownEditorDialog` (RichTextFX + commonmark + WebView); `EditService`; `/edit`; экспорт/импорт markdown (опционально). **`EditService` покрывает душу, профиль, знания, артефакты, саммари — включая L3** (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY). **`/edit soul` для души** (D-SOUL-EDIT-COMMAND). **FR-M-04** (кнопка «В редактор» для саммари) — реализуется здесь. **L3-ветка реализуется здесь, но end-to-end тестируется в `08-04`** — до появления L3 (`08-02`) её нельзя проверить. **Душа и профиль доступны благодаря seed-строкам Flyway Phase 0** | высокая | обязательный |
 
-**Критерий завершения:** артефакты и знания работают; promotion; `KnowledgeInitializer` создаёт категорию `self`; retrieval через `@Tool`; `/knowledge *` работают; UI-редактор сохраняет правки с пересчётом эмбеддингов, включая саммари.
+**Критерий завершения:** артефакты и знания работают; promotion; `KnowledgeInitializer` создаёт категорию `self`; retrieval через `@Tool` (`listKnowledge`, `readKnowledge`, `getProfile`); `/knowledge *` работают; UI-редактор сохраняет правки с пересчётом эмбеддингов, включая саммари, **душу и профиль** (через seed-строки); **FR-M-04 реализован**.
 
-**Что НЕ делается:** git-check `self` (в Phase 7), рефлексия, L3, календарь.
+**Что НЕ делается:** git-check `self` (в Phase 7), L3-генерация (Phase 8), тестирование L3-ветки `EditService` (в Phase 8), рефлексия, календарь.
 
 ---
 
@@ -168,14 +168,14 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 06-01 | `step-01-startup-checker.md` | Pre-flight: **GLiNER2.5-Decide — критичная**; **NLI — критичная, если `secretary.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); `sqlite-vec` — критичная; душа — создать дефолтную; crash-сессии. **Версия схемы — таблица `schema_version`** (не `db_schema_version`) | средняя | обязательный |
+| ⬜ 06-01 | `step-01-startup-checker.md` | Pre-flight: **GLiNER2.5-Decide — критичная**; **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); `sqlite-vec` — критичная; **seed-строки `soul`/`user_profile` — проверить наличие; восстановить при внешнем удалении (fallback D-F6), штатно не создавать**; crash-сессии. **Версия схемы — таблица `schema_version`** (не `db_schema_version`) | средняя | обязательный |
 | ⬜ 06-02 | `step-02-diagnostic-screen.md` | Экран диагностики с инструкциями | средняя | обязательный |
 | ⬜ 06-03 | `step-03-pending-service.md` | `PendingOperationsService`: `attempts = 1` (I-25), backoff 1/5/15/60 мин (I-26). **Тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22) | средняя | обязательный |
 | ⬜ 06-04 | `step-04-auto-retry.md` | Auto-retry; `ResourceMonitor`; retry по событию | высокая | обязательный |
 | ⬜ 06-05 | `step-05-pending-ui.md` | UI очереди; команды `/pending`, `/retry`, `/retry all`, `/cancel` | средняя | обязательный |
 | ⬜ 06-06 | `step-06-overlay-blocker.md` | `OverlayBlocker` — блокировка UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-CONCURRENCY, D-REFLECTION-NON-BLOCKING-UI, I-23). Шаги `reflect-*` **не блокируют UI** | средняя | обязательный |
 
-**Критерий завершения:** pre-flight работает (GLiNER2.5-Decide блокирует запуск; NLI проверяется при включённой рефлексии); душа создаётся; `attempts` с 1; `failed` после 4; команды очереди работают; **UI блокируется только на `archive/summarize/persist`**; `dialog` не попадает в очередь.
+**Критерий завершения:** pre-flight работает (GLiNER2.5-Decide блокирует запуск; NLI проверяется при включённой рефлексии); **seed-строки `soul`/`user_profile` присутствуют и восстанавливаются при внешнем удалении**; `attempts` с 1; `failed` после 4; команды очереди работают; **UI блокируется только на `archive/summarize/persist`**; `dialog` не попадает в очередь.
 
 **Что НЕ делается:** рефлексия, L3, календарь.
 
@@ -183,24 +183,24 @@
 
 ## Фаза 7: Рефлексия, профиль, душа
 
-**Цель:** конфликты между саммари; профиль; предложения по душе; UI-редактор души/профиля.
+**Цель:** конфликты между саммари (**L1**); профиль; предложения по душе; UI-редактор души/профиля. **L2 — в Phase 10.**
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
 | ⬜ 07-01 | `step-01-nli-runtime.md` | ONNX Runtime; NLI-модель `cointegrated/rubert-base-cased-nli-threeway` | высокая | обязательный |
 | ⬜ 07-02 | `step-02-nli-classifier.md` | `NliService` — классификация пар (entailment/contradiction/neutral) | средняя | обязательный |
-| ⬜ 07-03 | `step-03-reflection-l1.md` | Reflection L1: эмбеддинг-фильтр + NLI → `contradicts` в `summaries` | высокая | обязательный |
+| ⬜ 07-03 | `step-03-reflection-l1.md` | Reflection L1 (**внутри темы**): эмбеддинг-фильтр + NLI → `contradicts` в `summaries`. **L2 (cross-topic) — Phase 10** (D-F8) | высокая | обязательный |
 | ⬜ 07-04 | `step-04-scheduler.md` | Ночной запуск (Spring Scheduler); `/reflect`; `/reflect user` (D-G2). **Рефлексия не блокирует UI** (D-REFLECTION-NON-BLOCKING-UI, I-23) | средняя | обязательный |
 | ⬜ 07-05 | `step-05-brief-storage.md` | Бриф в `pending_briefs`: `contradictions`, `reviews[]`, `self_stale[]`, `failed_reason`. **`resolutions='[]'`** (заполняется позже через `UPDATE`, D-RESOLUTIONS-UPDATE) | средняя | обязательный |
 | ⬜ 07-06 | `step-06-brief-ui.md` | Экран брифа; разрешение конфликтов (**удаление вытесненных**, D-E3); **`resolutions` через `UPDATE`** (D-RESOLUTIONS-UPDATE, D-B10) | высокая | обязательный |
-| ⬜ 07-07 | `step-07-user-profile.md` | `UserProfileService`; `reflect-user` (чанкование по дням); UPDATE `user_profile` | средняя | обязательный |
-| ⬜ 07-08 | `step-08-soul-service.md` | `SoulService`; UPDATE `soul`; `version++`; история не хранится (D-E4). **`/edit soul`, не `/soul edit`** (D-SOUL-EDIT-COMMAND) | средняя | обязательный |
+| ⬜ 07-07 | `step-07-user-profile.md` | `UserProfileService`; `reflect-user` (чанкование по дням); **UPDATE seed-строки `user_profile` (`id=1`)** | средняя | обязательный |
+| ⬜ 07-08 | `step-08-soul-service.md` | `SoulService`; **UPDATE seed-строки `soul` (`id=1`)**; `version++`; история не хранится (D-E4). **`/edit soul`, не `/soul edit`** (D-SOUL-EDIT-COMMAND) | средняя | обязательный |
 | ⬜ 07-09 | `step-09-reflect-soul.md` | `reflect-soul`: INSERT в `soul_proposals`; `/soul apply`, `/soul reject` (D-G1). **`/soul edit` не вводится** | средняя | обязательный |
 | ⬜ 07-10 | `step-10-ui-editor-soul.md` | UI-редактор для души и профиля (`MarkdownEditorDialog` + `EditService`, WF-23) | средняя | обязательный |
 
 **Критерий завершения:** L1 находит противоречия; бриф содержит все разделы; конфликт удаляет вытесненное; `resolutions` заполняется через `UPDATE`; профиль обновляется; душа меняется по подтверждению или через UI-редактор; при сбое NLI/LLM/GLiNER2.5-Decide — вся рефлексия падает (D-NO-FALLBACK-REFLECTION, I-21); **UI не блокируется во время рефлексии**.
 
-**Что НЕ делается:** L2, L3, календарь, внешние инструменты.
+**Что НЕ делается:** **L2 (Phase 10)**, L3, календарь, внешние инструменты.
 
 ---
 
@@ -213,9 +213,9 @@
 | ⬜ 08-01 | `step-01-l3-prompt.md` | Промпт и структура L3 (Суть, Состояние, Решения, Вопросы, Шаги) | низкая | обязательный |
 | ⬜ 08-02 | `step-02-l3-generation.md` | Генерация L3 в ReflectionJob, **UPDATE** в `summaries` (`level=L3`). **Одна L3 на тему — частичный уникальный индекс** (I-11) | средняя | обязательный |
 | ⬜ 08-03 | `step-03-l3-history.md` | **`l3_history` — массив `{topic_id, revision, updated_at, content_hash}` внутри `reflection_runs`** (D-L3-REVISION-HISTORY, D-L3-HISTORY-LOCATION, I-6). При изменении содержимого — `revision++`, `content_hash`; опциональный экспорт в markdown | средняя | обязательный |
-| ⬜ 08-04 | `step-04-l3-ui.md` | Отображение L3 в UI; агрегаты (`l3_id`, `l3_exists`); **правка L3 через UI-редактор с `revision++`** (D-EDIT-SERVICE-SUMMARY) | средняя | обязательный |
+| ⬜ 08-04 | `step-04-l3-ui.md` | Отображение L3 в UI; агрегаты (`l3_id`, `l3_exists`); **`@Tool getL3`** регистрируется в `dialogChatClient` (D-D1); **правка L3 через UI-редактор с `revision++`** (D-EDIT-SERVICE-SUMMARY). **Здесь же — end-to-end тест L3-ветки `EditService`, реализованной в `05-09`** | средняя | обязательный |
 
-**Критерий завершения:** L3 — UPDATE в `summaries`; `l3_history` фиксирует `{topic_id, revision, updated_at, content_hash}`; L3 первым в дереве; агрегаты обновлены; ровно одна L3 на тему.
+**Критерий завершения:** L3 — UPDATE в `summaries`; `l3_history` фиксирует `{topic_id, revision, updated_at, content_hash}`; L3 первым в дереве; агрегаты обновлены; ровно одна L3 на тему; **`@Tool getL3` работает**; **L3-ветка `EditService` протестирована через UI-редактор**.
 
 ---
 
@@ -225,7 +225,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 09-01 | `step-01-calendar-model.md` | `calendar_events` + `CalendarRepository` (`reminder_minutes` дефолт 15, `repeat_until`). **Валидация `end ≥ start`, `repeat_until ≥ start`** (D-CALENDAR-VALIDATION, I-7) | средняя | обязательный |
+| ⬜ 09-01 | `step-01-calendar-model.md` | **`CalendarRepository`** подключается к таблице `calendar_events` (создана Flyway Phase 0) (`reminder_minutes` дефолт 15, `repeat_until`). **Валидация `end ≥ start`, `repeat_until ≥ start`** (D-CALENDAR-VALIDATION, I-7) | средняя | обязательный |
 | ⬜ 09-02 | `step-02-calendar-tools.md` | `@Tool`: `createEvent`, `listEvents`, `findEvent`, `deleteEvent` | средняя | обязательный |
 | ⬜ 09-03 | `step-03-reminder-scheduler.md` | Spring Scheduler раз в минуту; напоминания в чате | средняя | обязательный |
 | ⬜ 09-04 | `step-04-reminder-queue.md` | Очередь напоминаний; **догоняющие** (окно 24 часа, D-E6/E14) | средняя | обязательный |
@@ -238,7 +238,9 @@
 
 ## Фаза 10: L2
 
-**Цель:** рефлексия между темами.
+**Цель:** рефлексия между темами (cross-topic).
+
+**Обоснование выделения в отдельную фазу** (D-F8): L2 имеет собственный критерий завершения (группировка по тегам, эмбеддинг-фильтр, счётчики `cross_topic_pairs_checked`, `cross_topic_contradictions`) и **не блокирует Phase 7** (L1, профиль, душа, knowledge-check).
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
@@ -267,7 +269,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 12-01 | `step-01-schema-migrations.md` | Flyway-миграции; **единственная версия схемы — таблица `schema_version`** (D-ALL-IN-SQLITE, не `db_schema_version`); бэкап `secretary.db`; dry-run; откат. **Миграция `chat_memory` проверяется интеграционным тестом** (D-CHAT-MEMORY-SCHEMA-LOCK) | высокая | обязательный |
+| ⬜ 12-01 | `step-01-schema-migrations.md` | Flyway-миграции; **единственная версия схемы — таблица `schema_version`** (D-ALL-IN-SQLITE, не `db_schema_version`); бэкап `remembrancer.db`; dry-run; откат. **Миграция `chat_memory` проверяется интеграционным тестом** (D-CHAT-MEMORY-SCHEMA-LOCK) | высокая | обязательный |
 | ⬜ 12-02 | `step-02-vec0-migration.md` | Миграция `vec_embeddings` (D-VEC0-ALTER-DESTRUCTIVE): `DROP` → `CREATE` → re-embed; **только при явной смене модели эмбеддингов**; опциональная команда `/migrate` | средняя | обязательный |
 
 **Критерий завершения:** миграции работают с dry-run и бэкапом; при явной смене модели эмбеддингов выполняется `DROP`/`CREATE`/re-embed; миграция `chat_memory` проверяется тестом.
@@ -276,7 +278,7 @@
 
 ## Фаза 13: jpackage
 
-**Цель:** нативный дистрибутив для трёх платформ.
+**Цель:** нативный дистрибутив для трёх платформ. **Включает smoke-тест Whisper в упакованном образе** (перенесено из Phase 18).
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
@@ -284,19 +286,20 @@
 | ⬜ 13-02 | `step-02-jpackage-macos.md` | `.dmg` (macOS) | средняя | обязательный |
 | ⬜ 13-03 | `step-03-jpackage-windows.md` | `.exe` (Windows) | средняя | обязательный |
 | ⬜ 13-04 | `step-04-native-libs.md` | Native-библиотеки в `app/native/`: `sqlite-vec`, Whisper (`System.load()`), ONNX Runtime; модели (NLI, GLiNER, Whisper, Voices); PlantUML+ELK, JFreeChart (**SVG через JFreeSVG**, D-MERMAID-REPLACED-ADDENDUM) | высокая | обязательный |
+| ⬜ **13-05** | `step-05-jpackage-whisper.md` | **Smoke-тест Whisper в упакованном образе**: проверка загрузки Whisper native lib (`System.load()`) и работоспособности STT в собранном jpackage-образе. Ранее был в Phase 18 (`18-07`); перенесён сюда, т.к. упаковка — часть Phase 13 (D-WHISPER-JPACKAGE) | средняя | обязательный |
 
-**Критерий завершения:** приложение упаковано для трёх платформ; запуск без JVM; native-библиотеки загружаются; `sqlite-vec` работает в упакованном приложении; Whisper native lib загружается.
+**Критерий завершения:** приложение упаковано для трёх платформ; запуск без JVM; native-библиотеки загружаются; `sqlite-vec` работает в упакованном приложении; **Whisper native lib загружается и STT работает в упакованном образе**.
 
 ---
 
 ## Фаза 14: UI-полировка и i18n
 
-**Цель:** завершённый UX.
+**Цель:** завершённый UX; полировка i18n, заложенной в Phase 0.
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
 | ⬜ 14-01 | `step-01-shortcuts-autocomplete.md` | Горячие клавиши; Tab-автодополнение команд | средняя | обязательный |
-| ⬜ 14-02 | `step-02-i18n-polish.md` | Полировка `messages_ru.properties` / `messages_en.properties`; переключение языка | средняя | обязательный |
+| ⬜ 14-02 | `step-02-i18n-polish.md` | **Полировка** `messages_ru.properties` / `messages_en.properties`; переключение языка. Закладка i18n — Phase 0 (`00-06`, FR-I18N-01); здесь — доведение до полного покрытия (FR-I18N-02, FR-I18N-03) | средняя | обязательный |
 | ⬜ 14-03 | `step-03-settings.md` | Настройки: голос, язык, провайдер LLM | средняя | обязательный |
 
 **Критерий завершения:** все UI-строки в `ResourceBundle`; переключение языка без перезапуска; автодополнение работает.
@@ -351,19 +354,18 @@
 
 ## Фаза 18: Голос (STT/TTS)
 
-**Цель:** голосовой ввод и озвучка реплик.
+**Цель:** голосовой ввод и озвучка реплик **в dev-режиме**. **Smoke-тест в jpackage-образе — Phase 13 (`13-05`).**
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 18-01 | `step-01-whisper-setup.md` | Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`); `System.load()` native lib (D-WHISPER-JPACKAGE) | высокая | обязательный |
+| ⬜ 18-01 | `step-01-whisper-setup.md` | Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`); `System.load()` native lib (D-WHISPER-JPACKAGE). Native-библиотеки размещаются в `app/native/` (подготовка к Phase 13) | высокая | обязательный |
 | ⬜ 18-02 | `step-02-stt-service.md` | `SttService` + `javax.sound.sampled` (захват аудио) | высокая | обязательный |
 | ⬜ 18-03 | `step-03-tts-service.md` | `TtsService` (Voices, ONNX Runtime) | средняя | обязательный |
 | ⬜ 18-04 | `step-04-ui-push-to-talk.md` | Кнопка «🎤»; индикаторы **Слушаю → Распознаю → Думаю → Говорю** (D-VOICE-INDICATORS-ORDER) | средняя | обязательный |
 | ⬜ 18-05 | `step-05-speak-replies.md` | Кнопка «🔊» на репликах | средняя | обязательный |
 | ⬜ 18-06 | `step-06-settings.md` | Настройки голоса/языка/скорости; предупреждение AVX2 на Windows | средняя | обязательный |
-| ⬜ 18-07 | `step-07-jpackage-whisper.md` | Проверка загрузки Whisper native lib в упакованном приложении | средняя | обязательный |
 
-**Критерий завершения:** push-to-talk распознаёт в текст; «🔊» озвучивает; настройки доступны; на Windows показывается предупреждение; native lib загружается в jpackage-сборке.
+**Критерий завершения:** push-to-talk распознаёт в текст; «🔊» озвучивает; настройки доступны; на Windows показывается предупреждение. **Работа в dev-режиме** (`./gradlew run`). Smoke-тест в упакованном образе — Phase 13 (`13-05`).
 
 ---
 
@@ -442,24 +444,26 @@
 | 4. Управление саммари + vector | 2, 3 | 5, 6 |
 | 5. Артефакты, знания, UI-редактор | 3, 4 | 6 |
 | 6. Pre-flight + очередь + конкурентность | 1, 2, 5 | 7, 9, 11 |
-| 7. Рефлексия, профиль, душа | 3, 4, 5, 6 | 8, 10 |
+| 7. Рефлексия L1, профиль, душа | 3, 4, 5, 6 | 8, 10 |
 | 8. L3 | 7 | 10 |
 | 9. Календарь | 6 | — |
 | 10. L2 | 7, 8 | — |
 | 11. Web Search + URL Fetch | 6 | 15 |
 | 12. Миграции + vec0 | 4 | — |
-| 13. jpackage | 11, 18 | — |
+| **13. jpackage** | **0, 3, 7, 11, 17, 18** | — |
 | 14. UI-полировка + i18n | 6 | — |
 | 15. Внешние инструменты + result-marker | 6, 11 | 16, 17, 19 |
 | 16. Изображения | 15 | 17 |
-| 17. Диаграммы и графики | 16 | — |
-| 18. Голос | — | 13 |
+| 17. Диаграммы и графики | 16 | **13** |
+| **18. Голос** | — | **13** |
 | 19. Decision-слой (остаток) | 3, 15 | — |
 | 20. Natural language access | 2–19 | — |
 
-**Порядок гибкий:** фазы 9, 11, 12, 14, 18 можно менять местами в пределах зависимостей. Фазы 16–20 не блокируют основные сценарии. Шаги внутри фазы — строго последовательны.
+**Порядок гибкий:** фазы 9, 11, 12, 14 можно менять местами в пределах зависимостей. Фазы 16–20 не блокируют основные сценарии. Шаги внутри фазы — строго последовательны.
 
 **Spike в Phase 0 (шаг 00-08, D-SPIKE-EXTERNAL-DEPS)** — предусловие для фаз 3, 7, 13, 17, 18. При провале spike соответствующая фаза пересматривается до начала.
+
+**Снятие цикла 13↔18** (D-WHISPER-JPACKAGE): smoke-тест Whisper в jpackage-образе перенесён из Phase 18 (`18-07`) в Phase 13 (`13-05`). Зависимость Phase 13 → Phase 18 — односторонняя; Phase 18 не «разблокирует» Phase 13.
 
 ---
 

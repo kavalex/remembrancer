@@ -169,7 +169,7 @@ ollama pull nomic-embed-text
 
 **Всё в SQLite.** Сообщения, саммари, сессии, темы, знания, артефакты, душа, профиль, календарь, очередь, эмбеддинги — всё в `remembrancer.db` с полнотекстовым поиском (FTS5) и векторным индексом (`sqlite-vec`). Файлами остаются только архивы (ZIP), промпты, сгенерированные медиа и логи.
 
-**Редактирование — через UI-редактор.** Для души, профиля, знаний и артефактов доступен встроенный Markdown-редактор (RichTextFX + flexmark-java + WebView с live-превью). Экспорт в markdown — опциональная команда, не автоматическая синхронизация.
+**Редактирование — через UI-редактор.** Для души, профиля, знаний и артефактов доступен встроенный Markdown-редактор (RichTextFX + commonmark + WebView с live-превью). Экспорт в markdown — опциональная команда, не автоматическая синхронизация.
 
 ---
 
@@ -215,7 +215,7 @@ ollama pull nomic-embed-text
 - **Java 25, Spring Boot 4.x**, Gradle (Kotlin DSL, Version Catalog).
 - **OpenJDK 25** — достаточно. GraalVM не используется.
 - **JavaFX** — нативный UI.
-- **RichTextFX** + **flexmark-java** — Markdown-редактор с live-превью.
+- **RichTextFX** + **commonmark** — Markdown-редактор с live-превью.
 - **SQLite** + **sqlite-vec** — все структурированные и курируемые данные, FTS5, векторный индекс.
 - **Flyway** — миграции схемы БД (все таблицы, включая `chat_memory`).
 - **Spring AI** — оркестрация LLM; `ToolSearchToolCallingAdvisor`, `ToolCallingAdvisor`, `ToolExecutionEligibilityChecker`, `MediaFetcher`.

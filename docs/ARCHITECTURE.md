@@ -14,7 +14,7 @@
 | `DATA_MODEL.md` | Точные схемы, форматы, поля |
 | `WORKFLOWS.md` | Пошаговые сценарии поведения |
 | `ROADMAP.md` | Фазы и порядок реализации |
-| `INDEX.md` | Сводная таблица шагов (107) |
+| `INDEX.md` | Сводная таблица шагов (108) |
 | `GLOSSARY.md` | Определения терминов |
 | `DECISIONS.md` | Реестр принятых решений (D-*) |
 | `INVARIANTS.md` | Инварианты проекта (I-*) |
@@ -96,10 +96,10 @@ UI вызывает оркестратор напрямую через Java-ме
 
 - **Обновление из фоновых потоков** — только через `Platform.runLater`.
 - **Стриминг** — инкрементальное обновление `TextArea` по мере генерации токенов.
-- **Мультиязычность (i18n)** — все строки в `ResourceBundle` (`messages_ru.properties`, `messages_en.properties`). Русский — по умолчанию. Добавление языка — новый `.properties` без изменений кода.
+- **Мультиязычность (i18n)** — все строки в `ResourceBundle` (`messages_ru.properties`, `messages_en.properties`). Русский — по умолчанию. Добавление языка — новый `.properties` без изменений кода. **Закладывается в Phase 0 (шаг `00-06`); полируется в Phase 14 (шаг `14-02`)** (см. `REQUIREMENTS §2.19`, `FR-I18N-01`).
 - **Открытие файлов** — через `ExternalEditorService` (системные `xdg-open` / `open` / `start`). Только для файлов в рабочей директории.
 - **Дерево тем** — `TreeView` с кастомными ячейками, выделение L3 сверху.
-- **UI-редактор** (`MarkdownEditorDialog`) — RichTextFX (редактор) + flexmark-java (парсер) + WebView (live-превью). Открывается для души, профиля, знаний, артефактов и **саммари (включая L3)**. Сохранение — через `EditService` (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY).
+- **UI-редактор** (`MarkdownEditorDialog`) — RichTextFX (редактор) + commonmark (парсер) + WebView (live-превью). Открывается для души, профиля, знаний, артефактов и **саммари (включая L3)**. Сохранение — через `EditService` (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY).
 - **Блокировка UI** — оверлей `OverlayBlocker` активируется **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Во время рефлексии UI остаётся доступным; прогресс — в статус-баре.
 
 **Границы:** UI не содержит бизнес-логики. Любая операция — вызов оркестратора или `EditService` (для правок).
@@ -204,12 +204,19 @@ public class ChatClientConfig {
 - **EmbeddingRepository** — работа с `vec_embeddings`. Правило `upsert`: `DELETE` по `(scope, entity_id)` перед `INSERT` (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
 - **SearchService** — движок поиска: RRF (FTS5 + vector) для саммари, cosine для знаний/артефактов, merge по приоритету knowledge > summary > artifact (I-19).
 - **RetrievalService** — обёртка для LLM. `@Tool`: `listSummaries`, `readSummary`, `getL3`, `listArtifacts`, `readArtifact`, `listKnowledge`, `readKnowledge`, `getProfile`, `searchMemory`, `searchTopicMemory`.
+  - **Регистрация в `dialogChatClient`** (D-D4). Отдельные `@Tool` регистрируются по мере появления сущностей:
+    - `@Tool listSummaries`, `@Tool readSummary` — Phase 2 (`02-06`).
+    - `@Tool listArtifacts`, `@Tool readArtifact` — Phase 5 (`05-01`).
+    - `@Tool listKnowledge`, `@Tool readKnowledge` — Phase 5 (`05-05`).
+    - **`@Tool getProfile` — Phase 5 (`05-05`, вместе с knowledge-инструментами); полные данные профиля доступны для retrieval раньше, чем `UserProfileService` из Phase 7** (D-D1). Профиль читается из seed-строки `user_profile` (`id=1`, создана Flyway Phase 0).
+    - **`@Tool getL3` — Phase 8 (`08-04`), после появления L3 (`08-02`)**.
+    - `@Tool searchMemory`, `@Tool searchTopicMemory` — Phase 4 (`04-05`).
 - **BriefService** — формирование утреннего брифа.
 - **L3Generator** — генерация L3: `UPDATE summaries`, инкремент `revision`, обновление `content_hash`, запись в `l3_history` (`{topic_id, revision, updated_at, content_hash}`, D-L3-REVISION-HISTORY).
 
 ### 6.2 Группа «Рефлексия»
 
-- **ReflectionService** — L1 (внутри темы) и L2 (между темами): эмбеддинг-фильтр + NLI. Запись `contradicts`.
+- **ReflectionService** — L1 (внутри темы, Phase 7) и **L2 (между темами, Phase 10)**: эмбеддинг-фильтр + NLI. Запись `contradicts`. **L2 выделена в отдельную Phase 10** (cross-topic: группировка по тегам, счётчики `cross_topic_pairs_checked`, `cross_topic_contradictions`) — не блокирует Phase 7 (D-F8).
 - **UserProfileService** — работа с таблицей `user_profile`, сжатая версия для контекста.
 - **SoulService** — работа с таблицами `soul` и `soul_proposals`. Историю версий не хранит (D-E4).
 - **KnowledgeCheckService** — `review_after` и git-check категории `self`.
@@ -219,14 +226,14 @@ public class ChatClientConfig {
 - **TopicRepository** — темы.
 - **KnowledgeRepository** — CRUD знаний, `refresh`, `promotion`.
 - **ArtifactRepository** — CRUD артефактов.
-- **SoulRepository**, **UserProfileRepository** — душа и профиль.
+- **SoulRepository**, **UserProfileRepository** — душа и профиль. Seed-строки (`id=1`) создаются Flyway Phase 0 (см. §7).
 - **CalendarRepository** — события. Валидация `end ≥ start`, `repeat_until ≥ start` при записи (D-CALENDAR-VALIDATION, I-7).
 - **BriefRepository** — брифы.
 - **ReflectionRunRepository** — история рефлексий; `addResolution()` через `UPDATE reflection_runs SET resolutions = ...` (D-RESOLUTIONS-UPDATE); `l3_history`.
 - **SoulProposalRepository** — предложения по душе.
-- **KnowledgeInitializer** — первичная инициализация таблицы `knowledge` (включая категорию `self`) из hardcoded шаблонов (D-F5, I-33). **Не пересобирает существующее.** Вне git — `commit_hash = NULL` (D-COMMIT-HASH-NULLABLE).
+- **KnowledgeInitializer** — первичная инициализация таблицы `knowledge` (включая категорию `self`) из hardcoded шаблонов (D-F5, I-33). **Не пересобирает существующее.** Вне git — `commit_hash = NULL` (D-COMMIT-HASH-NULLABLE). Выполняется в pre-flight при первом запуске.
 - **ArchiveService** — генерация ZIP из `messages` при завершении сессии.
-- **EditService** — единая точка сохранения правок (**душа, профиль, знания, артефакты, саммари**). Транзакция + пересчёт эмбеддинга для знаний/артефактов. Для души — `version++`. Для L3-саммари — `revision++`, `content_hash`, запись в `l3_history` (D-EDIT-SERVICE-SUMMARY, I-16, I-17).
+- **EditService** — единая точка сохранения правок (**душа, профиль, знания, артефакты, саммари**). Транзакция + пересчёт эмбеддинга для знаний/артефактов. Для души — `version++`. Для L3-саммари — `revision++`, `content_hash`, запись в `l3_history` (D-EDIT-SERVICE-SUMMARY, I-16, I-17). **Полный контракт реализуется в Phase 5 (`05-09`), включая L3-ветку; L3-ветка тестируется end-to-end в Phase 8 (`08-04`)** после появления L3 (`08-02`) — до этого момента L3-саммари не существует.
 
 ### 6.4 Группа «Внешние взаимодействия»
 
@@ -238,6 +245,7 @@ public class ChatClientConfig {
 ### 6.5 Группа «Инфраструктура»
 
 - **StartupChecker** — pre-flight. **Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`, **GLiNER2.5-Decide**; **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, I-24). Внешние CLI — условная (если whitelist не пуст).
+  - **Seed-строки `soul` и `user_profile`** (`id=1`) создаются Flyway-миграцией Phase 0 (см. §7). StartupChecker их **не создаёт** штатно — только **проверяет наличие** и восстанавливает дефолт, если строка удалена внешним вмешательством (fallback `D-F6`).
 - **ResourceMonitor** — фоновая проверка LLM (раз в 30 сек).
 - **PendingOperationsService** — очередь операций, auto-retry. `attempts` с 1; `failed` после 4 (D-E8, I-4, I-25, I-26).
 - **DecisionService** — обёртка над GLiNER2.5-Decide (ONNX Runtime Java API): `choose`, `score`, `noul`.
@@ -276,6 +284,8 @@ public class ChatClientConfig {
 - `logs/` — `app.log`, `external/`.
 
 **Инициализация схемы SQLite:** Flyway с Phase 0 для **всех таблиц, включая `chat_memory`** (D-FLYWAY-CHAT-MEMORY, D-CHAT-MEMORY-SCHEMA-LOCK). Spring AI — `initialize-schema=never`.
+
+**Seed-строки:** Flyway-миграция Phase 0 создаёт начальные строки в single-row таблицах `soul` (`id=1`) и `user_profile` (`id=1`) (D-ALL-IN-SQLITE, D-FLYWAY-CHAT-MEMORY). Это позволяет `EditService` править душу и профиль в Phase 5 без явного INSERT и обеспечивает `@Tool getProfile` доступ к профилю с момента его регистрации. StartupChecker (D-F6) только проверяет наличие и восстанавливает дефолт при внешнем удалении.
 
 **Загрузка `sqlite-vec`** (D-SQLITE-VEC-EXTENSION): через `SQLiteConnection.enableLoadExtension(true)` и `SELECT load_extension("vec0")`. Native-библиотеки — в `app/native/` при упаковке.
 
@@ -369,7 +379,7 @@ public class ChatClientConfig {
 - Работает локально через ONNX Runtime Java API.
 - Загрузка модели при старте (~1.5 ГБ RAM).
 - Latency ~167 мс (p50, 64 токена, CPU).
-- Tokenizer — DeBERTa-v3 (DJL или собственная реализация).
+- **Tokenizer — DeBERTa-v3. Конкретная реализация (DJL или собственная) фиксируется по итогам spike `00-08`** (D-SPIKE-EXTERNAL-DEPS) по критерию «работает на Java 25 + воспроизводимая latency».
 
 **`DecisionService`** — Spring-бин с тремя методами:
 - `choose(text, labels)` → распределение вероятностей.
@@ -454,6 +464,7 @@ public class ChatClientConfig {
 - Загрузка через `System.load()` с абсолютным путём (или `-Djna.library.path`).
 - `whisper-jni` — `runtimeOnly`, не shaded.
 - Совместимость с Java 25+ подтверждена (проверено spike в Phase 0, D-SPIKE-EXTERNAL-DEPS).
+- **Smoke-тест упакованного образа** (проверка загрузки Whisper native lib в jpackage-сборке) выполняется в **Phase 13 (`13-05`)**, не в Phase 18. Phase 18 завершается работающим Whisper в dev-режиме; Phase 13 упаковывает и верифицирует упакованный образ. Зависимость Phase 13 → Phase 18 — односторонняя.
 
 **Совместимость:**
 - **Windows:** бинарник требует AVX2/FMA/F16C.
@@ -602,7 +613,7 @@ public class ChatClientConfig {
 **Почему:** пользователь не должен натыкаться на ошибки в середине диалога.
 **Что делает:** проверяет LLM, модели, workspace, SQLite, `sqlite-vec`, `processing`, `pending_operations`, версию схемы БД (таблица `schema_version`), душу, структуру БД.
 **Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`, **GLiNER2.5-Decide**, **NLI (при `remembrancer.reflection.enabled=true`)** (D-NLI-CRITICAL-IF-REFLECTION, I-24).
-Создаёт дефолтную душу, если её нет. **Не пересобирает** категорию `self` (D-F5, I-33).
+**Seed-строки** `soul` и `user_profile` (`id=1`) создаются Flyway Phase 0 (см. §7); StartupChecker только проверяет их наличие. **Не пересобирает** категорию `self` (D-F5, I-33).
 
 ### 19.5 Очередь отложенных операций
 **attempts** с 1. **Backoff:** 1 мин → 5 → 15 → 1 час. **`failed`** после 4 попыток (D-E8, I-4, I-25, I-26). **Тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22).
@@ -644,7 +655,7 @@ knowledge > summary > artifact. RRF только для саммари (I-19).
 Готовая защита от DNS rebinding, редиректов, IPv4/IPv6 (D-SSRF-SPRING-AI, I-30). **Для локальных путей** — `FileAccessValidator` (D-LOCAL-PATH-VALIDATOR, I-29).
 
 ### 19.18 UI-редактор
-RichTextFX + flexmark-java + WebView. Единая точка — `EditService` (душа, профиль, знания, артефакты, **саммари включая L3**). Экспорт/импорт markdown — опционально (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY).
+RichTextFX + commonmark + WebView. Единая точка — `EditService` (душа, профиль, знания, артефакты, **саммари включая L3**). Экспорт/импорт markdown — опционально (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY).
 
 ### 19.19 Конкурентность
 Single-writer pool, WAL, UI-блокировка **только при `processing.step ∈ {archive, summarize, persist}`** (D-CONCURRENCY, D-REFLECTION-NON-BLOCKING-UI, I-23).
@@ -656,7 +667,7 @@ Single-writer pool, WAL, UI-блокировка **только при `processi
 Встроен в `plantuml.jar` с 1.2024.6. Graphviz не требуется (D-PLANTUML-ELK). Проверено spike (D-SPIKE-EXTERNAL-DEPS).
 
 ### 19.22 Whisper JNI в jpackage
-Native-библиотеки в `app/native/`, загрузка через `System.load()` (D-WHISPER-JPACKAGE). Проверено spike (D-SPIKE-EXTERNAL-DEPS).
+Native-библиотеки в `app/native/`, загрузка через `System.load()` (D-WHISPER-JPACKAGE). Smoke-тест упакованного образа — Phase 13 (`13-05`). Проверено spike (D-SPIKE-EXTERNAL-DEPS).
 
 ### 19.23 sqlite-vec setup
 `enableLoadExtension(true)` + `load_extension("vec0")`. Native-библиотеки в `app/native/` (D-SQLITE-VEC-EXTENSION).
@@ -668,7 +679,7 @@ Native-библиотеки в `app/native/`, загрузка через `Syste
 `(scope, entity_id)` — уникален. `EmbeddingRepository.upsert()`: `DELETE` + `INSERT` в одной транзакции (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
 
 ### 19.26 Spike внешних зависимостей (Phase 0)
-Проверка GLiNER2.5-Decide, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG, Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI (D-SPIKE-EXTERNAL-DEPS).
+Проверка GLiNER2.5-Decide, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG, Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI (D-SPIKE-EXTERNAL-DEPS). Выполняется **до начала Phase 1**; шаги `00-05`…`00-07` (concurrency, splash+LLM, чат-форма) от spike не зависят.
 
 ---
 
@@ -680,7 +691,7 @@ remembrancer/
 ├── build.gradle.kts
 ├── gradle/libs.versions.toml
 │
-├── src/main/java/com/example/remembrancer/
+├── src/main/java/kavalex/remembrancer/
 │   ├── ui/                 # JavaFX, MarkdownEditorDialog, OverlayBlocker
 │   ├── core/               # оркестратор, @Tool, retrieval
 │   ├── tasks/              # задачи
@@ -708,12 +719,14 @@ remembrancer/
 └── docs/
 ```
 
+**Group/package:** `groupId = kavalex.remembrancer`, Java-пакет — `kavalex.remembrancer.*`.
+
 **Ключевые зависимости:**
 - Spring Boot 4.x, Spring AI (версия зафиксирована в Version Catalog, D-CHAT-MEMORY-SCHEMA-LOCK).
 - Xerial SQLite JDBC + sqlite-vec.
 - Flyway.
 - ONNX Runtime Java.
-- JavaFX, RichTextFX (JitPack), flexmark-java.
+- JavaFX, RichTextFX, commonmark.
 - PlantUML (с ELK), JFreeChart (+ JFreeSVG для SVG-экспорта).
 - whisper-jni (`runtimeOnly`).
 - ical4j.
@@ -728,7 +741,7 @@ remembrancer/
 
 **UI → Оркестратор:** `ChatController`, `TopicController`, `MainController`. UI не обращается к репозиториям напрямую.
 
-**UI → EditService:** правки души, профиля, знаний, артефактов, **саммари (включая L3)** через `MarkdownEditorDialog` (D-EDIT-SERVICE-SUMMARY).
+**UI → EditService:** правки души, профиля, знаний, артефактов, **саммари (включая L3)** через `MarkdownEditorDialog` (D-EDIT-SERVICE-SUMMARY). `EditService` доступен с Phase 5 (`05-09`).
 
 **Оркестратор → Задачи:** маршрутизация к нужной задаче.
 
@@ -854,6 +867,8 @@ OLLAMA_MAX_LOADED_MODELS=3
 
 **Windows:** Whisper-бинарник требует CPU с AVX2/FMA/F16C. macOS и Linux — без ограничений.
 
+**Smoke-тест** загрузки Whisper native lib в упакованном образе — Phase 13 (шаг `13-05`), см. §13.
+
 ---
 
 ## 26. Тестирование
@@ -866,10 +881,12 @@ OLLAMA_MAX_LOADED_MODELS=3
 - `Sessions`: `(ended_at IS NULL) = (end_reason IS NULL)` (I-1).
 - `Summaries`: ровно одна L3 на тему (I-11).
 - Рефлексия: fail-fast при отключении NLI (I-21).
+- **`EditService` L3-ветка** (`revision++`, `content_hash`, `l3_history`) — Phase 8 (`08-04`) после появления L3 (D-EDIT-SERVICE-SUMMARY).
+- **Seed-строки** `soul` и `user_profile` (`id=1`) созданы Flyway после Phase 0 (D-FLYWAY-CHAT-MEMORY).
 
 **Позже (unit):**
 - Репозитории: `SummaryRepository`, `SessionRepository`, `PendingOperationsRepository`, `EmbeddingRepository`, `KnowledgeRepository`, `ArtifactRepository`, `SoulRepository`, `UserProfileRepository`.
-- `SoulService`, `UserProfileService`, `EditService` (включая саммари).
+- `SoulService`, `UserProfileService`, `EditService` (включая L3-ветку).
 - `KnowledgeInitializer`.
 - `RetrievalService`, `DecisionService`.
 - `ResultMarkerParser`, `FileAccessValidator`.

@@ -277,7 +277,7 @@
 ### 2.24 UI-редактор
 
 **FR-EDIT-01.** Диалоговое окно редактирования (`MarkdownEditorDialog`) для души, профиля, знаний, артефактов и **саммари (включая L3)** (D-EDIT-SERVICE-SUMMARY).
-**FR-EDIT-02.** Markdown-редактор (RichTextFX) + live-превью (flexmark-java + WebView).
+**FR-EDIT-02.** Markdown-редактор (RichTextFX) + live-превью (commonmark + WebView).
 **FR-EDIT-03.** Сохранение — через `EditService` в транзакции через writer-pool. Для знаний/артефактов — пересчёт эмбеддинга в той же транзакции (I-17).
 **FR-EDIT-04.** Для души — `version++`, `updated=now`. Для знаний — `updated=now`, без изменения `review_after`. Для L3-саммари — `revision++`, обновление `content_hash`, запись в `l3_history` (D-EDIT-SERVICE-SUMMARY, D-L3-REVISION-HISTORY, I-6).
 **FR-EDIT-05.** Команда `/edit <entity> <id>` и NL-аналог («отредактируй душу»).

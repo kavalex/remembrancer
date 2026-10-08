@@ -75,7 +75,7 @@
 
 **8.** Задача `dialog` формирует ответ:
 - контекст сессии — из `chat_memory` (только реплики);
-- системный промпт — из таблицы `soul` и сжатой версии `user_profile`;
+- системный промпт — из таблицы `soul` и сжатой версии `user_profile` (**обе seed-строки `id=1` созданы Flyway Phase 0**, см. WF-12);
 - lazy-контекст — L3 темы, список названий саммари, оглавление знаний;
 - input guardrails (`Noul`) запускаются **параллельно** с генерацией ответа (D-GLINER-PARALLEL-GUARDRAILS);
 - вызов LLM через `dialogChatClient`;
@@ -197,7 +197,7 @@
 
 **3.** `processing: step=reflect-L2`.
 
-**4.** **L2:** `saved`-саммари сгруппированы по тегам → эмбеддинг + NLI → `contradicts`.
+**4.** **L2 (cross-topic):** `saved`-саммари сгруппированы по тегам → эмбеддинг + NLI → `contradicts`. **L2 выделена в отдельную Phase 10** (D-F8) — реализуется после Phase 7; до этого шаг пропускается (см. `ROADMAP §13`, `INDEX Phase 10`).
 
 **5.** `processing: step=reflect-L3`.
 
@@ -210,11 +210,11 @@
 
 **8.** `processing: step=reflect-user`.
 
-**9.** **reflect-user:** сообщения пользователя за 7 дней → чанки по дням → LLM по каждому дню → merge → UPDATE `user_profile` в одной транзакции.
+**9.** **reflect-user:** сообщения пользователя за 7 дней → чанки по дням → LLM по каждому дню → merge → **UPDATE seed-строки** `user_profile` (`id=1`, создана Flyway Phase 0) в одной транзакции.
 
 **10.** `processing: step=reflect-soul`.
 
-**11.** **reflect-soul:** запись из `soul` + `user_profile` → LLM → INSERT в `soul_proposals` (`status=pending`).
+**11.** **reflect-soul:** запись из `soul` + `user_profile` → LLM → INSERT в `soul_proposals` (`status=pending`). Правки души — **UPDATE seed-строки** `soul` (`id=1`, создана Flyway Phase 0).
 
 **12.** `processing: step=reflect-knowledge`.
 
@@ -250,6 +250,7 @@
 - Содержимое знаний не меняется.
 - Guardrails (WF-21) выполняются параллельно, но не влияют на рефлексию.
 - Рефлексия **не запускается** при `remembrancer.reflection.enabled=false`.
+- **L2 реализуется в отдельной Phase 10** (D-F8), не в Phase 7.
 
 ---
 
@@ -322,7 +323,7 @@
 
 **7.** «Без темы» → `topic_id = NULL`.
 
-**8.** «Создать новую» → INSERT в `topics` (`topic_id` — kebab-case, `display_name`, `description`, `created`, `status='active'`).
+**8.** «Создать новую» → INSERT в `topics` (`topic_id` — kebab-case, `display_name`, `description`, `created`, `status='active'`). **Таблица `topics` создана Flyway Phase 0**; `TopicRepository` подключается к ней в Phase 3 (`03-04`).
 
 **Особенности:** пороги конфигурируемы; список тем по умолчанию — в `application.yml`.
 
@@ -332,9 +333,9 @@
 
 **Триггер:** клик на тему или саммари.
 
-**Сценарий А. Одинарный клик:** чтение из `summaries` → отображение в чате; кнопки «Удалить», «Перегенерировать», «Перепривязать», «В редактор».
+**Сценарий А. Одинарный клик:** чтение из `summaries` → отображение в чате; кнопки «Удалить», «Перегенерировать», «Перепривязать», «В редактор». **Кнопка «В редактор» появляется в Phase 5 (`05-09`, FR-M-04) — в Phase 4 её нет.**
 
-**Сценарий Б. «В редактор»:** открывается `MarkdownEditorDialog` (RichTextFX + flexmark-java + WebView) с текущим содержимым саммари. Сохранение — через `EditService` (D-EDIT-SERVICE-SUMMARY):
+**Сценарий Б. «В редактор»:** открывается `MarkdownEditorDialog` (RichTextFX + commonmark + WebView) с текущим содержимым саммари. Сохранение — через `EditService` (D-EDIT-SERVICE-SUMMARY):
 - для L1/L2: `UPDATE summaries.content` без смены статуса и `revision`;
 - для L3: `UPDATE summaries.content`, `revision++`, обновление `content_hash`, запись в `l3_history` (D-L3-REVISION-HISTORY);
 - пересчёт эмбеддинга — в той же транзакции.
@@ -495,8 +496,8 @@ Pre-flight читает `pending_operations`; есть `pending`/`failed` → у
 - crash-сессии → WF-2 §4.5.
 
 **Инициализация:**
-- структура таблиц `knowledge` (через `KnowledgeInitializer` при первом запуске, D-F5, I-33);
-- дефолтная запись в `soul` при отсутствии (D-F6).
+- **seed-строки `soul` (`id=1`) и `user_profile` (`id=1`) уже созданы Flyway-миграцией Phase 0** (D-ALL-IN-SQLITE, D-FLYWAY-CHAT-MEMORY). Pre-flight **не создаёт их штатно** — только **проверяет наличие** и восстанавливает дефолт, если строка удалена внешним вмешательством (fallback D-F6).
+- структура таблиц `knowledge` (через `KnowledgeInitializer` при первом запуске, D-F5, I-33).
 
 **3.** Точки решений:
 - все критичные ✓ → главное окно;
@@ -514,6 +515,8 @@ Pre-flight читает `pending_operations`; есть `pending`/`failed` → у
 **Триггеры:** создание события, срабатывание напоминания.
 
 **Создание:** LLM → `@Tool createEvent` → валидация (`end ≥ start`, `repeat_until ≥ start`, D-CALENDAR-VALIDATION, I-7) → INSERT в `calendar_events` (`reminder_minutes`, дефолт 15) → подтверждение в чате.
+
+**Таблица `calendar_events` создана Flyway Phase 0**; `CalendarRepository` подключается к ней в Phase 9 (`09-01`).
 
 **Валидация** (I-7): при нарушении `end ≥ start` или `repeat_until ≥ start` → ERROR в UI, запись не создаётся.
 
@@ -543,7 +546,7 @@ Pre-flight читает `pending_operations`; есть `pending`/`failed` → у
 
 **1.** `@Tool saveArtifact` (title, content, type, topic_id).
 
-**2.** `ArtifactRepository`: `ar-<hex>`, INSERT в `artifacts`.
+**2.** `ArtifactRepository`: `ar-<hex>`, INSERT в `artifacts`. **Таблица `artifacts` создана Flyway Phase 0**; `ArtifactRepository` подключается к ней в Phase 5 (`05-01`).
 
 **3.** Индексация в `vec_embeddings` (`scope='artifact'`) в той же транзакции (I-13, I-17).
 
@@ -574,6 +577,8 @@ Pre-flight читает `pending_operations`; есть `pending`/`failed` → у
 **Отклонение:** `/soul reject <id>` → UPDATE `status=rejected`.
 
 **Ручное редактирование** (D-SOUL-EDIT-COMMAND, I-32): UI-редактор (`MarkdownEditorDialog`) → `EditService` → UPDATE `soul`. `version++`, `updated=now`. `MarkdownEditorDialog` открывается через **`/edit soul`** или кнопку в `SoulView`. **Команда `/soul edit` не вводится.**
+
+**Seed-строка `soul` (`id=1`) создана Flyway Phase 0** (D-ALL-IN-SQLITE, D-FLYWAY-CHAT-MEMORY) — поэтому UPDATE выполняется без явного INSERT. При внешнем удалении строки — pre-flight восстанавливает дефолт (fallback D-F6, WF-12).
 
 **Особенности:**
 - Душа не дрейфует (D-E4, I-32).
@@ -624,7 +629,7 @@ stdout очищается от result-marker тегов.
 
 **Триггеры:** `/knowledge add|from|refresh|postpone|verify|open|stale|self|tools`, UI-редактор, первичная инициализация.
 
-**Создание (`/knowledge add`):** `KnowledgeRepository` создаёт `kn-<hex>`, slug, при коллизии — суффикс; INSERT в `knowledge` (`review_after = now + 3 месяца`, **без `verified_at`**, D-NO-VERIFIED-AT) → открытие в `MarkdownEditorDialog` → сохранение через `EditService` (WF-23).
+**Создание (`/knowledge add`):** `KnowledgeRepository` создаёт `kn-<hex>`, slug, при коллизии — суффикс; INSERT в `knowledge` (`review_after = now + 3 месяца`, **без `verified_at`**, D-NO-VERIFIED-AT) → открытие в `MarkdownEditorDialog` → сохранение через `EditService` (WF-23). **Таблица `knowledge` создана Flyway Phase 0**; `KnowledgeRepository` подключается к ней в Phase 5 (`05-03`).
 
 **Первичная инициализация (D-F5, I-33):** только первый запуск. `KnowledgeInitializer` INSERT записей в `knowledge`: категория `self` из шаблонов; `commit_hash = git rev-parse HEAD` (или NULL вне git, D-COMMIT-HASH-NULLABLE, I-8); заготовки для whitelisted tools; категории `tool`, `repo`, `general`. При последующих запусках — только проверка существования.
 
@@ -663,6 +668,17 @@ stdout очищается от result-marker тегов.
 
 **3.** Результат возвращается в LLM.
 
+**Регистрация `@Tool` по фазам** (D-D4, D-D1):
+
+| `@Tool` | Фаза | Шаг |
+|---|---|---|
+| `listSummaries`, `readSummary` | Phase 2 | `02-06` |
+| `searchMemory`, `searchTopicMemory` | Phase 4 | `04-05` |
+| `listArtifacts`, `readArtifact` | Phase 5 | `05-01` |
+| `listKnowledge`, `readKnowledge` | Phase 5 | `05-05` |
+| **`getProfile`** | **Phase 5** | **`05-05`** (D-D1; читает seed-строку `user_profile` (`id=1`), созданную Flyway Phase 0) |
+| **`getL3`** | **Phase 8** | **`08-04`** (после появления L3 в `08-02`) |
+
 **Ограничения:** содержимое одной сущности — 20 000 символов; `searchMemory`/`searchTopicMemory` — топ-20; `listSummaries` — все саммари темы.
 
 **Обработка ошибок:** не найдено → сообщение в LLM; ошибка чтения → ERROR + сообщение в чате.
@@ -697,6 +713,7 @@ stdout очищается от result-marker тегов.
 - LLM не участвует.
 - Ошибка → ERROR + сообщение.
 - Windows — предупреждение про AVX2.
+- **Smoke-тест Whisper в упакованном jpackage-образе — Phase 13 (`13-05`)** (D-WHISPER-JPACKAGE); сам WF-19 описывает работу в dev-режиме.
 
 ---
 
@@ -811,7 +828,7 @@ INSERT INTO vec_embeddings (vector, scope, entity_id, model, updated_at) VALUES 
 
 **1.** UI открывает `MarkdownEditorDialog` с текущим содержимым сущности.
 
-**2.** Пользователь редактирует Markdown. Live-превью обновляется через flexmark-java + WebView.
+**2.** Пользователь редактирует Markdown. Live-превью обновляется через commonmark + WebView.
 
 **3.** Нажатие «Сохранить» → вызов `EditService.save(entityType, entityId, newContent)`.
 
@@ -832,6 +849,8 @@ INSERT INTO vec_embeddings (vector, scope, entity_id, model, updated_at) VALUES 
 - Валидация: для души — обязательные секции; для знаний — `display_name`, `category`.
 
 **Особенности:**
+- **Seed-строки `soul` и `user_profile` (`id=1`) созданы Flyway Phase 0** (D-ALL-IN-SQLITE) — поэтому `EditService` может править их с Phase 5 без предварительного INSERT. При внешнем удалении строки — pre-flight восстанавливает дефолт (fallback D-F6, WF-12).
+- **L3-ветка `EditService`** реализуется в Phase 5 (`05-09`), но end-to-end **тестируется в Phase 8 (`08-04`)** после появления L3 (`08-02`) — до этого L3-саммари не существует.
 - Редактор **доступен во время рефлексии**; недоступен только при `processing.step ∈ {archive, summarize, persist}` (D-REFLECTION-NON-BLOCKING-UI, I-23).
 - Экспорт/импорт markdown (`/export soul`, `/export knowledge <id>`, `/export l3 <topic>`, `/import ...`) — опциональные команды, использующие тот же `EditService`.
 
