@@ -14,7 +14,7 @@ description = "Remembrancer — local assistent with long memory"
 
 // Точка входа: ./gradlew run (application-плагин; JavaFX-модули настраивает javafx-плагин)
 application {
-    mainClass = "kavalex.remembrancer.RemembrancerApplication"
+    mainClass = "kavalex.remembrancer.Launcher"
 }
 
 java {
@@ -50,7 +50,7 @@ dependencies {
     implementation(libs.spring.ai.starter.tool.search)
 
     // --- Storage ---
-    runtimeOnly(libs.sqlite.jdbc)
+    implementation(libs.sqlite.jdbc)
     implementation(libs.flyway.database.nc.sqlite)
 
     // --- ONNX Runtime ---
@@ -93,11 +93,6 @@ tasks.withType<Test>().configureEach {
 
 tasks.withType<JavaExec>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    // macOS: JavaFX требует -XstartOnFirstThread (00-02, риск 6).
-    // applicationDefaultJvmArgs здесь не применяется — проверено: до run.jvmArgs не доходит.
-    if (System.getProperty("os.name").lowercase().contains("mac")) {
-        jvmArgs("-XstartOnFirstThread")
-    }
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {

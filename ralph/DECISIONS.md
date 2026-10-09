@@ -55,3 +55,44 @@
 удалить Hikari из зависимостей (нужен с `00-03`).
 **Восстановление:** исключение chat-memory-jdbc — в `01-01`; `spring.ai.model.chat` —
 в `00-06`; `spring.flyway.enabled` — в `00-04`.
+
+## 00/03 — временное исключение JdbcTemplateAutoConfiguration
+
+**Дата:** 2026-10-08T15:35:00+03:00
+**Тип:** additional-file
+**Причина:** критерий завершения шага `00-03` №7: «Никаких `@Repository`, `JdbcTemplate`,
+Flyway-миграций, таблиц — они появятся в `00-04`». Собственный бин `SqliteDataSource`
+подавляет автоконфигурацию Hikari (критерий №8 выполнен), но
+`JdbcTemplateAutoConfiguration` (`@ConditionalOnSingleCandidate(DataSource)`) всё равно
+создаёт бин `jdbcTemplate` — проверено тестом контекста (beans: `[jdbcTemplate]`).
+**Что изменено:** в `application.yml` в `spring.autoconfigure.exclude` добавлен
+`org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration` (FQCN в
+Boot 4.1 проверен по spring-boot-jdbc-4.1.1.jar).
+**Альтернативы:** оставить бин (дormant) — риск при строгой трактовке критерия №7;
+убрать `spring-boot-starter-jdbc` — нужен с `00-04` (Flyway-стартер тянет jdbc).
+**Восстановление:** снимается в `00-04` (Flyway и JDBC-доступ).
+
+## 00/03 — Launcher для обхода перехвата JVM-лаунчером
+
+**Дата:** 2026-10-09T11:10:00+03:00
+**Тип:** architectural
+**Причина:** при `mainClass = RemembrancerApplication` (`extends javafx.application.Application`)
+на macOS 15 + Java 25.0.4.1 + JavaFX 25.0.2 процесс java стартовал, но `init()` не вызывался,
+Spring-контекст не поднимался, окно не регистрировалось в WindowServer (проверено:
+`osascript ... get name of every window of process "java"` возвращал пустой список;
+jstack показывал, что JavaFX Application Thread уже в `_runLoop`, но потока
+`JavaFX-Launcher` не было — JVM-лаунчер `sun.launcher.LauncherHelper$FXHelper`
+не передал управление в `init()`).
+**Что изменено:**
+1. Создан `src/main/java/kavalex/remembrancer/Launcher.java` — main-класс, не наследующий
+   `Application`. JVM-лаунчер не перехватывает запуск, `launch(args)` вызывается изнутри
+   нашего `main()`, JavaFX инициализируется штатно.
+2. В `build.gradle.kts`: `mainClass = "kavalex.remembrancer.Launcher"`.
+3. Удалён `-XstartOnFirstThread` из `JavaExec.jvmArgs` — не нужен при classpath-запуске.
+**Альтернативы:** понижение JavaFX до 21 LTS (предположительно работает, но откат от
+свежей версии нежелателен); module-path запуск из IDE (не помогает при `installDist`).
+**Восстановление:** в Phase 13 jpackage создаст `.app`-бандл с `Info.plist`
+(`NSPrincipalClass = NSApplication`, `CFBundleName = Remembrancer`) — точка входа будет
+нативный macOS-лаунчер, `Launcher` остаётся безвредной обёрткой.
+**Проверено:** `./gradlew installDist && ./build/install/remembrancer/bin/remembrancer`
+→ окно открывается, `isShowing=true`, закрытие окна → `stop()` → exit 0 за ~1 сек.

@@ -10,6 +10,10 @@ import org.springframework.context.ConfigurableApplicationContext;
  * Точка входа JavaFX-приложения.
  * Spring-контекст поднимается в init(), публикуется StageReadyEvent,
  * окно создаётся Spring-бином MainWindow.
+ *
+ * <p>Запуск из командной строки — через {@link Launcher} (обход перехвата
+ * JVM-лаунчером, см. ralph/DECISIONS.md 00/03). В jpackage-сборке (Phase 13)
+ * точка входа — нативный launcher с Info.plist.
  */
 public class RemembrancerApplication extends Application {
 
@@ -17,7 +21,8 @@ public class RemembrancerApplication extends Application {
 
     @Override
     public void init() {
-        context = new SpringApplicationBuilder(RemembrancerConfig.class).run(getParameters().getRaw().toArray(new String[0]));
+        context = new SpringApplicationBuilder(RemembrancerConfig.class)
+                .run(getParameters().getRaw().toArray(new String[0]));
     }
 
     @Override

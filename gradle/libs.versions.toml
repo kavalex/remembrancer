@@ -4,6 +4,8 @@ springBoot = "4.1.1"
 springAi = "2.0.1"
 
 sqliteJdbc = "3.53.2.1"
+# native sqlite-vec (vec0) — бинарники в src/main/resources/app/native/<platform>/ (00-03)
+sqliteVec = "0.1.9"
 flyway = "12.4.0"
 onnxruntime = "1.20.0"
 
