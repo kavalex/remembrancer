@@ -1,12 +1,12 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.llm;
 
 import kavalex.remembrancer.storage.WorkspaceInitializer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -21,15 +21,15 @@ import java.nio.file.Path;
  * единственный бин {@code dialogChatClient} без {@code @Tool}; наборы инструментов
  * добавляются по фазам.
  */
+@Slf4j
 @Configuration
 public class ChatClientConfig {
-
-    private static final Logger log = LoggerFactory.getLogger(ChatClientConfig.class);
 
     private static final String DEFAULT_SYSTEM_PROMPT =
             "Ты — Remembrancer, локальный ассистент. Отвечай по-русски, кратко и по делу.";
 
     @Bean
+    @DependsOn("promptInitializer")
     public ChatClient dialogChatClient(ChatModel chatModel, WorkspaceInitializer workspaceInitializer) {
         return ChatClient.builder(chatModel)
                 .defaultSystem(buildSystemPrompt(workspaceInitializer))

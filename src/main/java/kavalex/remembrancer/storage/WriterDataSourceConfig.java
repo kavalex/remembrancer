@@ -15,7 +15,7 @@ import org.springframework.context.annotation.Primary;
  * {@link Primary}: он используется везде, где {@link javax.sql.DataSource}
  * инжектируется без квалификатора (Flyway, будущий {@code @Transactional}).
  *
- * <p>Соединения берутся у {@link SqliteDataSource} (уже умеет загружать {@code vec0}
+ * <p>Соединения берутся у {@link SqliteVecDataSource} (уже умеет загружать {@code vec0}
  * и применять обязательные {@code PRAGMA} на каждое соединение).
  */
 @Configuration
@@ -23,11 +23,13 @@ public class WriterDataSourceConfig {
 
     @Bean
     @Primary
-    public HikariDataSource writerDataSource(SqliteDataSource sqliteDataSource,
-            @Value("${remembrancer.db.writer.max-pool-size:1}") int maxPoolSize) {
+    public HikariDataSource writerDataSource(
+            SqliteVecDataSource sqliteVecDataSource,
+            @Value("${remembrancer.db.writer.max-pool-size:1}") int maxPoolSize
+    ) {
         HikariConfig config = new HikariConfig();
         config.setPoolName("WriterPool");
-        config.setDataSource(sqliteDataSource);
+        config.setDataSource(sqliteVecDataSource);
         config.setMaximumPoolSize(maxPoolSize);
         config.setMinimumIdle(1);
         config.setConnectionTimeout(30_000);

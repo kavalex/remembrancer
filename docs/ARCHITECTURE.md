@@ -9,6 +9,7 @@
 | Документ | Содержит |
 |---|---|
 | `ARCHITECTURE.md` | Как устроено, почему так, из чего состоит |
+| `ENGINEERING.md` | Инженерные стандарты: слои и зависимости, идиомы Spring Boot, Lombok, качество |
 | `CONCEPT.md` | Общее видение и принципы |
 | `REQUIREMENTS.md` | Что должно быть (FR/NFR) |
 | `DATA_MODEL.md` | Точные схемы, форматы, поля |
@@ -696,15 +697,18 @@ remembrancer/
 │   ├── core/               # оркестратор, @Tool, retrieval
 │   ├── tasks/              # задачи
 │   ├── services/           # сервисы, EditService, ConcurrencyGuard, FileAccessValidator
-│   ├── storage/            # репозитории
-│   ├── llm/                # LLM-клиент
+│   ├── storage/            # репозитории, DataSource/пулы, инфраструктура доступа к данным
+│   ├── llm/                # LLM-клиент (ChatClient, ChatClientConfig)
 │   ├── nli/                # ONNX Runtime (NLI)
 │   ├── decision/           # GLiNER2.5-Decide (ONNX Runtime)
 │   ├── media/              # PlantUML, JFreeChart, Images
 │   ├── voice/              # Whisper, Voices
 │   ├── web/                # Web Search, URL Fetch, MediaFetcher
 │   ├── external/           # внешние инструменты
-│   └── scheduler/          # Spring Scheduler
+│   ├── scheduler/          # Spring Scheduler
+│   ├── config/             # @Configuration-классы (конфигурация, раннеры, пулы)
+│   ├── properties/         # @ConfigurationProperties-модель (RemembrancerProperties)
+│   └── i18n/               # ResourceBundle, локализация UI
 │
 ├── src/main/resources/
 │   ├── application.yml
@@ -718,6 +722,8 @@ remembrancer/
 │
 └── docs/
 ```
+
+**Разделение владения:** `§20` — владелец раскладки пакетов. Инженерные правила (направления зависимостей, идиомы Spring Boot, Lombok, тесты, гейты качества) — в `ENGINEERING.md`.
 
 **Group/package:** `groupId = kavalex.remembrancer`, Java-пакет — `kavalex.remembrancer.*`.
 
@@ -911,4 +917,5 @@ OLLAMA_MAX_LOADED_MODELS=3
 - `INDEX.md` — сводная таблица шагов.
 - `GLOSSARY.md` — термины.
 - `DECISIONS.md` — реестр принятых решений (D-*).
+- `ENGINEERING.md` — инженерные стандарты (слои, идиомы Spring Boot, Lombok, гейты качества).
 - `README.md` — установка, команды.

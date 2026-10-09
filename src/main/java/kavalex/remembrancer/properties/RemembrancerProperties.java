@@ -1,49 +1,86 @@
-package kavalex.remembrancer.config;
+package kavalex.remembrancer.properties;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.Positive;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
 
 /**
  * Настройки приложения из namespace {@code remembrancer.*} (шаг 00-06).
  *
- * <p>Регистрируется автоматически через {@code @ConfigurationPropertiesScan}
- * на {@code RemembrancerConfig}.
+ * <p>Регистрируется через {@code @ConfigurationPropertiesScan} на
+ * {@code RemembrancerConfig}. Значения валидируются при старте ({@code @Validated},
+ * JSR-303): некорректная конфигурация прерывает запуск (ENGINEERING §3.3).
  */
 @Getter
 @Setter
+@Validated
 @ConfigurationProperties(prefix = "remembrancer")
 public class RemembrancerProperties {
 
-    /** Корень рабочей директории (БД, промпты, архивы). */
-    private String workspace = System.getProperty("user.home") + "/.remembrancer";
+    /**
+     * Корень рабочей директории (БД, промпты, архивы). Дефолт задаётся один раз —
+     * {@code application.yml}.
+     */
+    @NotBlank
+    private String workspace;
 
-    /** Язык интерфейса (FR-I18N). По умолчанию — русский. */
+    /**
+     * Язык интерфейса (FR-I18N). По умолчанию — русский.
+     */
+    @NotBlank
     private String locale = "ru";
 
+    @Valid
     private Llm llm = new Llm();
+
+    @Valid
     private Session session = new Session();
+
+    @Valid
     private Reflection reflection = new Reflection();
+
+    @Valid
     private Knowledge knowledge = new Knowledge();
+
+    @Valid
     private Decision decision = new Decision();
+
+    @Valid
     private Preflight preflight = new Preflight();
+
+    @Valid
     private Pending pending = new Pending();
+
+    @Valid
     private ExternalTools externalTools = new ExternalTools();
+
+    @Valid
     private Websearch websearch = new Websearch();
+
+    @Valid
     private Images images = new Images();
 
     @Getter
     @Setter
     public static class Llm {
-        /** Провайдер LLM: {@code ollama} (локально), {@code openai}, {@code hybrid}. */
+        /**
+         * Провайдер LLM: {@code ollama} (локально), {@code openai}, {@code hybrid}.
+         */
+        @NotBlank
         private String provider = "ollama";
     }
 
     @Getter
     @Setter
     public static class Session {
+        @Positive
         private int timeoutMinutes = 60;
     }
 
@@ -51,19 +88,25 @@ public class RemembrancerProperties {
     @Setter
     public static class Reflection {
         private boolean enabled = true;
+
+        @NotBlank
         private String schedule = "0 0 2 * * *";
     }
 
     @Getter
     @Setter
     public static class Knowledge {
-        /** Интервал ревью по умолчанию, например {@code 3m} (3 месяца). */
+        /**
+         * Интервал ревью по умолчанию, например {@code 3m} (3 месяца).
+         */
+        @NotBlank
         private String defaultReviewInterval = "3m";
     }
 
     @Getter
     @Setter
     public static class Decision {
+        @Valid
         private GreetingRouter greetingRouter = new GreetingRouter();
 
         @Getter
@@ -77,6 +120,7 @@ public class RemembrancerProperties {
     @Getter
     @Setter
     public static class Preflight {
+        @Valid
         private Checks checks = new Checks();
 
         @Getter
@@ -90,7 +134,10 @@ public class RemembrancerProperties {
     @Getter
     @Setter
     public static class Pending {
+        @Positive
         private int maxAttempts = 4;
+
+        @NotEmpty
         private List<Integer> backoffMinutes = List.of(1, 5, 15, 60);
     }
 
@@ -105,13 +152,17 @@ public class RemembrancerProperties {
     @Getter
     @Setter
     public static class Websearch {
+        @Positive
         private int rateLimitPerMinute = 5;
     }
 
     @Getter
     @Setter
     public static class Images {
+        @Positive
         private int maxSizeMb = 10;
+
+        @NotEmpty
         private List<String> allowedExtensions = List.of("png", "jpg", "jpeg", "gif", "webp", "svg");
     }
 }

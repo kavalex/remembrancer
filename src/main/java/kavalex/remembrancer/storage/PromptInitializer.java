@@ -1,10 +1,8 @@
 package kavalex.remembrancer.storage;
 
 import jakarta.annotation.PostConstruct;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
@@ -20,23 +18,22 @@ import java.util.List;
  *
  * <p>Существующие файлы не перезаписываются (пользовательские правки сохраняются).
  * На этом шаге создаётся только {@code dialog.md}; остальные задачи — по мере разработки.
+ * Зависит от {@link WorkspaceInitializer} (инъекция конструктора задаёт порядок без
+ * {@code @Order}).
  */
+@Slf4j
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 200)
+@RequiredArgsConstructor
 public class PromptInitializer {
 
-    private static final Logger log = LoggerFactory.getLogger(PromptInitializer.class);
-
-    /** LLM-задачи с дефолтным шаблоном на этом шаге (DATA_MODEL §5). */
+    /**
+     * LLM-задачи с дефолтным шаблоном на этом шаге (DATA_MODEL §5).
+     */
     private static final List<String> TASKS = List.of("dialog");
 
     private static final String TEMPLATES_LOCATION = "prompts-templates/";
 
     private final WorkspaceInitializer workspaceInitializer;
-
-    public PromptInitializer(WorkspaceInitializer workspaceInitializer) {
-        this.workspaceInitializer = workspaceInitializer;
-    }
 
     @PostConstruct
     public void init() {

@@ -274,7 +274,7 @@ JavaFX-компонент диалогового окна редактирова
 
 ### Workspace
 
-Корневая директория приложения (`~//`). Содержит `remembrancer.db`, `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`.
+Корневая директория приложения (`~/.remembrancer/`). Содержит `remembrancer.db`, `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`.
 
 Все структурированные и курируемые данные — в `remembrancer.db`. Архивы (ZIP), промпты, сгенерированные изображения и логи остаются файлами.
 

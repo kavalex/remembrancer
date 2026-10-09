@@ -1,6 +1,5 @@
 package kavalex.remembrancer.ui;
 
-import kavalex.remembrancer.i18n.I18n;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
@@ -9,6 +8,7 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import kavalex.remembrancer.i18n.I18n;
 import org.springframework.stereotype.Component;
 
 /**
@@ -38,7 +38,9 @@ public class ChatView {
         this.i18n = i18n;
     }
 
-    /** Регистрирует действие отправки (кнопка и клавиша Enter). */
+    /**
+     * Регистрирует действие отправки (кнопка и клавиша Enter).
+     */
     public void onSend(Runnable action) {
         this.sendAction = action;
         if (built) {

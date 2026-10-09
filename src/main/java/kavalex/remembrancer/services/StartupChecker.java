@@ -1,21 +1,20 @@
 package kavalex.remembrancer.services;
 
-import kavalex.remembrancer.config.RemembrancerProperties;
+import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
+import kavalex.remembrancer.web.OllamaTags;
+import kavalex.remembrancer.web.OllamaTagsClient;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -30,7 +29,9 @@ import java.util.function.Consumer;
  * <p>Метод {@link #check()} синхронный и не бросает исключений: сбой возвращается
  * как {@link CheckResult}, чтобы splash мог открыть {@code DiagnosticScreen} (I-24).
  */
-@Component
+@Slf4j
+@Service
+@RequiredArgsConstructor
 public class StartupChecker {
 
     public static final String WORKSPACE = "workspace";
@@ -41,30 +42,21 @@ public class StartupChecker {
     public static final String FREE_DISK = "free-disk";
 
     private static final long MIN_FREE_BYTES = 1024L * 1024 * 1024; // 1 GB
-    private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
 
     private final DataSource dataSource;
     private final WorkspaceInitializer workspaceInitializer;
     private final RemembrancerProperties properties;
+    private final OllamaTagsClient ollamaTagsClient;
+
+    @Value("${spring.ai.ollama.base-url:http://localhost:11434}")
     private final String baseUrl;
+
+    @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}")
     private final String model;
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(HTTP_TIMEOUT)
-            .build();
 
-    public StartupChecker(DataSource dataSource,
-                          WorkspaceInitializer workspaceInitializer,
-                          RemembrancerProperties properties,
-                          @Value("${spring.ai.ollama.base-url:http://localhost:11434}") String baseUrl,
-                          @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String model) {
-        this.dataSource = dataSource;
-        this.workspaceInitializer = workspaceInitializer;
-        this.properties = properties;
-        this.baseUrl = baseUrl;
-        this.model = model;
-    }
-
-    /** Выполняет все базовые проверки без промежуточного оповещения. */
+    /**
+     * Выполняет все базовые проверки без промежуточного оповещения.
+     */
     public CheckResult check() {
         return check(item -> {
         });
@@ -79,7 +71,7 @@ public class StartupChecker {
         add(items, listener, checkWorkspace());
         add(items, listener, checkSqlite());
         add(items, listener, checkVec0());
-        TagResult tags = queryOllamaTags();
+        OllamaTags tags = ollamaTagsClient.fetch();
         add(items, listener, checkLlm(tags));
         add(items, listener, checkModel(tags));
         add(items, listener, checkFreeDisk());
@@ -146,7 +138,7 @@ public class StartupChecker {
         }
     }
 
-    private CheckItem checkLlm(TagResult tags) {
+    private CheckItem checkLlm(OllamaTags tags) {
         if (!properties.getPreflight().getChecks().isLlm()) {
             return new CheckItem(LLM, CheckCategory.INFO, CheckStatus.OK,
                     "llm: проверка отключена настройкой remembrancer.preflight.checks.llm");
@@ -159,7 +151,7 @@ public class StartupChecker {
                 "llm: Ollama недоступна (" + baseUrl + "). Запустите `ollama serve`.");
     }
 
-    private CheckItem checkModel(TagResult tags) {
+    private CheckItem checkModel(OllamaTags tags) {
         if (!properties.getPreflight().getChecks().isModels()) {
             return new CheckItem(MODEL, CheckCategory.INFO, CheckStatus.OK,
                     "model " + model + ": проверка отключена");
@@ -168,7 +160,7 @@ public class StartupChecker {
             return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "model " + model + ": не удалось проверить (" + tags.error() + ")");
         }
-        if (tags.modelPresent()) {
+        if (tags.hasModel(model)) {
             return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.OK,
                     "model " + model + ": OK");
         }
@@ -190,26 +182,5 @@ public class StartupChecker {
             return new CheckItem(FREE_DISK, CheckCategory.WARNING, CheckStatus.WARN,
                     "free disk: не удалось определить (" + e.getMessage() + ")");
         }
-    }
-
-    private TagResult queryOllamaTags() {
-        try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/tags"))
-                    .timeout(HTTP_TIMEOUT)
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                return new TagResult(false, "HTTP " + response.statusCode(), false);
-            }
-            // Толерантная проверка без JSON-парсера: имя модели встречается в ответе как "name":"<model>".
-            boolean present = response.body().contains("\"" + model + "\"");
-            return new TagResult(true, null, present);
-        } catch (Exception e) {
-            return new TagResult(false, e.getMessage(), false);
-        }
-    }
-
-    private record TagResult(boolean reachable, String error, boolean modelPresent) {
     }
 }

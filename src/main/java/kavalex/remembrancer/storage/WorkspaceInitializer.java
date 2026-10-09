@@ -1,11 +1,9 @@
 package kavalex.remembrancer.storage;
 
 import jakarta.annotation.PostConstruct;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
+import kavalex.remembrancer.properties.RemembrancerProperties;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -15,35 +13,36 @@ import java.nio.file.Path;
 /**
  * Создаёт корень workspace и поддиректории при старте (шаг 00-03).
  *
- * <p>Корень по умолчанию — {@code ~/.remembrancer} (ralph/PROMPT.md, D-ALL-IN-SQLITE);
- * переопределяется свойством {@code remembrancer.workspace} (application.yml, шаг 00-06).
+ * <p>Корень берётся из {@link RemembrancerProperties#getWorkspace()} — единственный
+ * источник дефолта ({@code application.yml}, ENGINEERING §3.3), по умолчанию
+ * {@code ~/.remembrancer} (ralph/PROMPT.md, D-ALL-IN-SQLITE).
  *
  * <p>{@code remembrancer.db} здесь <b>не создаётся</b> — файл появляется при первом
- * открытии соединения SQLite. Файлы внутри {@code prompts/} создаёт шаг 00-06.
- * При ошибке — ERROR и прерывание старта (D-FAIL-FAST, до splash screen).
+ * открытии соединения SQLite. Файлы внутри {@code prompts/} создаёт
+ * {@link PromptInitializer}. Создание директорий остаётся в {@code @PostConstruct}:
+ * это предусловие для {@link SqliteVecDataSource}, чей пул открывает соединение при
+ * создании бина. При ошибке — ERROR и прерывание старта (D-FAIL-FAST).
  */
+@Slf4j
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE)
+@RequiredArgsConstructor
 public class WorkspaceInitializer {
 
-    private static final Logger log = LoggerFactory.getLogger(WorkspaceInitializer.class);
-
-    /** Мягкий порог: WARN, если свободно меньше 1 ГБ. */
+    /**
+     * Мягкий порог: WARN, если свободно меньше 1 ГБ.
+     */
     private static final long LOW_DISK_THRESHOLD_BYTES = 1024L * 1024 * 1024;
 
     private static final String[] SUBDIRECTORIES = {
             "archives", "prompts", "generated", "scratch", "logs", "logs/external"
     };
 
-    private final Path workspaceRoot;
-
-    public WorkspaceInitializer(
-            @Value("${remembrancer.workspace:${user.home}/.remembrancer}") String workspaceRoot) {
-        this.workspaceRoot = Path.of(workspaceRoot).toAbsolutePath().normalize();
-    }
+    private final RemembrancerProperties properties;
 
     @PostConstruct
     void initialize() {
+        Path workspaceRoot = getWorkspaceRoot();
+
         try {
             for (String subdirectory : SUBDIRECTORIES) {
                 Files.createDirectories(workspaceRoot.resolve(subdirectory));
@@ -76,11 +75,13 @@ public class WorkspaceInitializer {
     }
 
     public Path getWorkspaceRoot() {
-        return workspaceRoot;
+        return Path.of(properties.getWorkspace()).toAbsolutePath().normalize();
     }
 
-    /** {@code ~/.remembrancer/remembrancer.db}; файл создаёт SQLite при первом соединении. */
+    /**
+     * {@code ~/.remembrancer/remembrancer.db}; файл создаёт SQLite при первом соединении.
+     */
     public Path getDbPath() {
-        return workspaceRoot.resolve("remembrancer.db");
+        return getWorkspaceRoot().resolve("remembrancer.db");
     }
 }

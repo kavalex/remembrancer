@@ -1,5 +1,6 @@
 package kavalex.remembrancer.i18n;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.ResourceBundle;
@@ -11,13 +12,10 @@ import java.util.ResourceBundle;
  * ключа возвращается сам ключ в угловых скобках, чтобы не падать в UI.
  */
 @Component
+@RequiredArgsConstructor
 public class I18n {
 
     private final ResourceBundle bundle;
-
-    public I18n(ResourceBundle uiMessages) {
-        this.bundle = uiMessages;
-    }
 
     public String get(String key) {
         return bundle.containsKey(key) ? bundle.getString(key) : "!" + key + "!";

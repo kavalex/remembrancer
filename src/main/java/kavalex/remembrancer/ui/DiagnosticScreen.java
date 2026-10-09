@@ -14,11 +14,11 @@ import kavalex.remembrancer.services.CheckItem;
 import kavalex.remembrancer.services.CheckResult;
 import kavalex.remembrancer.services.CheckStatus;
 import kavalex.remembrancer.services.StartupChecker;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
-
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Экран диагностики при провале pre-flight (шаг 00-06, ARCHITECTURE §3).
@@ -27,22 +27,16 @@ import java.util.concurrent.Executors;
  * кнопки «Повторить»/«Выход». Успешный повтор открывает {@link MainWindow}.
  */
 @Component
+@RequiredArgsConstructor
 public class DiagnosticScreen {
 
     private final StartupChecker startupChecker;
     private final I18n i18n;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "pre-flight-retry");
-        t.setDaemon(true);
-        return t;
-    });
+
+    @Qualifier("preFlightExecutor")
+    private final TaskExecutor executor;
 
     private Stage stage;
-
-    public DiagnosticScreen(StartupChecker startupChecker, I18n i18n) {
-        this.startupChecker = startupChecker;
-        this.i18n = i18n;
-    }
 
     public void show(CheckResult result, Stage primaryStage, ConfigurableApplicationContext context) {
         if (stage == null) {
@@ -105,7 +99,7 @@ public class DiagnosticScreen {
     }
 
     private void retry(Stage primaryStage, ConfigurableApplicationContext context) {
-        executor.submit(() -> {
+        executor.execute(() -> {
             CheckResult result = startupChecker.check();
             Platform.runLater(() -> {
                 if (result.ok()) {

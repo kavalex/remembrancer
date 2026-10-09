@@ -1,9 +1,5 @@
 package kavalex.remembrancer;
 
-import java.util.List;
-
-import javax.sql.DataSource;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepository;
@@ -16,6 +12,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+
+import javax.sql.DataSource;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -30,103 +29,103 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * фильтрацию tool-сообщений (I-15) и CHECK-ограничение по типу сообщения.
  */
 @SpringBootTest(classes = RemembrancerConfig.class,
-		properties = "remembrancer.workspace=build/step-0008-workspace")
+        properties = "remembrancer.workspace=build/step-0008-workspace")
 class ChatMemoryIT {
 
-	private static final String CONVERSATION = "conv-spike-7";
+    private static final String CONVERSATION = "conv-spike-7";
 
-	@Autowired
-	private DataSource dataSource;
+    @Autowired
+    private DataSource dataSource;
 
-	private JdbcTemplate jdbc;
-	private JdbcChatMemoryRepository repository;
+    private JdbcTemplate jdbc;
+    private JdbcChatMemoryRepository repository;
 
-	@BeforeEach
-	void setUp() {
-		this.jdbc = new JdbcTemplate(this.dataSource);
-		this.repository = JdbcChatMemoryRepository.builder().dataSource(this.dataSource).build();
-		this.jdbc.update("DELETE FROM SPRING_AI_CHAT_MEMORY");
-	}
+    @BeforeEach
+    void setUp() {
+        this.jdbc = new JdbcTemplate(this.dataSource);
+        this.repository = JdbcChatMemoryRepository.builder().dataSource(this.dataSource).build();
+        this.jdbc.update("DELETE FROM SPRING_AI_CHAT_MEMORY");
+    }
 
-	@Test
-	void schemaMatchesSpringAiSqliteDialect() {
-		List<String> columns = this.jdbc.queryForList(
-				"SELECT name FROM pragma_table_info('SPRING_AI_CHAT_MEMORY')", String.class);
-		assertEquals(List.of("conversation_id", "content", "type", "timestamp", "sequence_id"), columns);
+    @Test
+    void schemaMatchesSpringAiSqliteDialect() {
+        List<String> columns = this.jdbc.queryForList(
+                "SELECT name FROM pragma_table_info('SPRING_AI_CHAT_MEMORY')", String.class);
+        assertEquals(List.of("conversation_id", "content", "type", "timestamp", "sequence_id"), columns);
 
-		// CHECK(type IN ('USER','ASSISTANT','SYSTEM','TOOL')) должен отвергать прочие значения.
-		DataAccessException ex = assertThrows(DataAccessException.class, () -> this.jdbc.update(
-				"INSERT INTO SPRING_AI_CHAT_MEMORY(conversation_id, content, type, timestamp, sequence_id) "
-						+ "VALUES ('x', 'y', 'BOGUS', 0, 0)"));
-		assertTrue(ex.getMostSpecificCause().getMessage().toLowerCase().contains("check"),
-				ex.getMostSpecificCause().getMessage());
-	}
+        // CHECK(type IN ('USER','ASSISTANT','SYSTEM','TOOL')) должен отвергать прочие значения.
+        DataAccessException ex = assertThrows(DataAccessException.class, () -> this.jdbc.update(
+                "INSERT INTO SPRING_AI_CHAT_MEMORY(conversation_id, content, type, timestamp, sequence_id) "
+                        + "VALUES ('x', 'y', 'BOGUS', 0, 0)"));
+        assertTrue(ex.getMostSpecificCause().getMessage().toLowerCase().contains("check"),
+                ex.getMostSpecificCause().getMessage());
+    }
 
-	@Test
-	void writesAndReadsUserAndAssistantInOrder() {
-		this.repository.saveAll(CONVERSATION, List.of(
-				new UserMessage("Привет"),
-				new AssistantMessage("Здравствуйте! Чем помочь?")));
+    @Test
+    void writesAndReadsUserAndAssistantInOrder() {
+        this.repository.saveAll(CONVERSATION, List.of(
+                new UserMessage("Привет"),
+                new AssistantMessage("Здравствуйте! Чем помочь?")));
 
-		Integer count = this.jdbc.queryForObject(
-				"SELECT COUNT(*) FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ?", Integer.class, CONVERSATION);
-		assertEquals(2, count);
+        Integer count = this.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ?", Integer.class, CONVERSATION);
+        assertEquals(2, count);
 
-		List<String> types = this.jdbc.queryForList(
-				"SELECT type FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ? ORDER BY sequence_id",
-				String.class, CONVERSATION);
-		assertEquals(List.of("USER", "ASSISTANT"), types);
+        List<String> types = this.jdbc.queryForList(
+                "SELECT type FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ? ORDER BY sequence_id",
+                String.class, CONVERSATION);
+        assertEquals(List.of("USER", "ASSISTANT"), types);
 
-		assertTrue(this.repository.findConversationIds().contains(CONVERSATION));
+        assertTrue(this.repository.findConversationIds().contains(CONVERSATION));
 
-		List<Message> messages = this.repository.findByConversationId(CONVERSATION);
-		assertEquals(2, messages.size());
-		assertEquals(MessageType.USER, messages.get(0).getMessageType());
-		assertEquals("Привет", messages.get(0).getText());
-		assertEquals(MessageType.ASSISTANT, messages.get(1).getMessageType());
-		assertEquals("Здравствуйте! Чем помочь?", messages.get(1).getText());
-	}
+        List<Message> messages = this.repository.findByConversationId(CONVERSATION);
+        assertEquals(2, messages.size());
+        assertEquals(MessageType.USER, messages.get(0).getMessageType());
+        assertEquals("Привет", messages.get(0).getText());
+        assertEquals(MessageType.ASSISTANT, messages.get(1).getMessageType());
+        assertEquals("Здравствуйте! Чем помочь?", messages.get(1).getText());
+    }
 
-	@Test
-	void toolMessagesAreNotPersisted() {
-		AssistantMessage assistantWithToolCall = AssistantMessage.builder()
-			.content("")
-			.toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "getWeather", "{}")))
-			.build();
-		ToolResponseMessage toolResponse = ToolResponseMessage.builder()
-			.responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "getWeather", "sunny")))
-			.build();
+    @Test
+    void toolMessagesAreNotPersisted() {
+        AssistantMessage assistantWithToolCall = AssistantMessage.builder()
+                .content("")
+                .toolCalls(List.of(new AssistantMessage.ToolCall("call-1", "function", "getWeather", "{}")))
+                .build();
+        ToolResponseMessage toolResponse = ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "getWeather", "sunny")))
+                .build();
 
-		this.repository.saveAll(CONVERSATION, List.of(
-				new UserMessage("Какая погода?"),
-				assistantWithToolCall,
-				toolResponse,
-				new AssistantMessage("Сегодня солнечно.")));
+        this.repository.saveAll(CONVERSATION, List.of(
+                new UserMessage("Какая погода?"),
+                assistantWithToolCall,
+                toolResponse,
+                new AssistantMessage("Сегодня солнечно.")));
 
-		List<String> types = this.jdbc.queryForList(
-				"SELECT type FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ? ORDER BY sequence_id",
-				String.class, CONVERSATION);
-		// JdbcChatMemoryRepository отфильтровывает ToolResponseMessage и AssistantMessage
-		// с tool-calls -> в chat_memory попадают только реплики (I-15).
-		assertEquals(List.of("USER", "ASSISTANT"), types);
+        List<String> types = this.jdbc.queryForList(
+                "SELECT type FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ? ORDER BY sequence_id",
+                String.class, CONVERSATION);
+        // JdbcChatMemoryRepository отфильтровывает ToolResponseMessage и AssistantMessage
+        // с tool-calls -> в chat_memory попадают только реплики (I-15).
+        assertEquals(List.of("USER", "ASSISTANT"), types);
 
-		List<Message> messages = this.repository.findByConversationId(CONVERSATION);
-		assertEquals(2, messages.size());
-		assertEquals("Какая погода?", messages.get(0).getText());
-		assertEquals("Сегодня солнечно.", messages.get(1).getText());
-	}
+        List<Message> messages = this.repository.findByConversationId(CONVERSATION);
+        assertEquals(2, messages.size());
+        assertEquals("Какая погода?", messages.get(0).getText());
+        assertEquals("Сегодня солнечно.", messages.get(1).getText());
+    }
 
-	@Test
-	void saveAllReplacesPreviousConversation() {
-		this.repository.saveAll(CONVERSATION, List.of(new UserMessage("первое")));
-		this.repository.saveAll(CONVERSATION, List.of(new UserMessage("второе")));
+    @Test
+    void saveAllReplacesPreviousConversation() {
+        this.repository.saveAll(CONVERSATION, List.of(new UserMessage("первое")));
+        this.repository.saveAll(CONVERSATION, List.of(new UserMessage("второе")));
 
-		List<Message> messages = this.repository.findByConversationId(CONVERSATION);
-		assertEquals(1, messages.size());
-		assertEquals("второе", messages.get(0).getText());
+        List<Message> messages = this.repository.findByConversationId(CONVERSATION);
+        assertEquals(1, messages.size());
+        assertEquals("второе", messages.get(0).getText());
 
-		this.repository.deleteByConversationId(CONVERSATION);
-		assertEquals(0, this.repository.findByConversationId(CONVERSATION).size());
-	}
+        this.repository.deleteByConversationId(CONVERSATION);
+        assertEquals(0, this.repository.findByConversationId(CONVERSATION).size());
+    }
 
 }

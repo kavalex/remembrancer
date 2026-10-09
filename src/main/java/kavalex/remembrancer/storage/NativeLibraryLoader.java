@@ -1,7 +1,6 @@
 package kavalex.remembrancer.storage;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -20,10 +19,9 @@ import java.nio.file.StandardCopyOption;
  * </ol>
  * Путь к файлу не является user input (формируется приложением).
  */
+@Slf4j
 @Component
 public class NativeLibraryLoader {
-
-    private static final Logger log = LoggerFactory.getLogger(NativeLibraryLoader.class);
 
     private volatile String cachedPath;
 
@@ -75,7 +73,9 @@ public class NativeLibraryLoader {
         }
     }
 
-    /** {@code <os>-<arch>}, например {@code macos-aarch64}, {@code linux-x86_64}. */
+    /**
+     * {@code <os>-<arch>}, например {@code macos-aarch64}, {@code linux-x86_64}.
+     */
     private String platform() {
         String os = System.getProperty("os.name", "").toLowerCase();
         String arch = System.getProperty("os.arch", "").toLowerCase();

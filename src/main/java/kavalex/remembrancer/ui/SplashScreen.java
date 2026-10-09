@@ -11,13 +11,13 @@ import javafx.stage.Stage;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.CheckResult;
 import kavalex.remembrancer.services.StartupChecker;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -28,10 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * обновляет UI только через {@link Platform#runLater}. При успехе публикует
  * {@link MainWindowReadyEvent}; при провале открывает {@link DiagnosticScreen}.
  */
+@Slf4j
 @Component
+@RequiredArgsConstructor
 public class SplashScreen {
-
-    private static final Logger log = LoggerFactory.getLogger(SplashScreen.class);
 
     private static final int TOTAL_CHECKS = 6;
 
@@ -39,18 +39,8 @@ public class SplashScreen {
     private final DiagnosticScreen diagnosticScreen;
     private final I18n i18n;
 
-    private final java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors
-            .newSingleThreadExecutor(r -> {
-                Thread thread = new Thread(r, "pre-flight");
-                thread.setDaemon(true);
-                return thread;
-            });
-
-    public SplashScreen(StartupChecker startupChecker, DiagnosticScreen diagnosticScreen, I18n i18n) {
-        this.startupChecker = startupChecker;
-        this.diagnosticScreen = diagnosticScreen;
-        this.i18n = i18n;
-    }
+    @Qualifier("preFlightExecutor")
+    private final TaskExecutor executor;
 
     @EventListener
     public void onStageReady(StageReadyEvent event) {
@@ -71,12 +61,11 @@ public class SplashScreen {
         splash.setScene(new Scene(root, 440, 180));
         splash.show();
 
-        int total = 6;
-        java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
-        executor.submit(() -> {
+        AtomicInteger done = new AtomicInteger();
+        executor.execute(() -> {
             CheckResult result = startupChecker.check(item -> Platform.runLater(() -> {
                 int current = done.incrementAndGet();
-                progress.setProgress(Math.min(1.0, (double) current / total));
+                progress.setProgress(Math.min(1.0, (double) current / TOTAL_CHECKS));
                 step.setText(i18n.get("splash.check." + item.name()));
             }));
             Platform.runLater(() -> {

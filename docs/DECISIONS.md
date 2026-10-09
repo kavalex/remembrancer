@@ -35,6 +35,20 @@
 - Без перекомпиляции, без смены стартера Spring AI.
 - Облачные провайдеры используются только для генерации текста; эмбеддинги всегда локальные (D-EMBEDDINGS-LOCAL-ONLY).
 
+### D-A7. Инженерные стандарты — docs/ENGINEERING.md
+- Введён единый документ инженерных стандартов `ENGINEERING.md` (SSOT): чистая архитектура и направления зависимостей слоёв, идиомы Spring Boot, использование Lombok, работа с путями/нативными библиотеками, тестирование, гейты качества (ArchUnit), Definition of Done, каталог анти-паттернов.
+- Раскладка пакетов остаётся за `ARCHITECTURE §20`; §20 дополнен `config/`, `i18n/` и `properties/`, уточнены `llm/` (LLM-клиент + `ChatClientConfig`) и `storage/` (репозитории + DataSource/пулы + инфраструктура доступа к данным).
+- Правила обязательны для ручной разработки и для генерации агентом. Существующий код приводится в соответствие при касании; крупные структурные рефакторинги — отдельными шагами.
+- Автоформатирование ограничено `src/**/*.java`; массовое форматирование ресурсов запрещено (риск повреждения содержимого, напр. `V1__init.sql`).
+
+### D-A8. Phase 0 Hardening — приведение в соответствие ENGINEERING.md
+- Устранены P0/P1/P2/P3 замечания ревью Phase 0: отладочный `System.err` в `Launcher`; утечки `ExecutorService` в `SplashScreen`/`DiagnosticScreen` (заменены на общие `ThreadPoolTaskExecutor`-бины `preFlightExecutor`/`chatExecutor`); диагностика `PoolHealthCheck` больше не роняет старт; тест `RemembrancerApplicationTests` изолирован (`remembrancer.workspace=build/test-workspace`) и содержит ассерты.
+- Идиомы: `@Slf4j`/`@RequiredArgsConstructor` везде; стереотипы `@Service`/`@Repository`; `@Validated` + JSR-303 на `RemembrancerProperties`; единый источник `workspace` (`application.yml`); оркестрация старта через `ApplicationRunner` (`StartupInitializer`) и `@EventListener(ApplicationReadyEvent)` вместо `@PostConstruct`/`@Order`/`@DependsOn`.
+- Структура: `SqliteDataSource` → `SqliteVecDataSource implements DataSource` (композиция вендорного `org.sqlite.SQLiteDataSource`, без наследования); `core/ChatClientConfig` → `llm/ChatClientConfig`; введён порт `ProcessingRepository` + реализация `JdbcProcessingRepository`; `HttpClient` вынесен в `config/HttpClientConfig`; разбор `/api/tags` — `web/OllamaTagsClient` (Jackson) вместо inline-`HttpClient`.
+- **Устранён цикл пакетов `config ↔ storage`**, обнаруженный ArchUnit: пассивная `@ConfigurationProperties`-модель перенесена из `config/` в новый пакет `properties/` (лист, от которого зависят `config/`, `storage/`, `services/` без циклов). `config/` теперь содержит только `@Configuration`-классы.
+- Гейт: `src/test/.../ArchitectureTest.java` (ArchUnit 1.4.1, работает на Java 25) — `ui∤storage`, `services∤ui`, отсутствие циклов срезов, запрет `Executors.*` и `System.out/err`. Включён в `./gradlew build`.
+- **Отложено:** SPI-разбиение `StartupChecker` (6 проверок) — Phase 6; порты для остальных репозиториев — по мере появления; форматтер — опционально.
+
 ---
 
 ## 2. Хранение и схема

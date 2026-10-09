@@ -222,7 +222,7 @@ processing: active=0
 
 Ожидаемый результат:
 
-- Оба пула созданы, оба успешно открывают соединения к `~//remembrancer.db`.
+- Оба пула созданы, оба успешно открывают соединения к `~/.remembrancer/remembrancer.db`.
 - PRAGMA применены (проверяется через `SELECT * FROM pragma_journal_mode;` и аналогичные).
 - `vec0` загружен (проверка через `SELECT vec_version();`).
 - `processing` = `active=0`.

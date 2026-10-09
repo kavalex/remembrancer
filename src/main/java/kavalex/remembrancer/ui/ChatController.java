@@ -1,13 +1,12 @@
 package kavalex.remembrancer.ui;
 
-import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import jakarta.annotation.PostConstruct;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
-
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Логика чат-формы (шаг 00-07): обрабатывает отправку сообщения, вызывает LLM
@@ -17,23 +16,19 @@ import java.util.concurrent.Executors;
  * сообщениями не сохраняется (Phase 1). При сбое LLM сообщение показывается в
  * UI и <b>не</b> ставится в очередь (D-DIALOG-NO-QUEUE, I-22).
  */
+@Slf4j
 @Component
+@RequiredArgsConstructor
 public class ChatController {
-
-    private static final Logger log = LoggerFactory.getLogger(ChatController.class);
 
     private final ChatClient dialogChatClient;
     private final ChatView chatView;
-    private final ExecutorService executor;
 
-    public ChatController(ChatClient dialogChatClient, ChatView chatView) {
-        this.dialogChatClient = dialogChatClient;
-        this.chatView = chatView;
-        this.executor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "chat-llm");
-            t.setDaemon(true);
-            return t;
-        });
+    @Qualifier("chatExecutor")
+    private final TaskExecutor executor;
+
+    @PostConstruct
+    void registerSendHandler() {
         chatView.onSend(this::send);
     }
 
@@ -47,7 +42,7 @@ public class ChatController {
         chatView.appendUser(text);
         chatView.setBusy(true);
 
-        executor.submit(() -> {
+        executor.execute(() -> {
             try {
                 String answer = dialogChatClient.prompt()
                         .user(text)
@@ -65,10 +60,5 @@ public class ChatController {
                 });
             }
         });
-    }
-
-    @PreDestroy
-    void shutdown() {
-        executor.shutdownNow();
     }
 }

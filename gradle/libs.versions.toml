@@ -21,11 +21,18 @@ jfreesvg = "4.0"
 whisperJni = "1.7.1"
 ical4j = "4.1.1"
 
+archunit = "1.4.1"
+
 [libraries]
 # --- Spring ---
-spring-boot-starter-jdbc   = { module = "org.springframework.boot:spring-boot-starter-jdbc" }
-spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
-spring-boot-starter-test   = { module = "org.springframework.boot:spring-boot-starter-test" }
+spring-boot-starter-jdbc       = { module = "org.springframework.boot:spring-boot-starter-jdbc" }
+spring-boot-starter-flyway     = { module = "org.springframework.boot:spring-boot-starter-flyway" }
+spring-boot-starter-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }
+spring-boot-starter-test       = { module = "org.springframework.boot:spring-boot-starter-test" }
+jackson-databind               = { module = "com.fasterxml.jackson.core:jackson-databind" }
+
+# --- Test ---
+archunit-junit5                = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
 
 # --- Spring AI ---
 spring-ai-bom                       = { module = "org.springframework.ai:spring-ai-bom", version.ref = "springAi" }

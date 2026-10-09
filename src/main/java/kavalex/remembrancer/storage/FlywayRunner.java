@@ -1,12 +1,9 @@
 package kavalex.remembrancer.storage;
 
-import jakarta.annotation.PostConstruct;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.core.Ordered;
-import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import javax.sql.DataSource;
@@ -22,37 +19,29 @@ import java.util.List;
 /**
  * Применяет Flyway-миграции при старте (шаг 00-04).
  *
- * <p>Миграции запускаются программно (см. §9–§10 шага): используется тот же
- * {@link DataSource} ({@link SqliteDataSource}), что и остальное приложение,
- * поэтому соединение уже содержит загруженное расширение {@code vec0}
- * (D-SQLITE-VEC-EXTENSION) — это требуется, чтобы миграция могла создать
- * виртуальную таблицу {@code vec_embeddings} (D-VEC0-ALTER-DESTRUCTIVE).
+ * <p>Миграции запускаются программно: используется {@code @Primary} writer
+ * {@link DataSource} ({@link SqliteVecDataSource} через пул), поэтому соединение уже
+ * содержит загруженное расширение {@code vec0} (D-SQLITE-VEC-EXTENSION) — это
+ * требуется, чтобы миграция могла создать виртуальную таблицу {@code vec_embeddings}
+ * (D-VEC0-ALTER-DESTRUCTIVE).
  *
  * <p>Автоконфигурация Flyway в Boot отключена ({@code spring.flyway.enabled=false}),
- * чтобы миграция не выполнялась дважды (наш runner + {@code FlywayMigrationInitializer}).
- *
- * <p>Порядок: {@code FlywayRunner} зависит от {@code DataSource}, который зависит
- * от {@link WorkspaceInitializer} ({@code @Order(HIGHEST_PRECEDENCE)}) и
- * {@link VecExtensionLoader}, — к моменту миграции workspace создан, {@code vec0}
- * доступен. При любой ошибке — ERROR и прерывание старта (D-FAIL-FAST).
+ * чтобы миграция не выполнялась дважды. Запуск {@link #migrate()} оркестрируется
+ * {@code StartupInitializer} (ApplicationRunner) после подъёма контекста.
+ * При любой ошибке — ERROR и прерывание старта (D-FAIL-FAST).
  */
+@Slf4j
 @Component
+@RequiredArgsConstructor
 public class FlywayRunner {
 
-    private static final Logger log = LoggerFactory.getLogger(FlywayRunner.class);
-
     private final DataSource dataSource;
-
-    public FlywayRunner(DataSource dataSource) {
-        this.dataSource = dataSource;
-    }
 
     /**
      * Применяет миграции, обновляет {@code schema_version}, печатает диагностику.
      * При любой ошибке — ERROR и прерывание старта (D-FAIL-FAST).
      */
-    @PostConstruct
-    void migrate() {
+    public void migrate() {
         try {
             Flyway flyway = Flyway.configure()
                     .dataSource(dataSource)
@@ -61,7 +50,7 @@ public class FlywayRunner {
                     .validateOnMigrate(true)
                     .load();
 
-            var result = flyway.migrate();
+            MigrateResult result = flyway.migrate();
             int version = currentVersion(flyway);
             updateSchemaVersion(version);
             logDiagnostics(version, result);
@@ -71,7 +60,9 @@ public class FlywayRunner {
         }
     }
 
-    /** Текущая версия схемы по истории Flyway (0, если нет применённых). */
+    /**
+     * Текущая версия схемы по истории Flyway (0, если нет применённых).
+     */
     private int currentVersion(Flyway flyway) {
         var current = flyway.info().current();
         if (current == null || current.getVersion() == null) {
@@ -80,7 +71,9 @@ public class FlywayRunner {
         return Integer.parseInt(current.getVersion().getVersion());
     }
 
-    /** Пишет текущую версию в таблицу {@code schema_version} (FR-V-01). */
+    /**
+     * Пишет текущую версию в таблицу {@code schema_version} (FR-V-01).
+     */
     private void updateSchemaVersion(int version) {
         String sql = "INSERT OR REPLACE INTO schema_version(version, applied_at) VALUES (?, ?)";
         try (Connection connection = dataSource.getConnection();

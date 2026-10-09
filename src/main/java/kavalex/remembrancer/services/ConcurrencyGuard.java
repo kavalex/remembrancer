@@ -1,6 +1,6 @@
 package kavalex.remembrancer.services;
 
-import org.springframework.stereotype.Component;
+import org.springframework.stereotype.Service;
 
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -18,12 +18,14 @@ import java.util.function.Supplier;
  * пользовательские операции обслуживаются в порядке поступления. Интеграция в
  * репозитории и сервисы — Phase 1+ (на шаге 00-05 создаётся только сам сервис).
  */
-@Component
+@Service
 public class ConcurrencyGuard {
 
     private final ReentrantLock writeLock = new ReentrantLock(true);
 
-    /** Выполняет операцию, возвращающую результат, под writer-lock (ждёт бесконечно). */
+    /**
+     * Выполняет операцию, возвращающую результат, под writer-lock (ждёт бесконечно).
+     */
     public <T> T withWriteLock(Supplier<T> action) {
         writeLock.lock();
         try {
@@ -33,7 +35,9 @@ public class ConcurrencyGuard {
         }
     }
 
-    /** Выполняет операцию без результата под writer-lock (ждёт бесконечно). */
+    /**
+     * Выполняет операцию без результата под writer-lock (ждёт бесконечно).
+     */
     public void withWriteLock(Runnable action) {
         withWriteLock(() -> {
             action.run();

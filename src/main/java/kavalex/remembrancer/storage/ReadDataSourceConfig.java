@@ -14,7 +14,7 @@ import org.springframework.context.annotation.Configuration;
  * {@code @Qualifier("readDataSource")}; без квалификатора Spring отдаст
  * {@code @Primary} writer-pool.
  *
- * <p>Соединения берутся у {@link SqliteDataSource} (уже умеет загружать {@code vec0}
+ * <p>Соединения берутся у {@link SqliteVecDataSource} (уже умеет загружать {@code vec0}
  * и применять обязательные {@code PRAGMA} на каждое соединение). Флаг {@code readOnly}
  * на пуле не выставлен: Xerial {@code SQLiteConnection} не позволяет менять read-only
  * после создания соединения (см. DECISIONS 00/05); read-only — ответственность сервисов
@@ -24,11 +24,13 @@ import org.springframework.context.annotation.Configuration;
 public class ReadDataSourceConfig {
 
     @Bean("readDataSource")
-    public HikariDataSource readDataSource(SqliteDataSource sqliteDataSource,
-            @Value("${remembrancer.db.read.max-pool-size:4}") int maxPoolSize) {
+    public HikariDataSource readDataSource(
+            SqliteVecDataSource sqliteVecDataSource,
+            @Value("${remembrancer.db.read.max-pool-size:4}") int maxPoolSize
+    ) {
         HikariConfig config = new HikariConfig();
         config.setPoolName("ReadPool");
-        config.setDataSource(sqliteDataSource);
+        config.setDataSource(sqliteVecDataSource);
         config.setMaximumPoolSize(maxPoolSize);
         config.setMinimumIdle(1);
         config.setConnectionTimeout(30_000);

@@ -1,9 +1,10 @@
 package kavalex.remembrancer.ui;
 
-import kavalex.remembrancer.i18n.I18n;
 import javafx.scene.Scene;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
+import kavalex.remembrancer.i18n.I18n;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -12,15 +13,11 @@ import org.springframework.stereotype.Component;
  * после успешного pre-flight — по событию {@link MainWindowReadyEvent}.
  */
 @Component
+@RequiredArgsConstructor
 public class MainWindow {
 
     private final I18n i18n;
     private final ChatView chatView;
-
-    public MainWindow(I18n i18n, ChatView chatView) {
-        this.i18n = i18n;
-        this.chatView = chatView;
-    }
 
     @EventListener
     public void onMainWindowReady(MainWindowReadyEvent event) {

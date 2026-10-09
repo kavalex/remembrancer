@@ -62,13 +62,13 @@ remembrancer:
       models: true
   pending:
     max-attempts: 4
-    backoff-minutes: [1, 5, 15, 60]
+    backoff-minutes: [ 1, 5, 15, 60 ]
   external-tools:
-    allowed: []
-    env-whitelist: [PATH, HOME, LANG]
+    allowed: [ ]
+    env-whitelist: [ PATH, HOME, LANG ]
     stdout-limit-mb: 1
   websearch:
     rate-limit-per-minute: 5
   images:
     max-size-mb: 10
-    allowed-extensions: [png, jpg, jpeg, gif, webp, svg]
+    allowed-extensions: [ png, jpg, jpeg, gif, webp, svg ]

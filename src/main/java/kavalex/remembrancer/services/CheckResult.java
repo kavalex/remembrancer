@@ -1,14 +1,12 @@
 package kavalex.remembrancer.services;
 
-import java.util.List;
-
 /**
  * Агрегат pre-flight проверок (шаг 00-06).
  *
- * @param ok              {@code true}, если нет провалов критичных проверок
- * @param items           все выполненные проверки
- * @param failedCritical  имена критичных проверок со статусом FAIL
- * @param warnings        сообщения warning-проверок
+ * @param ok             {@code true}, если нет провалов критичных проверок
+ * @param items          все выполненные проверки
+ * @param failedCritical имена критичных проверок со статусом FAIL
+ * @param warnings       сообщения warning-проверок
  */
 public record CheckResult(
         boolean ok,

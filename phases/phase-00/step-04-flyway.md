@@ -351,7 +351,7 @@ Tables: messages, sessions, summaries, ...
 Ожидаемый результат:
 
 - Flyway применяет `V1__init.sql`.
-- В `~//remembrancer.db` появляются таблицы.
+- В `~/.remembrancer/remembrancer.db` появляются таблицы.
 - `schema_version` содержит одну строку.
 - Приложение запускает `MainWindow`.
 - При закрытии окна процесс завершается.
@@ -359,9 +359,9 @@ Tables: messages, sessions, summaries, ...
 **Проверка вручную:**
 
 ```bash
-sqlite3 ~//remembrancer.db ".tables"
-sqlite3 ~//remembrancer.db "SELECT * FROM schema_version;"
-sqlite3 ~//remembrancer.db "SELECT vec_version();"
+sqlite3 ~/.remembrancer/remembrancer.db ".tables"
+sqlite3 ~/.remembrancer/remembrancer.db "SELECT * FROM schema_version;"
+sqlite3 ~/.remembrancer/remembrancer.db "SELECT vec_version();"
 ```
 
 Все три команды должны отработать; `vec_version()` — вернуть валидную версию.
@@ -383,7 +383,7 @@ sqlite3 ~//remembrancer.db "SELECT vec_version();"
 ## Критерий завершения
 
 1. `./gradlew run` открывает `MainWindow`.
-2. В `~//remembrancer.db` присутствуют все таблицы из `DATA_MODEL §3`, кроме тех, что появятся в последующих фазах.
+2. В `~/.remembrancer/remembrancer.db` присутствуют все таблицы из `DATA_MODEL §3`, кроме тех, что появятся в последующих фазах.
 3. `schema_version` содержит одну строку с текущей версией.
 4. `vec_version()` возвращает валидную версию.
 5. `PRAGMA foreign_keys` = `ON` (или проверяется программно — в `00-05`).

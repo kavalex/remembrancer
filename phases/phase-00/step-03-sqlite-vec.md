@@ -102,7 +102,7 @@ try (Connection conn = config.createConnection("jdbc:sqlite:" + dbPath)) {
 **Ответственности:**
 
 1. `@Component`, `@Order(Ordered.HIGHEST_PRECEDENCE)` — запускается раньше остальных бинов, работающих с БД.
-2. Создаёт директорию workspace (`workspace/`), если её нет. Путь — дефолт `~//` (переопределяется в `application.yml`, шаг `00-06`).
+2. Создаёт директорию workspace (`workspace/`), если её нет. Путь — дефолт `~/.remembrancer/` (переопределяется в `application.yml`, шаг `00-06`).
 3. Создаёт поддиректории: `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`, `logs/external/`.
 4. **Не создаёт** `remembrancer.db` — это делает SQLite при первом открытии соединения.
 5. **Не создаёт** файлы внутри `prompts/` — их создаёт соответствующий шаг (`00-06` для дефолтных промптов).
@@ -173,8 +173,8 @@ Workspace: <absolute path>
 
 Ожидаемый результат:
 
-- Создана директория `~//` с поддиректориями `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`, `logs/external/`.
-- Создан `~//remembrancer.db` (пустой, без таблиц).
+- Создана директория `~/.remembrancer/` с поддиректориями `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`, `logs/external/`.
+- Создан `~/.remembrancer/remembrancer.db` (пустой, без таблиц).
 - В логе — `sqlite-vec version: vX.Y.Z`.
 - Приложение запускает `MainWindow` (пустое окно из `00-02`).
 - При закрытии окна процесс завершается.
@@ -182,7 +182,7 @@ Workspace: <absolute path>
 **Проверка вручную:**
 
 ```bash
-sqlite3 ~//remembrancer.db ".databases"
+sqlite3 ~/.remembrancer/remembrancer.db ".databases"
 ```
 
 Файл должен существовать. Таблиц нет.
@@ -224,8 +224,8 @@ sqlite3 ~//remembrancer.db ".databases"
 ## Критерий завершения
 
 1. `./gradlew run` открывает `MainWindow` (после `00-02`).
-2. Директория `~//` создана с поддиректориями: `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`, `logs/external/`.
-3. `~//remembrancer.db` создан (пустой).
+2. Директория `~/.remembrancer/` создана с поддиректориями: `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`, `logs/external/`.
+3. `~/.remembrancer/remembrancer.db` создан (пустой).
 4. В логе — версия SQLite и `sqlite-vec`.
 5. `SELECT vec_version()` возвращает валидную версию при старте.
 6. При закрытии окна процесс завершается в течение ~1 секунды.

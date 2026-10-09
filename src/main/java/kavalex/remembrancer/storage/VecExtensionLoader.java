@@ -1,5 +1,6 @@
 package kavalex.remembrancer.storage;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.sql.Connection;
@@ -21,13 +22,10 @@ import java.sql.Statement;
  * поэтому путь экранируется вручную (путь формируется приложением, не user input).
  */
 @Component
+@RequiredArgsConstructor
 public class VecExtensionLoader {
 
     private final NativeLibraryLoader nativeLibraryLoader;
-
-    public VecExtensionLoader(NativeLibraryLoader nativeLibraryLoader) {
-        this.nativeLibraryLoader = nativeLibraryLoader;
-    }
 
     /**
      * Загружает {@code vec0} в указанное соединение.
@@ -44,12 +42,16 @@ public class VecExtensionLoader {
         }
     }
 
-    /** Версия sqlite-vec, например {@code v0.1.9}. Требует загруженного vec0. */
+    /**
+     * Версия sqlite-vec, например {@code v0.1.9}. Требует загруженного vec0.
+     */
     public String vecVersion(Connection connection) throws SQLException {
         return queryString(connection, "SELECT vec_version()");
     }
 
-    /** Версия встроенного SQLite-движка драйвера. */
+    /**
+     * Версия встроенного SQLite-движка драйвера.
+     */
     public String sqliteVersion(Connection connection) throws SQLException {
         return queryString(connection, "SELECT sqlite_version()");
     }

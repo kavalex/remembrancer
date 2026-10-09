@@ -155,10 +155,10 @@ ollama pull nomic-embed-text
 
 ## Где хранятся данные
 
-Всё — в директории `~//` (или указанной в конфигурации):
+Всё — в директории `~/.remembrancer/` (или указанной в конфигурации):
 
 ```text
-~//
+~/.remembrancer/
 ├── remembrancer.db        # SQLite: все структурированные и курируемые данные
 ├── archives/           # сырые диалоги (ZIP, холодный бэкап)
 ├── prompts/            # промпты (правятся без пересборки)
@@ -201,6 +201,7 @@ ollama pull nomic-embed-text
 | [CONCEPT.md](CONCEPT.md) | Что это и зачем |
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Функциональные и нефункциональные требования |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Слои, задачи, модели, решения |
+| [ENGINEERING.md](ENGINEERING.md) | Инженерные стандарты: слои, идиомы Spring Boot, Lombok, качество |
 | [DATA_MODEL.md](DATA_MODEL.md) | Схема SQLite, форматы архивов |
 | [WORKFLOWS.md](WORKFLOWS.md) | Бизнес-процессы |
 | [ROADMAP.md](ROADMAP.md) | Порядок разработки по фазам (Phase 0–20) |
@@ -267,20 +268,22 @@ ollama pull nomic-embed-text
 ```text
 remembrancer/
 ├── src/
-│   ├── main/java/com/example/remembrancer/
+│   ├── main/java/kavalex/remembrancer/
 │   │   ├── ui/           # JavaFX, MarkdownEditorDialog, OverlayBlocker
 │   │   ├── core/         # оркестратор, @Tool, retrieval
 │   │   ├── tasks/        # задачи
 │   │   ├── services/     # сервисы, EditService, ConcurrencyGuard
-│   │   ├── storage/      # репозитории
-│   │   ├── llm/          # LLM-клиент
+│   │   ├── storage/      # репозитории, DataSource/пулы, инфраструктура доступа к данным
+│   │   ├── llm/          # LLM-клиент (ChatClient, ChatClientConfig)
 │   │   ├── nli/          # ONNX Runtime (NLI)
 │   │   ├── decision/     # GLiNER2.5-Decide (ONNX Runtime)
 │   │   ├── media/        # PlantUML, JFreeChart, Images
 │   │   ├── voice/        # Whisper, Voices
 │   │   ├── web/          # Web Search, URL Fetch, MediaFetcher
 │   │   ├── external/     # внешние инструменты
-│   │   └── scheduler/    # Spring Scheduler
+│   │   ├── scheduler/    # Spring Scheduler
+│   │   ├── config/       # @Configuration-классы, @ConfigurationProperties
+│   │   └── i18n/         # ResourceBundle, локализация UI
 │   └── main/resources/
 │       ├── application.yml
 │       ├── db/migration/         # Flyway-миграции (все таблицы)

@@ -43,6 +43,7 @@ dependencies {
     // --- Spring ---
     implementation(libs.spring.boot.starter.jdbc)
     implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.spring.boot.starter.validation)
 
     // --- Spring AI ---
     implementation(libs.spring.ai.starter.model.ollama)
@@ -81,8 +82,12 @@ dependencies {
     compileOnly(libs.lombok)
     annotationProcessor(libs.lombok)
 
+    // --- JSON ---
+    implementation(libs.jackson.databind)
+
     // --- Test ---
     testImplementation(libs.spring.boot.starter.test)
+    testImplementation(libs.archunit.junit5)
     testCompileOnly(libs.lombok)
     testAnnotationProcessor(libs.lombok)
 }
