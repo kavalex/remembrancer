@@ -1,0 +1,134 @@
+package kavalex.remembrancer.ui;
+
+import kavalex.remembrancer.i18n.I18n;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
+import org.springframework.stereotype.Component;
+
+/**
+ * Главный чат-компонент (шаг 00-07): история сообщений, поле ввода, кнопка
+ * «Отправить» и строка ошибок. Компонент только готовит UI — вся логика вызова
+ * LLM находится в {@link ChatController}.
+ *
+ * <p>JavaFX-контролы создаются лениво, при первом обращении к {@link #getRoot()},
+ * а не в конструкторе: Spring создаёт бин раньше, чем инициализируется JavaFX
+ * toolkit, и создание контролов до этого падает.
+ */
+@Component
+public class ChatView {
+
+    private final I18n i18n;
+
+    private Runnable sendAction;
+    private boolean built;
+
+    private TextArea historyArea;
+    private TextField inputField;
+    private Button sendButton;
+    private Label errorLabel;
+    private BorderPane root;
+
+    public ChatView(I18n i18n) {
+        this.i18n = i18n;
+    }
+
+    /** Регистрирует действие отправки (кнопка и клавиша Enter). */
+    public void onSend(Runnable action) {
+        this.sendAction = action;
+        if (built) {
+            wireSend();
+        }
+    }
+
+    public BorderPane getRoot() {
+        ensureBuilt();
+        return root;
+    }
+
+    /**
+     * Читает и очищает поле ввода. Пустой/пробельный ввод не изменяет историю —
+     * вызывающий код должен проверить результат.
+     */
+    public String consumeInput() {
+        ensureBuilt();
+        String text = inputField.getText();
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        inputField.clear();
+        return text.trim();
+    }
+
+    public void appendUser(String text) {
+        ensureBuilt();
+        historyArea.appendText(i18n.get("chat.user.prefix") + " " + text + "\n");
+    }
+
+    public void appendAssistant(String text) {
+        ensureBuilt();
+        historyArea.appendText(i18n.get("chat.assistant.prefix") + " " + text + "\n");
+    }
+
+    public void showError(String text) {
+        ensureBuilt();
+        errorLabel.setText(i18n.get("chat.error.llm") + ": " + text);
+    }
+
+    public void clearError() {
+        ensureBuilt();
+        errorLabel.setText("");
+    }
+
+    public void setBusy(boolean busy) {
+        ensureBuilt();
+        sendButton.setDisable(busy);
+        inputField.setDisable(busy);
+    }
+
+    private void wireSend() {
+        sendButton.setOnAction(e -> sendAction.run());
+        inputField.setOnAction(e -> sendAction.run());
+    }
+
+    private void ensureBuilt() {
+        if (built) {
+            return;
+        }
+        historyArea = new TextArea();
+        historyArea.setEditable(false);
+        historyArea.setWrapText(true);
+        historyArea.setPrefRowCount(24);
+
+        inputField = new TextField();
+        inputField.setPromptText(i18n.get("chat.input.placeholder"));
+
+        sendButton = new Button(i18n.get("chat.send"));
+        sendButton.setDefaultButton(true);
+
+        errorLabel = new Label();
+        errorLabel.setWrapText(true);
+        errorLabel.setStyle("-fx-text-fill: #b00020;");
+
+        HBox inputRow = new HBox(8, inputField, sendButton);
+        HBox.setHgrow(inputField, Priority.ALWAYS);
+
+        VBox bottom = new VBox(4, inputRow, errorLabel);
+        bottom.setStyle("-fx-padding: 8 0 0 0;");
+
+        root = new BorderPane();
+        root.setCenter(historyArea);
+        root.setBottom(bottom);
+        root.setStyle("-fx-padding: 8;");
+
+        built = true;
+        if (sendAction != null) {
+            wireSend();
+        }
+    }
+}

@@ -214,3 +214,38 @@ websearch, images).
 **Проверка:** `./gradlew test` — SUCCESS; временный `Step0006CriteriaTest` (удалён)
 `STEP0006-CRITERIA-OK chatModel=OllamaChatModel llmStatus=OK dialogPrompt=true`;
 GUI-прогоны: успех→`MainWindow`, провал модели → `DiagnosticScreen`.
+
+## 00/07 — чат-форма (`ChatView` + `ChatController`)
+
+**1. Пакет** — `kavalex.remembrancer.ui` (в шаге `com.example.remembrancer.ui`;
+адаптация под groupId проекта, как в 00/06).
+
+**2. Ленивое построение JavaFX-контролов.** `ChatView` — `@Component`, но контролы
+(`TextArea`, `TextField`, `Button`, `Label`) создаются не в конструкторе, а лениво в
+`ensureBuilt()` при первом обращении (`getRoot()`/`consumeInput()`/…). Причина: Spring
+поднимает контекст в `RemembrancerApplication.init()`, когда JavaFX toolkit ещё не
+инициализирован; создание контролов в конструкторе падает
+(`ExceptionInInitializerError` → `PlatformImpl` `IllegalStateException`). В тестах
+(без JavaFX) контекст также не должен создавать контролы. `ChatController` в
+конструкторе лишь регистрирует действие (`chatView.onSend(this::send)`) — без сборки UI.
+
+**3. Отправка.** `dialogChatClient.prompt().user(text).call().content()` в
+daemon-`ExecutorService` (`chat-llm`), обновление UI — только через `Platform.runLater`
+(Риск 1/3). На время запроса `sendButton` и `inputField` отключаются (`setBusy`).
+Пустой ввод игнорируется (`consumeInput()` → `""`). Ошибка LLM — в `errorLabel` +
+ERROR в лог, в `pending_operations` не пишется (D-DIALOG-NO-QUEUE, I-22); очереди на
+этом шаге нет.
+
+**4. MainWindow** инжектит `ChatView` и ставит `chatView.getRoot()` в центр сцены
+(вместо прежнего `Label`).
+
+**5. Исправлена опечатка в `messages_en.properties`:** строка
+`error.sqlite: cannot open database connection.` заменена на
+`error.sqlite=Failed to open the database. Check workspace permissions.` (было `:` вместо `=`; ключ не читался).
+
+**Проверка:** `./gradlew test` — SUCCESS. Временный `Step0007CriteriaTest` (удалён):
+`STEP0007-CRITERIA-OK chat.send=Отправить` (бины `ChatView`, `ChatController`,
+`MainWindow`, `dialogChatClient`; ключи i18n) и `STEP0007-LLM-OK answer=Париж`
+(round-trip к Ollama с `qwen2.5:14b`). GUI-прогон
+`./gradlew run --args="--spring.ai.ollama.chat.options.model=qwen2.5:14b"` →
+`Pre-flight пройден`, окно с чат-формой строится без исключений.

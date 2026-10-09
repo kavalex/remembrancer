@@ -1,10 +1,10 @@
 # Текущий шаг
 
 **Фаза:** 00
-**Шаг:** 00-07
+**Шаг:** 00-08
 **STATUS:** in_progress
-**Начат:** 2026-10-09T12:37:00+03:00
-**Обновлён:** 2026-10-09T12:37:00+03:00
+**Начат:** 2026-10-09T12:42:35+03:00
+**Обновлён:** 2026-10-09T12:42:35+03:00
 
 ## Прогресс
 
@@ -14,7 +14,7 @@
 - [x] 00-04 — Flyway: все таблицы + seed-строки soul/user_profile
 - [x] 00-05 — Конкурентность (writer-pool, read-pool, PRAGMA)
 - [x] 00-06 — Splash + LLM + i18n-закладка
-- [ ] 00-07 — Чат-форма
+- [x] 00-07 — Чат-форма
 - [ ] 00-08 — Spike внешних зависимостей
 
 ## Заметки
@@ -64,6 +64,13 @@ synchronous=NORMAL, foreign_keys=ON), `ConcurrencyGuard`, `ProcessingRepository`
   `STEP0006-CRITERIA-OK chatModel=OllamaChatModel ...`; GUI: успех → `MainWindow`,
   при отсутствии `qwen2.5:14b-instruct` → `DiagnosticScreen`. Отклонения — DECISIONS 00/06.
 
+00-07 — Чат-форма: `ui/ChatView` (ленивое построение контролов), `ui/ChatController`
+(вызов `dialogChatClient.prompt().user(...).call().content()` в daemon-потоке,
+`Platform.runLater`; `sendButton`/`inputField` блокируются на время запроса),
+`MainWindow` ставит `chatView.getRoot()` в центр. Новые ключи i18n `chat.*`.
+Дефолтный запуск без модели → `DiagnosticScreen`; проверка round-trip и GUI с
+`--args="--spring.ai.ollama.chat.options.model=qwen2.5:14b"`. Детали — DECISIONS 00/07.
+
 ## История переходов
 
 - 2026-10-08 — завершён шаг 00-01
@@ -72,4 +79,5 @@ synchronous=NORMAL, foreign_keys=ON), `ConcurrencyGuard`, `ProcessingRepository`
 - 2026-10-09 — завершён шаг 00-04
 - 2026-10-09 — завершён шаг 00-05
 - 2026-10-09 — завершён шаг 00-06
-- 2026-10-09 — начат шаг 00-07
+- 2026-10-09 — завершён шаг 00-07
+- 2026-10-09 — начат шаг 00-08
