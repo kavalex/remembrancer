@@ -8,9 +8,6 @@ spring:
       # jdbc-репозиторий chat-memory при создании бина определяет диалект БД,
       # открывая соединение с SQLite. Снимается в 01-01 (история в chat_memory).
       - org.springframework.ai.model.chat.memory.repository.jdbc.autoconfigure.JdbcChatMemoryRepositoryAutoConfiguration
-      # JdbcTemplate-бин (критерий №7 шага 00-03: «никаких JdbcTemplate»).
-      # Снимается в 00-04 (Flyway и JDBC-доступ). ralph/DECISIONS.md (запись 00/03).
-      - org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration
   datasource:
     url: jdbc:sqlite:${user.home}/.remembrancer/remembrancer.db
     driver-class-name: org.sqlite.JDBC
@@ -18,9 +15,13 @@ spring:
     init:
       # Схема управляется только Flyway (00-04); sql-init не используется.
       mode: never
-  # Временно: включается в шаге 00-04 (Flyway). См. ralph/DECISIONS.md.
+  # Миграции применяются программно из FlywayRunner (шаг 00-04), поэтому
+  # автоконфигурация Flyway отключена, чтобы миграция не выполнялась дважды.
   flyway:
     enabled: false
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
   ai:
     model:
       # До шага 00-06 ChatModel не создаётся (критерий №8). Снимается в 00-06.

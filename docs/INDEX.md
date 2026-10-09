@@ -49,7 +49,7 @@
 | ✅ 00-01 | `step-01-gradle.md` | Gradle: Kotlin DSL, Version Catalog, Java 25 | низкая | обязательный |
 | ✅ 00-02 | `step-02-javafx-spring.md` | JavaFX + Spring Boot 4.x интеграция | средняя | обязательный |
 | ✅ 00-03 | `step-03-sqlite-vec.md` | SQLite + `sqlite-vec` (enableLoadExtension + load_extension); native libs (D-SQLITE-VEC-EXTENSION) | средняя | обязательный |
-| ⬜ 00-04 | `step-04-flyway.md` | Flyway: **все таблицы, включая `chat_memory`** (D-FLYWAY-CHAT-MEMORY, D-CHAT-MEMORY-SCHEMA-LOCK); **seed-строки `soul` (`id=1`) и `user_profile` (`id=1`)** (D-ALL-IN-SQLITE); Spring AI `initialize-schema=never`; **версия Spring AI зафиксирована в Version Catalog** | средняя | обязательный |
+| ✅ 00-04 | `step-04-flyway.md` | Flyway: **все таблицы, включая `chat_memory`** (D-FLYWAY-CHAT-MEMORY, D-CHAT-MEMORY-SCHEMA-LOCK); **seed-строки `soul` (`id=1`) и `user_profile` (`id=1`)** (D-ALL-IN-SQLITE); Spring AI `initialize-schema=never`; **версия Spring AI зафиксирована в Version Catalog** | средняя | обязательный |
 | ⬜ 00-05 | `step-05-concurrency.md` | Writer-pool (max=1) + read-pool (4–8); PRAGMA: WAL, busy_timeout, synchronous, **`foreign_keys=ON`**; `ConcurrencyGuard` (D-CONCURRENCY, I-20) | средняя | обязательный |
 | ⬜ 00-06 | `step-06-splash-llm.md` | Splash screen с pre-flight; подключение к LLM через Spring AI; **i18n-закладка**: все UI-строки через `ResourceBundle` (ru + en) — полировка в Phase 14 (FR-I18N-01) | средняя | обязательный |
 | ⬜ 00-07 | `step-07-chat-form.md` | Чат-форма с вызовом LLM | низкая | обязательный |

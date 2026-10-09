@@ -1,17 +1,17 @@
 # Текущий шаг
 
 **Фаза:** 00
-**Шаг:** 00-04
-**STATUS:** pending
-**Начат:** —
-**Обновлён:** 2026-10-09T11:10:00+03:00
+**Шаг:** 00-05
+**STATUS:** in_progress
+**Начат:** 2026-10-09T12:09:38+03:00
+**Обновлён:** 2026-10-09T12:09:38+03:00
 
 ## Прогресс
 
 - [x] 00-01 — Gradle-каркас (Spring Initializr + Version Catalog)
 - [x] 00-02 — JavaFX + Spring Boot: интеграция
 - [x] 00-03 — SQLite + sqlite-vec
-- [ ] 00-04 — Flyway: все таблицы + seed-строки soul/user_profile
+- [x] 00-04 — Flyway: все таблицы + seed-строки soul/user_profile
 - [ ] 00-05 — Конкурентность (writer-pool, read-pool, PRAGMA)
 - [ ] 00-06 — Splash + LLM + i18n-закладка
 - [ ] 00-07 — Чат-форма
@@ -38,9 +38,18 @@ spring.ai.model.chat=none, spring.sql.init.mode=never, spring.flyway.enabled=fal
   → окно открывается, isShowing=true, закрытие → exit 0.
 - Тест Step0003CriteriaTest (временный) — PASS (удалён).
 
+00-04 — Flyway: единая миграция `src/main/resources/db/migration/V1__init.sql`
+(все таблицы DATA_MODEL §3, `SPRING_AI_CHAT_MEMORY`, FTS5 `summaries_fts` + триггеры,
+`vec_embeddings` vec0, `schema_version`) + seed-строки soul(id=1)/user_profile(id=1).
+- Программный `FlywayRunner` (@Component, @PostConstruct) — свой DataSource;
+  `spring.flyway.enabled=false`. Восстановлен clobbered docs/DATA_MODEL.md
+  (git checkout e280796); деталь в DECISIONS 00/04.
+- Тест Step0004CriteriaTest (временный, удалён) — PASS: `STEP0004-CRITERIA-OK vec=v0.1.9 tables=29`.
+
 ## История переходов
 
 - 2026-10-08 — завершён 00-01
 - 2026-10-08 — завершён 00-02
 - 2026-10-09 — завершён 00-03
-- 2026-10-09 — начат 00-04
+- 2026-10-09 — завершён 00-04
+- 2026-10-09 — начат 00-05
