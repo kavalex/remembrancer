@@ -89,6 +89,8 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // *IT — интеграционные тесты (напр. ChatMemoryIT), включаем их в обычную сборку.
+    include("**/*Test.class", "**/*Tests.class", "**/*TestCase.class", "**/*IT.class")
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 

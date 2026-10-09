@@ -249,3 +249,111 @@ ERROR в лог, в `pending_operations` не пишется (D-DIALOG-NO-QUEUE,
 (round-trip к Ollama с `qwen2.5:14b`). GUI-прогон
 `./gradlew run --args="--spring.ai.ollama.chat.options.model=qwen2.5:14b"` →
 `Pre-flight пройден`, окно с чат-формой строится без исключений.
+
+## Spike внешних зависимостей (Phase 0, шаг 00-08)
+
+Дата: 2026-10-09
+Окружение: macOS 27.0.1 (build 26A434), arm64, Apple M4 Pro, 24 GB RAM; Temurin OpenJDK 25.0.4.1+1 LTS.
+
+Все семь spike'ов выполнены. Подробные отчёты — в `spikes/<name>/RESULT.md`. Ни один spike не
+дал жёсткого FAIL, блокирующего фазу; для Spike 1 зафиксировано превышение ориентиров по latency/RAM.
+
+### 1. GLiNER2.5-Decide (ONNX) + tokenizer
+- Гипотеза: модель `onnx-community/GLiNER2.5-Decide-ONNX` (Apache-2.0) доступна и лицензионно
+  совместима; DeBERTa-v3-large ONNX загружается и исполняется в ONNX Runtime Java (CPU); токенизатор
+  реализуем в Java; latency ~167 мс p50 @64 токена; RAM ~1.5 GB.
+- Результат: **PASS** (с оговоркой по latency/RAM).
+- Факты: ORT 1.20.0, `load_ms=253`; RSS после загрузки ~284 MB, после warm-up ~1.79 GB,
+  финальный ~2.68 GB. Latency p50: S=8 → 301 мс, S=16 → 277 мс, S=32 → 395 мс,
+  **S=64 → 385.5 мс (min 373 / max 447)**, S=128 → 504 мс, S=256 → 733 мс, S=512 → 1367 мс.
+  Токенизатор: DJL `ai.djl.huggingface:tokenizers:0.21.0-0.38.0` грузит `tokenizer.json`
+  (`tokenizer_load_ms=277`, `maxLength=512`, `truncation=LONGEST_FIRST`), корректные DeBERTa-v3
+  BPE-id и special-token'ы, decode round-trip работает. Модель ≈832 MB fp16, ~340M параметров.
+- Следствие: выбрать реализацию токенизатора — **DJL `ai.djl.huggingface:tokenizers`** (для шага
+  `03-02`); собственная реализация не требуется. Измеренная latency (~2.3× от ориентира) и RAM
+  (~1.8 GB) — эксплуатационная заметка: `D-GLINER-PARALLEL-GUARDRAILS` остаётся применимым
+  (~0.4 c параллельно генерации), но требование к RAM приложения повысить либо оценить
+  меньшую/квантованную модель в Phase 3. Переизмерить на целевом железе.
+
+### 2. sqlite-vec в jpackage
+- Гипотеза: собранный через jpackage `app-image` находит `vec0.dylib` и `load_extension` работает.
+- Результат: **PASS**.
+- Факты: macOS arm64 app-image (Temurin 25.0.4.1, sqlite-jdbc 3.53.2.1, `vec0.dylib` из
+  `src/main/resources/app/native/macos-aarch64/`). `SELECT vec_version()` → `v0.1.9`; KNN
+  виртуальной таблицы `vec0` вернул `{rowid=1,distance=0.0} {rowid=3,distance=1.4142135381698608}`.
+  Ошибок SIP/AMFI нет (jpackage ad-hoc подписывает bundle и переподписывает dylib; hardened-runtime
+  флага нет). Нефатальное предупреждение Java 25 JEP 472 о native access.
+- Следствие: изменений в `NativeLibraryLoader`/jpackage-сборке не требуется. Резолвить dylib из
+  каталога приложения (`codeSource.getLocation()` / `jpackage.app-path`), а не из temp-распаковки.
+  При будущей подписи Developer ID + hardened runtime — подписывать dylib тем же Team ID либо
+  включить entitlement `com.apple.security.cs.disable-library-validation`. Добавить
+  `--enable-native-access=ALL-UNNAMED` в `--java-options`.
+
+### 3. NLI (`cointegrated/rubert-base-cased-nli-threeway`) ONNX
+- Гипотеза: модель конвертируется в ONNX, токенизатор реализуем в Java, ORT Java выполняет 3-way NLI.
+- Результат: **PASS**.
+- Факты: `model.onnx` (711.7 MB, BERT `BertForSequenceClassification`, 12 слоёв, hidden 768,
+  vocab 119547), ORT 1.20.0 CPU, `load_ms≈193`. Входы `input_ids`/`attention_mask`/`token_type_ids`
+  INT64, выход `logits` `[-1,3]`, `id2label={0 entailment,1 contradiction,2 neutral}`. Чисто-Java
+  `BertWordPieceTokenizer` (do_lower_case, strip_accents, truncation right @512) даёт корректные
+  id. Точность 8/10 на ручных русских парах (обе ошибки — сложные neutral, где contradiction
+  0.536/0.462 и 0.577/0.421). Latency p50 **4 мс** (min 3 / max 7), tokenize ~0.026 мс.
+- Следствие: NLI реализуется в процессе (ORT Java + Java-токенизатор), Python в runtime не нужен
+  (NFR-P-06 соблюдён). Поддерживает `D-NO-FALLBACK-REFLECTION`; latency не критична. При настройке
+  порогов в Phase 7 учесть близкие neutral/contradiction.
+
+### 4. PlantUML ELK (SVG без Graphviz)
+- Гипотеза: ELK встроен (≥1.2024.6), Graphviz не нужен для sequence/activity/mindmap, SVG headless.
+- Результат: **PASS** (премиса про mindmap уточнена).
+- Факты: PlantUML 1.2026.7, Graphviz **не установлен**; sequence/activity/mindmap/class рендерятся
+  в валидный headless SVG (803/56/7/110 мс). ELK присутствует в jar (`org/eclipse/elk/**` +
+  `net/sourceforge/plantuml/elk/**`). «Using ELK» в логе отсутствует (в 1.2026.7 не логируется).
+- Следствие: зависимость от ELK **не нужна для mindmap** (использует собственный layout —
+  фальсифицировано удалением ELK-классов: `mindmap.svg` байт-идентичен). Реальный потребитель ELK —
+  **class**-диаграмма (без ELK падает, т.к. `dot` отсутствует). Оставить встроенный ELK-jar;
+  Graphviz можно не устанавливать.
+
+### 5. JFreeChart → SVG (JFreeSVG)
+- Гипотеза: JFreeChart + JFreeSVG дают валидный SVG headless; PNG без доп. зависимостей.
+- Результат: **PASS**.
+- Факты: JFreeChart 1.5.6 + `org.jfree:org.jfree.svg:4.0`, `-Djava.awt.headless=true`.
+  bar: `svgOk=true pngOk=true svgSize=15109 pngSize=16373`; line:
+  `svgOk=true pngOk=true svgSize=17252 pngSize=19914`; оба SVG начинаются с XML/`<svg …>` и содержат
+  векторную разметку (`<path>/<rect>/<line>`), не растр.
+- Следствие: `ChartService` (Phase 17) использует JFreeChart + JFreeSVG напрямую; headless и
+  векторно; GraalJS/Batik не нужны. Зависимости уже объявлены в `build.gradle.kts`.
+
+### 6. Whisper JNI (Java 25)
+- Гипотеза: whisper-jni работает на Java 25, ggml-base грузится, нативы из JAR через `System.load`.
+- Результат: **PASS**.
+- Факты: whisper-jni 1.7.1, Темurin 25.0.4.1, macOS aarch64. ggml-base.bin 147,951,465 B
+  (sha256 `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe`). Нативы
+  распаковываются из JAR в temp и грузятся `System.load`, без `UnsatisfiedLinkError`/SIP-проблем.
+  Расшифровки RU/EN/контрольные корректны; latency 94 мс (GPU/Metal) и ~254 мс (CPU) на 3.8 c аудио.
+  Windows AVX2/FMA/F16C на macOS не проверяются (другая сборка нативов).
+- Следствие: `SttService` реализуем на whisper-jni без jpackage-специфичных фиксов. Обязателен флаг
+  `--enable-native-access=ALL-UNNAMED` (JEP 472). Native-библиотеки — из JAR; smoke-тест упакованного
+  образа остаётся за шагом `13-05`.
+
+### 7. chat_memory (Spring AI, фиксированная версия)
+- Гипотеза: схема `SPRING_AI_CHAT_MEMORY` точно совпадает с ожидаемой Spring AI; Flyway создаёт
+  таблицу; `JdbcChatMemoryRepository` читает/пишет; сохраняются только user/assistant (I-15).
+- Результат: **PASS**.
+- Факты: Spring AI 2.0.1. Постоянный интеграционный тест
+  `src/test/java/kavalex/remembrancer/ChatMemoryIT.java` (4 теста) — зелёный, входит в `./gradlew build`
+  через include `**/*IT.class`. PRAGMA-колонки ровно `[conversation_id, content, type, timestamp,
+  sequence_id]`; CHECK на `type` отвергает `BOGUS`; порядок user/assistant по `sequence_id`
+  соблюдается; `ToolResponseMessage` и `AssistantMessage` с tool-calls не персистятся (I-15);
+  `saveAll` заменяет разговор (delete+insert в транзакции).
+- Следствие: изменения схемы не требуются — `D-CHAT-MEMORY-SCHEMA-LOCK` подтверждён. Flyway-миграция
+  Phase 0 создаёт таблицу в ожидаемом для Spring AI 2.0.1 виде; `initialize-schema=never` корректен.
+
+### Итог
+- Критичные зависимости (1 GLiNER/tokenizer, 3 NLI, 7 chat_memory) проверены — MVP Phase 1/3/7/8
+  разблокированы.
+- Поздние зависимости (2 sqlite-vec, 4 PlantUML, 5 JFreeChart, 6 Whisper) проверены — Phase 13/17/18
+  разблокированы.
+- Единственное числовое отклонение — latency/RAM GLiNER (Spike 1); зафиксировано выше, не блокирует.
+- `spikes/` — временный каталог; удалён после шага в соответствии с критерием завершения (1.7 GB
+  моделей/бинарников в git не коммитятся). На момент удаления в каждом каталоге был `RESULT.md` и
+  логи; итоговые факты зафиксированы выше.

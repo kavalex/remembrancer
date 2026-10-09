@@ -12,7 +12,7 @@
 
 | Фаза | Шагов | Статус |
 |---|---|---|
-| 0. Скелет + spike внешних зависимостей | 8 | 🟡 в работе (3/8) |
+| 0. Скелет + spike внешних зависимостей | 8 | ✅ завершена (8/8) |
 | 1. Диалог и raw-persist | 5 | ⬜ не начата |
 | 2. Суммаризация | 6 | ⬜ не начата |
 | 3. Темы, greeting-router, GLiNER setup | 8 | ⬜ не начата |
@@ -53,7 +53,7 @@
 | ✅ 00-05 | `step-05-concurrency.md` | Writer-pool (max=1) + read-pool (4–8); PRAGMA: WAL, busy_timeout, synchronous, **`foreign_keys=ON`**; `ConcurrencyGuard` (D-CONCURRENCY, I-20) | средняя | обязательный |
 | ✅ 00-06 | `step-06-splash-llm.md` | Splash screen с pre-flight; подключение к LLM через Spring AI; **i18n-закладка**: все UI-строки через `ResourceBundle` (ru + en) — полировка в Phase 14 (FR-I18N-01) | средняя | обязательный |
 | ✅ 00-07 | `step-07-chat-form.md` | Чат-форма с вызовом LLM | низкая | обязательный |
-| ⬜ 00-08 | `step-08-spike-external-deps.md` | **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS): GLiNER2.5-Decide, **tokenizer (DJL vs собственная реализация — выбрать)**, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG (JFreeSVG), Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI. **Выполняется до начала Phase 1** (шаги `00-05`…`00-07` от spike не зависят) | средняя | обязательный |
+| ✅ 00-08 | `step-08-spike-external-deps.md` | **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS): GLiNER2.5-Decide, **tokenizer (DJL vs собственная реализация — выбрать)**, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG (JFreeSVG), Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI. **Выполняется до начала Phase 1** (шаги `00-05`…`00-07` от spike не зависят) | средняя | обязательный |
 
 **Критерий завершения:** приложение запускается как JavaFX-окно; splash показывает прогресс; SQLite + `sqlite-vec` работают; Flyway создаёт все таблицы **включая seed-строки `soul`/`user_profile`**; writer-pool/read-pool настроены; ввод → ответ модели; все UI-строки через `ResourceBundle` (ru + en). **Все spike-проверки пройдены** (включая **выбор tokenizer GLiNER**) или проблемы выявлены **до** начала Phase 1.
 

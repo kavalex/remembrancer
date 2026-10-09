@@ -2,9 +2,9 @@
 
 **Фаза:** 00
 **Шаг:** 00-08
-**STATUS:** in_progress
+**STATUS:** phase_done
 **Начат:** 2026-10-09T12:42:35+03:00
-**Обновлён:** 2026-10-09T12:42:35+03:00
+**Обновлён:** 2026-10-09T12:59:22+03:00
 
 ## Прогресс
 
@@ -15,7 +15,7 @@
 - [x] 00-05 — Конкурентность (writer-pool, read-pool, PRAGMA)
 - [x] 00-06 — Splash + LLM + i18n-закладка
 - [x] 00-07 — Чат-форма
-- [ ] 00-08 — Spike внешних зависимостей
+- [x] 00-08 — Spike внешних зависимостей
 
 ## Заметки
 
@@ -71,6 +71,21 @@ synchronous=NORMAL, foreign_keys=ON), `ConcurrencyGuard`, `ProcessingRepository`
 Дефолтный запуск без модели → `DiagnosticScreen`; проверка round-trip и GUI с
 `--args="--spring.ai.ollama.chat.options.model=qwen2.5:14b"`. Детали — DECISIONS 00/07.
 
+00-08 — Spike внешних зависимостей: все 7 spike'ов PASS (без жёстких FAIL).
+Детальный отчёт по каждому — `ralph/DECISIONS.md` → «Spike внешних зависимостей».
+- 1 GLiNER2.5-Decide-ONNX (Apache-2.0): ORT Java OK. Токенизатор — выбран
+  **DJL `ai.djl.huggingface:tokenizers`** (грузит `tokenizer.json`), для шага `03-02`.
+  Оговорка: latency ~385 мс p50 @64 токена (ориентир 167) и RSS ~1.8 GB (ориентир 1.5).
+- 2 sqlite-vec в jpackage: PASS (`vec_version()=v0.1.9`, KNN).
+- 3 NLI `rubert-base-cased-nli-threeway` ONNX: PASS (Java WordPiece + ORT, 8/10, p50 4 мс).
+- 4 PlantUML ELK: PASS; mindmap ELK не требует (фальсифицировано), ELK нужен для class.
+- 5 JFreeChart + JFreeSVG: PASS (headless SVG bar/line).
+- 6 Whisper JNI 1.7.1 на Java 25: PASS (RU/EN расшифровки).
+- 7 chat_memory (Spring AI 2.0.1): PASS — постоянный `ChatMemoryIT` (4 теста) в `./gradlew build`;
+  схема совпала, `D-CHAT-MEMORY-SCHEMA-LOCK` подтверждён.
+Вспомогательные `spikes/` удалены после шага (1.7 GB). Проверка: `./gradlew build` — SUCCESS
+(`ChatMemoryIT` 4/4, `RemembrancerApplicationTests` 1/1).
+
 ## История переходов
 
 - 2026-10-08 — завершён шаг 00-01
@@ -81,3 +96,5 @@ synchronous=NORMAL, foreign_keys=ON), `ConcurrencyGuard`, `ProcessingRepository`
 - 2026-10-09 — завершён шаг 00-06
 - 2026-10-09 — завершён шаг 00-07
 - 2026-10-09 — начат шаг 00-08
+- 2026-10-09 — завершён шаг 00-08
+- 2026-10-09 — фаза 00 завершена, STATUS: phase_done
