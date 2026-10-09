@@ -1,10 +1,10 @@
 # Текущий шаг
 
 **Фаза:** 00
-**Шаг:** 00-06
+**Шаг:** 00-07
 **STATUS:** in_progress
-**Начат:** 2026-10-09T12:19:00+03:00
-**Обновлён:** 2026-10-09T12:19:00+03:00
+**Начат:** 2026-10-09T12:37:00+03:00
+**Обновлён:** 2026-10-09T12:37:00+03:00
 
 ## Прогресс
 
@@ -13,7 +13,7 @@
 - [x] 00-03 — SQLite + sqlite-vec
 - [x] 00-04 — Flyway: все таблицы + seed-строки soul/user_profile
 - [x] 00-05 — Конкурентность (writer-pool, read-pool, PRAGMA)
-- [ ] 00-06 — Splash + LLM + i18n-закладка
+- [x] 00-06 — Splash + LLM + i18n-закладка
 - [ ] 00-07 — Чат-форма
 - [ ] 00-08 — Spike внешних зависимостей
 
@@ -35,39 +35,41 @@ spring.ai.model.chat=none, spring.sql.init.mode=never, spring.flyway.enabled=fal
 - Запуск: `Launcher` (mainClass в build.gradle.kts) — обход перехвата
   JVM-лаунчером на macOS 15; деталь в DECISIONS 00/03.
 - `./gradlew installDist && ./build/install/remembrancer/bin/remembrancer`
-  → окно открывается, isShowing=true, закрытие → exit 0.
+  → окно открывается, isShowing=true, закрытие → процесс завершается.
 - Тест Step0003CriteriaTest (временный) — PASS (удалён).
 
-00-04 — Flyway: единая миграция `src/main/resources/db/migration/V1__init.sql`
-(все таблицы DATA_MODEL §3, `SPRING_AI_CHAT_MEMORY`, FTS5 `summaries_fts` + триггеры,
-`vec_embeddings` vec0, `schema_version`) + seed-строки soul(id=1)/user_profile(id=1).
-- Программный `FlywayRunner` (@Component, @PostConstruct) — свой DataSource;
-  `spring.flyway.enabled=false`. Восстановлен clobbered docs/DATA_MODEL.md
-  (git checkout e280796); деталь в DECISIONS 00/04.
-- Тест Step0004CriteriaTest (временный, удалён) — PASS: `STEP0004-CRITERIA-OK vec=v0.1.9 tables=29`.
+00-04 — Flyway: все таблицы + seed-строки soul/user_profile.
 
-00-05 — Конкурентность (writer-pool/read-pool, PRAGMA, ConcurrencyGuard):
-- `storage/`: `WriterDataSourceConfig` (@Primary HikariDataSource, maxPoolSize=1),
-  `ReadDataSourceConfig` (@Qualifier("readDataSource"), maxPoolSize=4),
-  `ProcessingRepository` (CRUD + очистка висящей `processing`),
-  `PoolHealthCheck` (диагностика пулов/PRAGMA/processing).
-- `services/ConcurrencyGuard` — fair ReentrantLock, `withWriteLock(...)`.
-- PRAGMA (`WAL/5000/NORMAL/foreign_keys=ON`) заданы через `SQLiteConfig` в
-  `SqliteDataSource`; пулы без `connectionInitSql`; read-пул без флага readOnly
-  (Xerial `setReadOnly` бросает). Детали — DECISIONS 00/05.
-- `libs.versions.toml`/`build.gradle.kts`: явная зависимость `hikari` (7.x из Boot BOM);
-  в application.yml исключён `DataSourceAutoConfiguration`.
-- Тест Step0005CriteriaTest (временный, удалён) — PASS:
-  `STEP0005-CRITERIA-OK vec=v0.1.9 writerMax=1 readMax=4`.
-- GUI smoke: `./build/install/remembrancer/bin/remembrancer` → окно, пулы стартуют,
-  закрытие → оба пула Shutdown completed.
+00-05 — Writer/Read пулы (Hikari), обязательные PRAGMA (WAL, busy_timeout=5000,
+synchronous=NORMAL, foreign_keys=ON), `ConcurrencyGuard`, `ProcessingRepository`,
+`PoolHealthCheck`. Детали — `ralph/DECISIONS.md` 00/05.
+
+00-06:
+- `application.yml`: добавлен namespace `remembrancer.*` (workspace, locale, llm, session,
+  reflection, knowledge, decision, preflight, pending, external-tools, websearch, images),
+  `spring.ai.ollama.*`; убран `spring.ai.model.chat: none`; оставлен
+  `spring.ai.chat.client.enabled=false`.
+- `RemembrancerProperties` (`@ConfigurationProperties`) — регистрация через
+  `@ConfigurationPropertiesScan` на `RemembrancerConfig`.
+- `core/ChatClientConfig` — ручной бин `dialogChatClient` (системный промпт из
+  `workspace/prompts/dialog.md`, иначе встроенный дефолт).
+- `services/StartupChecker` + `CheckItem`/`CheckResult`/`CheckCategory`/`CheckStatus`:
+  проверки workspace, SQLite, `vec0`, LLM (`GET /api/tags`), модель, свободное место.
+- `ui/SplashScreen` + `ui/DiagnosticScreen` + `ui/MainWindowReadyEvent`; `MainWindow`
+  открывается только по `MainWindowReadyEvent` после успешного pre-flight.
+- `i18n/I18n` + `i18n/I18nConfig`, `messages_ru.properties`, `messages_en.properties`
+  (плюс базовый `messages.properties`).
+- `storage/PromptInitializer` копирует `prompts-templates/dialog.md` в workspace.
+- Проверка: `./gradlew test` — SUCCESS; временный `Step0006CriteriaTest` (удалён):
+  `STEP0006-CRITERIA-OK chatModel=OllamaChatModel ...`; GUI: успех → `MainWindow`,
+  при отсутствии `qwen2.5:14b-instruct` → `DiagnosticScreen`. Отклонения — DECISIONS 00/06.
 
 ## История переходов
 
-- 2026-10-08 — завершён 00-01
-- 2026-10-08 — завершён 00-02
-- 2026-10-09 — завершён 00-03
-- 2026-10-09 — завершён 00-04
-- 2026-10-09 — начат 00-05
-- 2026-10-09 — завершён 00-05
-- 2026-10-09 — начат 00-06
+- 2026-10-08 — завершён шаг 00-01
+- 2026-10-08 — завершён шаг 00-02
+- 2026-10-09 — завершён шаг 00-03
+- 2026-10-09 — завершён шаг 00-04
+- 2026-10-09 — завершён шаг 00-05
+- 2026-10-09 — завершён шаг 00-06
+- 2026-10-09 — начат шаг 00-07

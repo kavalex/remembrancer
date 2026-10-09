@@ -157,3 +157,60 @@ Xerial `SQLiteConnection.setReadOnly` бросает `SQLException`, если с
 Flyway (`@DependsOn("flywayRunner")`).
 **Восстановление:** если в дальнейших шагах потребуется `step=NULL`, изменить схему
 (`V2`-миграция с nullable `step`) — не в этом шаге.
+
+## 00/06 — pre-flight, ChatClient, i18n, дефолтные промпты
+
+**Дата:** 2026-10-09T12:36:00+03:00
+**Тип:** deviated (уточнения к шагу 00-06)
+
+**1. Пакеты приведены к проекту.** В шаге пути заданы как `com.example.remembrancer.*`;
+проект использует `kavalex.remembrancer.*` (groupId). `ChatClientConfig` размещён в
+новом пакете `kavalex.remembrancer.core`; `StartupChecker` + `CheckItem`/`CheckResult`/
+`CheckCategory`/`CheckStatus` — в `services`; `I18n`/`I18nConfig` — в `i18n`;
+`PromptInitializer` — в `storage`; `SplashScreen`/`DiagnosticScreen`/`MainWindowReadyEvent` — в `ui`.
+
+**2. `remembrancer.workspace` = `${user.home}/.remembrancer`, а не `${user.home}/`.**
+Шаг 00-06 §1 приводит `${user.home}/`, но рабочая директория проекта (путь БД из
+`00-04`/`V1__init.sql`, `WorkspaceInitializer`) — `~/.remembrancer`. Оставлено
+`${user.home}/.remembrancer`, чтобы не менять путь БД и не трогать `WorkspaceInitializer`
+(вне области шага).
+
+**3. Проверка LLM/модели — без JSON-парсера.** `spring-boot-starter-json`/Jackson в
+classpath нет (в проекте нет web-стартера), поэтому `StartupChecker` дергает
+`GET {spring.ai.ollama.base-url}/api/tags` через JDK `HttpClient` (timeout 3s) и ищет
+имя модели толерантной подстрокой `"<model>"`. Эндпоинт и способ — по Риску 2 шага,
+проверяются в spike `00-08`. `HttpClient.connectTimeout` = 3s.
+
+**4. Splash управляет открытием `MainWindow`.** Введено событие `MainWindowReadyEvent`;
+`MainWindow` теперь слушает его (а не `StageReadyEvent`), чтобы окно не открывалось до
+успешного pre-flight (Риск 3). `SplashScreen` — `@Component`, слушает `StageReadyEvent`,
+выполняет `StartupChecker.check(...)` в daemon-`ExecutorService`, обновляет UI только
+через `Platform.runLater`; при успехе публикует `MainWindowReadyEvent`, при провале —
+открывает `DiagnosticScreen` (кнопки «Повторить»/«Выход»; повтор при успехе публикует
+`MainWindowReadyEvent`). `ApplicationShutdownEvent` остался как был (отдельный `Stage`
+подтверждён в `00-04`).
+
+**5. Дефолтный шаблон промпта — только `dialog.md`** (как в §8). `PromptInitializer`
+(@Order `HIGHEST_PRECEDENCE + 200`) копирует `classpath:/prompts-templates/dialog.md` в
+`workspace/prompts/`, не перезаписывая существующий файл (D-A3). В `0-06` `ChatClientConfig`
+читает `dialog.md`; при отсутствии — встроенная заготовка.
+
+**6. `RemembrancerProperties`** (`@ConfigurationProperties(prefix="remembrancer")`)
+зарегистрирован через `@ConfigurationPropertiesScan("kavalex.remembrancer")` на
+`RemembrancerConfig`. Поля покрывают namespace `remembrancer.*` из §1 (workspace, locale,
+llm, session, reflection, knowledge, decision, preflight, pending, external-tools,
+websearch, images).
+
+**7. Локальное окружение: модели `qwen2.5:14b-instruct` в Ollama нет** (есть `qwen2.5:14b`).
+Конфиг оставлен по документации (`qwen2.5:14b-instruct`). Ветка успеха pre-flight
+проверена запуском `./gradlew run --args="--spring.ai.ollama.chat.options.model=qwen2.5:14b"`
+(лог `Pre-flight пройден`); дефолтный запуск даёт `DiagnosticScreen` (`Pre-flight не
+пройден: [model]`). Код не менялся.
+
+**8. Добавлен базовый `messages.properties`** (копия ru) для устойчивого fallback
+`ResourceBundle` при неизвестной локали; `messages_ru.properties`/`messages_en.properties`
+— по шагу (FR-I18N-01/03).
+
+**Проверка:** `./gradlew test` — SUCCESS; временный `Step0006CriteriaTest` (удалён)
+`STEP0006-CRITERIA-OK chatModel=OllamaChatModel llmStatus=OK dialogPrompt=true`;
+GUI-прогоны: успех→`MainWindow`, провал модели → `DiagnosticScreen`.

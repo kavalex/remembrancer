@@ -1,38 +1,74 @@
 spring:
   application:
     name: remembrancer
-  # --- Временные отключения шага 00-02 (критерии №8, №9) ---
-  # Подробности: ralph/DECISIONS.md (00/02).
   autoconfigure:
     exclude:
-      # jdbc-репозиторий chat-memory при создании бина определяет диалект БД,
-      # открывая соединение с SQLite. Снимается в 01-01 (история в chat_memory).
+      # Spring AI chat memory repository отключён: Flyway создаёт chat_memory (шаг 00-04),
+      # Spring AI не должен её трогать (D-FLYWAY-CHAT-MEMORY). Репозиторий подключается в Phase 1.
       - org.springframework.ai.model.chat.memory.repository.jdbc.autoconfigure.JdbcChatMemoryRepositoryAutoConfiguration
-      # Два DataSource (writer/read) создаются вручную — 00-05, D-CONCURRENCY.
+      # Пул соединений управляется вручную (Writer/Read, шаг 00-05).
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
   datasource:
     url: jdbc:sqlite:${user.home}/.remembrancer/remembrancer.db
     driver-class-name: org.sqlite.JDBC
   sql:
     init:
-      # Схема управляется только Flyway (00-04); sql-init не используется.
       mode: never
-  # Миграции применяются программно из FlywayRunner (шаг 00-04), поэтому
-  # автоконфигурация Flyway отключена, чтобы миграция не выполнялась дважды.
   flyway:
     enabled: false
     locations: classpath:db/migration
     baseline-on-migrate: false
     validate-on-migrate: true
   ai:
-    model:
-      # До шага 00-06 ChatModel не создаётся (критерий №8). Снимается в 00-06.
-      chat: none
+    # ChatModel создаётся Spring AI Ollama starter'ом из spring.ai.ollama.* (шаг 00-06).
+    # ChatClient создаём вручную (ChatClientConfig), поэтому автоконфигурация ChatClient отключена (D-A6).
     chat:
       client:
         enabled: false
       memory:
         repository:
           jdbc:
-            # Spring AI не создаёт схему chat_memory сам (D-CHAT-MEMORY-SCHEMA-LOCK).
             initialize-schema: never
+    ollama:
+      base-url: http://localhost:11434
+      chat:
+        options:
+          model: qwen2.5:14b-instruct
+          temperature: 0.7
+          num-ctx: 16384
+      embedding:
+        options:
+          model: nomic-embed-text
+
+remembrancer:
+  workspace: ${user.home}/.remembrancer
+  locale: ru
+  llm:
+    provider: ollama
+  session:
+    timeout-minutes: 60
+  reflection:
+    enabled: true
+    schedule: "0 0 2 * * *"
+  knowledge:
+    default-review-interval: 3m
+  decision:
+    greeting-router:
+      threshold-auto: 0.7
+      threshold-list: 0.4
+  preflight:
+    checks:
+      llm: true
+      models: true
+  pending:
+    max-attempts: 4
+    backoff-minutes: [1, 5, 15, 60]
+  external-tools:
+    allowed: []
+    env-whitelist: [PATH, HOME, LANG]
+    stdout-limit-mb: 1
+  websearch:
+    rate-limit-per-minute: 5
+  images:
+    max-size-mb: 10
+    allowed-extensions: [png, jpg, jpeg, gif, webp, svg]
