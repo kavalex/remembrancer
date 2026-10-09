@@ -1,10 +1,10 @@
 # Текущий шаг
 
 **Фаза:** 00
-**Шаг:** 00-05
+**Шаг:** 00-06
 **STATUS:** in_progress
-**Начат:** 2026-10-09T12:09:38+03:00
-**Обновлён:** 2026-10-09T12:09:38+03:00
+**Начат:** 2026-10-09T12:19:00+03:00
+**Обновлён:** 2026-10-09T12:19:00+03:00
 
 ## Прогресс
 
@@ -12,7 +12,7 @@
 - [x] 00-02 — JavaFX + Spring Boot: интеграция
 - [x] 00-03 — SQLite + sqlite-vec
 - [x] 00-04 — Flyway: все таблицы + seed-строки soul/user_profile
-- [ ] 00-05 — Конкурентность (writer-pool, read-pool, PRAGMA)
+- [x] 00-05 — Конкурентность (writer-pool, read-pool, PRAGMA)
 - [ ] 00-06 — Splash + LLM + i18n-закладка
 - [ ] 00-07 — Чат-форма
 - [ ] 00-08 — Spike внешних зависимостей
@@ -46,6 +46,22 @@ spring.ai.model.chat=none, spring.sql.init.mode=never, spring.flyway.enabled=fal
   (git checkout e280796); деталь в DECISIONS 00/04.
 - Тест Step0004CriteriaTest (временный, удалён) — PASS: `STEP0004-CRITERIA-OK vec=v0.1.9 tables=29`.
 
+00-05 — Конкурентность (writer-pool/read-pool, PRAGMA, ConcurrencyGuard):
+- `storage/`: `WriterDataSourceConfig` (@Primary HikariDataSource, maxPoolSize=1),
+  `ReadDataSourceConfig` (@Qualifier("readDataSource"), maxPoolSize=4),
+  `ProcessingRepository` (CRUD + очистка висящей `processing`),
+  `PoolHealthCheck` (диагностика пулов/PRAGMA/processing).
+- `services/ConcurrencyGuard` — fair ReentrantLock, `withWriteLock(...)`.
+- PRAGMA (`WAL/5000/NORMAL/foreign_keys=ON`) заданы через `SQLiteConfig` в
+  `SqliteDataSource`; пулы без `connectionInitSql`; read-пул без флага readOnly
+  (Xerial `setReadOnly` бросает). Детали — DECISIONS 00/05.
+- `libs.versions.toml`/`build.gradle.kts`: явная зависимость `hikari` (7.x из Boot BOM);
+  в application.yml исключён `DataSourceAutoConfiguration`.
+- Тест Step0005CriteriaTest (временный, удалён) — PASS:
+  `STEP0005-CRITERIA-OK vec=v0.1.9 writerMax=1 readMax=4`.
+- GUI smoke: `./build/install/remembrancer/bin/remembrancer` → окно, пулы стартуют,
+  закрытие → оба пула Shutdown completed.
+
 ## История переходов
 
 - 2026-10-08 — завершён 00-01
@@ -53,3 +69,5 @@ spring.ai.model.chat=none, spring.sql.init.mode=never, spring.flyway.enabled=fal
 - 2026-10-09 — завершён 00-03
 - 2026-10-09 — завершён 00-04
 - 2026-10-09 — начат 00-05
+- 2026-10-09 — завершён 00-05
+- 2026-10-09 — начат 00-06

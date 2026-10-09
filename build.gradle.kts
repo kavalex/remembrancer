@@ -52,6 +52,7 @@ dependencies {
     // --- Storage ---
     implementation(libs.sqlite.jdbc)
     implementation(libs.flyway.database.nc.sqlite)
+    implementation(libs.hikari)
 
     // --- ONNX Runtime ---
     implementation(libs.onnxruntime)

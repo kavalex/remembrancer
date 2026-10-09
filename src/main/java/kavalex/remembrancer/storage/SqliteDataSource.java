@@ -40,6 +40,13 @@ public class SqliteDataSource extends SQLiteDataSource {
 
         SQLiteConfig config = new SQLiteConfig();
         config.enableLoadExtension(true);
+        // Обязательные PRAGMA (шаг 00-05, D-CONCURRENCY). Применяются Xerial на каждом
+        // соединении при создании — Hikari connectionInitSql не поддерживает несколько
+        // операторов сразу (Xerial выполняет только первый), поэтому задаём их здесь.
+        config.setJournalMode(SQLiteConfig.JournalMode.WAL);
+        config.setBusyTimeout(5000);
+        config.setSynchronous(SQLiteConfig.SynchronousMode.NORMAL);
+        config.enforceForeignKeys(true);
         setConfig(config);
         setUrl("jdbc:sqlite:" + dbPath);
     }

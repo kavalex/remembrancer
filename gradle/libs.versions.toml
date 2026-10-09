@@ -36,6 +36,9 @@ spring-ai-starter-tool-search       = { module = "org.springframework.ai:spring-
 # --- Storage ---
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
 flyway-database-nc-sqlite = { module = "org.flywaydb:flyway-database-nc-sqlite", version.ref = "flyway" }
+# Версия управляется Spring Boot BOM (spring-boot-starter-jdbc тянет HikariCP транзитивно);
+# объявляем явно — шаг 00-05.
+hikari = { module = "com.zaxxer:HikariCP" }
 
 # --- ONNX Runtime ---
 onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }

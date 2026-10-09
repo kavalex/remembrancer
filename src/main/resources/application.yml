@@ -8,6 +8,8 @@ spring:
       # jdbc-репозиторий chat-memory при создании бина определяет диалект БД,
       # открывая соединение с SQLite. Снимается в 01-01 (история в chat_memory).
       - org.springframework.ai.model.chat.memory.repository.jdbc.autoconfigure.JdbcChatMemoryRepositoryAutoConfiguration
+      # Два DataSource (writer/read) создаются вручную — 00-05, D-CONCURRENCY.
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
   datasource:
     url: jdbc:sqlite:${user.home}/.remembrancer/remembrancer.db
     driver-class-name: org.sqlite.JDBC

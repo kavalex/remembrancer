@@ -113,3 +113,47 @@ H1 соответствует имени файла).
 **Альтернативы:** восстанавливать только раздел §3 вручную (дольше, риск
 расхождений); оставить как есть и писать схему по фрагментам (нарушает SSOT).
 **Восстановление:** не требуется — файл приведён к состоянию до clobber.
+
+## 00/05 — PRAGMA через SQLiteConfig; пул без readOnly; processing без NOT NULL step
+
+**Дата:** 2026-10-09T12:19:00+03:00
+**Тип:** deviated (три уточнения к шагу 00-05)
+
+**1. Обязательные PRAGMA задаются в `SQLiteConfig`, а не через `HikariConfig.setConnectionInitSql`.**
+Шаг 00-05 §5 предписывает `connection-init-sql` со списком `PRAGMA`. Проверено
+экспериментально (временный `Step0005CriteriaTest`): Xerial `Statement.execute`
+выполняет только **первую** инструкцию из строки, разделённой `;` — применялся
+только `PRAGMA journal_mode=WAL`, а `busy_timeout` оставался дефолтным `3000`.
+Согласно §5 шага это допускается: «если нет, использовать `SQLiteConfig` (из `00-03`)».
+Поэтому обязательные PRAGMA (`journal_mode=WAL`, `busy_timeout=5000`,
+`synchronous=NORMAL`, `foreign_keys=ON`) заданы в `SQLiteDataSource` через
+`SQLiteConfig` — Xerial применяет их на каждом соединении обоих пулов.
+`WriterDataSourceConfig`/`ReadDataSourceConfig` не используют `connectionInitSql`.
+**Проверено:** `PRAGMA` на соединениях обоих пулов = `wal/5000/1/1`.
+
+## 00/05 (2) — read-pool без флага Hikari readOnly
+
+**Тип:** deviated
+**Причина:** HikariCP при `readOnly=true` вызывает `Connection.setReadOnly(true)`;
+Xerial `SQLiteConnection.setReadOnly` бросает `SQLException`, если соединение создано
+без `SQLiteConfig.setReadOnly(true)` → падение старта read-пула. ОС-level read-only
+для WAL-БД неустойчив (SQLite требует доступа к `-shm`/`-wal`).
+**Что сделано:** read-пул создаётся без флага `readOnly`. Семантика «только чтение» —
+ответственность сервисов (шаг `00-05` §4 прямо называет `readOnly` подсказкой).
+**Альтернативы:** отдельный `SQLiteDataSource` с `SQLiteConfig.setReadOnly(true)` —
+риск с WAL и усложнение; отклонено.
+**Восстановление:** позже (Phase 1+) при необходимости — per-connection read-only.
+
+## 00/05 (3) — processing: единственная строка создаётся UPSERT'ом; step не обнуляется
+
+**Тип:** deviated
+**Причина:** схема `DATA_MODEL §3.15` (`V1__init.sql`) задаёт `processing.step TEXT NOT NULL`
+и не задаёт seed-строку. Формулировка шага «`clear()`: `UPDATE ... SET step=NULL`»
+противоречит NOT NULL.
+**Что сделано:** `ProcessingRepository.setActive(step, sessionId)` делает UPSERT строки
+`id=1`; `clear()` снимает `active`, `session_id`, `pid`, но не трогает `step`
+(остаётся последний валидный шаг; актуальность определяется `active`). Пустая таблица —
+норма (`isActive()=false`). `@PostConstruct` очистки висящей записи выполняется после
+Flyway (`@DependsOn("flywayRunner")`).
+**Восстановление:** если в дальнейших шагах потребуется `step=NULL`, изменить схему
+(`V2`-миграция с nullable `step`) — не в этом шаге.
