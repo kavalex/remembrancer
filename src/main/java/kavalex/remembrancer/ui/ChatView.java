@@ -27,6 +27,7 @@ public class ChatView {
 
     private Runnable sendAction;
     private boolean built;
+    private boolean assistantLineStarted;
 
     private TextArea historyArea;
     private TextField inputField;
@@ -75,6 +76,33 @@ public class ChatView {
     public void appendAssistant(String text) {
         ensureBuilt();
         historyArea.appendText(i18n.get("chat.assistant.prefix") + " " + text + "\n");
+    }
+
+    /**
+     * Дописывает фрагмент потокового ответа ассистента (шаг 01-02, FR-D-03).
+     *
+     * <p>При первом фрагменте выводится префикс ассистента; последующие фрагменты
+     * только дописывают текст. Строка закрывается {@link #endAssistant()}.
+     */
+    public void appendAssistantChunk(String chunk) {
+        ensureBuilt();
+        if (!assistantLineStarted) {
+            historyArea.appendText(i18n.get("chat.assistant.prefix") + " ");
+            assistantLineStarted = true;
+        }
+        historyArea.appendText(chunk);
+    }
+
+    /**
+     * Закрывает текущую строку ассистента (перевод строки), сбрасывает флаг.
+     * Безопасно вызывать, если строка не начиналась.
+     */
+    public void endAssistant() {
+        ensureBuilt();
+        if (assistantLineStarted) {
+            historyArea.appendText("\n");
+            assistantLineStarted = false;
+        }
     }
 
     public void showError(String text) {

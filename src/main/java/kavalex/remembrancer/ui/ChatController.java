@@ -1,6 +1,7 @@
 package kavalex.remembrancer.ui;
 
 import jakarta.annotation.PostConstruct;
+import javafx.application.Platform;
 import kavalex.remembrancer.services.MessageService;
 import kavalex.remembrancer.services.SessionService;
 import lombok.RequiredArgsConstructor;
@@ -8,20 +9,23 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.event.EventListener;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
+import reactor.core.Disposable;
 
 /**
- * Логика чат-формы (шаг 00-07, история — шаг 01-01): обрабатывает отправку сообщения,
- * ведёт сессию и сохраняет реплики, вызывает LLM в фоновом потоке, обновляет UI через
- * JavaFX Application Thread.
+ * Логика чат-формы (шаги 00-07, 01-01, 01-02): обрабатывает отправку сообщения,
+ * ведёт сессию и сохраняет реплики, стримит ответ LLM в UI через
+ * {@link Platform#runLater(Runnable)}.
  *
  * <p>Контекст диалога — {@code chat_memory} под {@code conversationId = session_id}
  * (D-B3); сырые реплики — в {@code messages} через {@link MessageService}. UI не
  * обращается к хранилищу напрямую (ENGINEERING §1, ARCHITECTURE §748).
  *
- * <p>Стриминга нет — ответ приходит целиком (Phase 1, {@code 01-02}). Запись пары
- * «{@code chat_memory} + {@code messages}» вне явной транзакции — {@code 01-03}.
+ * <p>Обработка {@code Flux<String>} идёт в реактивных потоках; JavaFX обновляется
+ * только через {@code Platform.runLater} — Application Thread не блокируется (FR-D-03).
+ * Запись пары «{@code chat_memory} + {@code messages}» вне явной транзакции — {@code 01-03}.
  * При сбое LLM сообщение показывается в UI и <b>не</b> ставится в очередь
  * (D-DIALOG-NO-QUEUE, I-22).
  */
@@ -37,6 +41,8 @@ public class ChatController {
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
+
+    private volatile Disposable activeSubscription;
 
     @PostConstruct
     void registerSendHandler() {
@@ -56,31 +62,82 @@ public class ChatController {
         chatView.setBusy(true);
 
         // Реплика пользователя пишется до вызова LLM: при сбое LLM она остаётся
-        // (I-22 / WF-1 §3.3). Ответ ассистента — после успешного ответа.
+        // (I-22 / WF-1 §3.3). Ответ ассистента — после успешного завершения стрима.
         messageService.append(sessionId, "user", text);
         sessionService.incrementMessageCount(sessionId);
 
-        executor.execute(() -> {
-            try {
-                String answer = dialogChatClient.prompt()
-                        .user(text)
-                        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
-                        .call()
-                        .content();
-                String reply = answer == null ? "" : answer;
-                messageService.append(sessionId, "assistant", reply);
-                sessionService.incrementMessageCount(sessionId);
-                javafx.application.Platform.runLater(() -> {
-                    chatView.appendAssistant(reply);
-                    chatView.setBusy(false);
-                });
-            } catch (Exception ex) {
-                log.error("Ошибка вызова LLM: {}", ex.getMessage(), ex);
-                javafx.application.Platform.runLater(() -> {
-                    chatView.showError(String.valueOf(ex.getMessage()));
-                    chatView.setBusy(false);
-                });
-            }
-        });
+        StringBuilder answer = new StringBuilder();
+        executor.execute(() -> startStream(sessionId, text, answer));
+    }
+
+    /**
+     * Запускает поток ответа ({@code stream().content()}) и оформляет подписку.
+     * Полный текст накапливается в {@code answer} реактивным потоком; реплика
+     * ассистента записывается ровно один раз — в терминальном callback.
+     */
+    private void startStream(String sessionId, String text, StringBuilder answer) {
+        log.info("Старт генерации ответа (sessionId={})", sessionId);
+        try {
+            Disposable subscription = dialogChatClient.prompt()
+                    .user(text)
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
+                    .stream()
+                    .content()
+                    .subscribe(
+                            chunk -> {
+                                answer.append(chunk);
+                                Platform.runLater(() -> chatView.appendAssistantChunk(chunk));
+                            },
+                            error -> {
+                                String partial = answer.toString();
+                                Platform.runLater(() -> onStreamError(error, partial, sessionId));
+                            },
+                            () -> {
+                                String full = answer.toString();
+                                Platform.runLater(() -> onStreamComplete(full, sessionId));
+                            });
+            activeSubscription = subscription;
+        } catch (Exception ex) {
+            log.error("Ошибка запуска стриминга LLM: {}", ex.getMessage(), ex);
+            Platform.runLater(() -> {
+                chatView.endAssistant();
+                chatView.showError(String.valueOf(ex.getMessage()));
+                chatView.setBusy(false);
+            });
+        }
+    }
+
+    private void onStreamComplete(String full, String sessionId) {
+        chatView.endAssistant();
+        if (!full.isEmpty()) {
+            messageService.append(sessionId, "assistant", full);
+            sessionService.incrementMessageCount(sessionId);
+        }
+        chatView.setBusy(false);
+        log.info("Генерация завершена (sessionId={}, длина={})", sessionId, full.length());
+    }
+
+    private void onStreamError(Throwable error, String partial, String sessionId) {
+        log.error("Ошибка стриминга LLM (sessionId={}): {}", sessionId, error.getMessage(), error);
+        if (!partial.isEmpty()) {
+            // WF-1 §3.3: при обрыве сохраняем частичный ответ.
+            messageService.append(sessionId, "assistant", partial);
+            sessionService.incrementMessageCount(sessionId);
+        }
+        chatView.endAssistant();
+        chatView.showError(String.valueOf(error.getMessage()));
+        chatView.setBusy(false);
+    }
+
+    /**
+     * Отменяет активную подписку при завершении приложения, чтобы оборвать поток к LLM.
+     */
+    @EventListener
+    public void onShutdown(ApplicationShutdownEvent event) {
+        Disposable subscription = activeSubscription;
+        if (subscription != null && !subscription.isDisposed()) {
+            subscription.dispose();
+            log.info("Активная подписка стриминга отменена при завершении приложения");
+        }
     }
 }
