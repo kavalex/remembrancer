@@ -357,3 +357,38 @@ ERROR в лог, в `pending_operations` не пишется (D-DIALOG-NO-QUEUE,
 - `spikes/` — временный каталог; удалён после шага в соответствии с критерием завершения (1.7 GB
   моделей/бинарников в git не коммитятся). На момент удаления в каждом каталоге был `RESULT.md` и
   логи; итоговые факты зафиксированы выше.
+
+## 01/01 — запись реплик через `MessageService` (UI не обращается к репозиториям)
+
+**Дата:** 2026-10-14T00:00:00+03:00
+**Тип:** deviated
+**Причина:** шаг `01-01` §6 предписывает `ChatController` инжектить `SessionService` **и
+`MessageRepository`** напрямую. Это противоречит инженерному правилу слоёв
+(`ENGINEERING.md §1`: `ui → services → storage`; запрет «`ui` обращается к `storage`
+напрямую») и `ARCHITECTURE.md` §748 («UI → Оркестратор: `ChatController` … UI не
+обращается к репозиториям напрямую»). Правило принудительно проверяется существующим
+`ArchitectureTest#uiDoesNotDependOnStorage` — прямой инжект репозитория в `ui` сломал бы
+`./gradlew build`.
+
+**Что изменено:**
+1. Добавлен `services/MessageService` — фасад над `storage.MessageRepository`
+   (`append(sessionId, role, content)` со временем `Instant.now()`, `findBySessionId`).
+2. `ui/ChatController` инжектит `SessionService` и **`MessageService`** (не репозиторий);
+   использует `sessionService.sessionId()` (возвращает `String`, тип `storage.SessionRow`
+   в `ui` не протекает).
+3. `SessionService`/`MessageService` (слой `services`) зависят от `storage` — направление
+   разрешено (`ENGINEERING §1`).
+
+**Замечания:**
+- `SessionRepository`/`MessageRepository` объявлены в `storage`, как в шаге и как уже
+  сделано для `ProcessingRepository` (в проекте порты репозиториев лежат в `storage`,
+  несмотря на рекомендацию `ENGINEERING §1` объявлять интерфейс в потребляющем слое;
+  менять существующую конвенцию в этом шаге не стал).
+- Логика «инкремент `message_count`» оставлена в `SessionService` (как в §3 шага);
+  `MessageService` только пишет/читает `messages`.
+
+**Альтернативы:** положить порты `SessionRepository`/`MessageRow` в `services` (расходится
+с существующим `ProcessingRepository`); дать `SessionService` метод записи сообщений
+(смешение ответственностей, но без нового класса). Отклонены.
+
+**Проверка:** `ArchitectureTest` зелёный; `SessionPersistenceIT` покрывает критерии 1–5.

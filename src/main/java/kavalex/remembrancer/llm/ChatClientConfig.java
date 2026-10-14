@@ -3,6 +3,8 @@ package kavalex.remembrancer.llm;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,7 +21,9 @@ import java.nio.file.Path;
  * <p>Автоконфигурация {@code ChatClient} отключена ({@code spring.ai.chat.client.enabled=false}),
  * так как приложению нужны отдельные клиенты на задачу. На этом шаге создаётся
  * единственный бин {@code dialogChatClient} без {@code @Tool}; наборы инструментов
- * добавляются по фазам.
+ * добавляются по фазам. Контекст диалога подключается через
+ * {@link MessageChatMemoryAdvisor} (шаг 01-01, D-B3): {@code conversationId = session_id}
+ * передаётся при вызове (см. {@code ChatController}).
  */
 @Slf4j
 @Configuration
@@ -30,9 +34,12 @@ public class ChatClientConfig {
 
     @Bean
     @DependsOn("promptInitializer")
-    public ChatClient dialogChatClient(ChatModel chatModel, WorkspaceInitializer workspaceInitializer) {
+    public ChatClient dialogChatClient(ChatModel chatModel,
+                                       WorkspaceInitializer workspaceInitializer,
+                                       ChatMemory chatMemory) {
         return ChatClient.builder(chatModel)
                 .defaultSystem(buildSystemPrompt(workspaceInitializer))
+                .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
                 .build();
     }
 
