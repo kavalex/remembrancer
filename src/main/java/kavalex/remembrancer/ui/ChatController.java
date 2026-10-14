@@ -2,7 +2,9 @@ package kavalex.remembrancer.ui;
 
 import jakarta.annotation.PostConstruct;
 import javafx.application.Platform;
+import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.RawPersistService;
+import kavalex.remembrancer.services.SessionEndService;
 import kavalex.remembrancer.services.SessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,13 +19,15 @@ import reactor.core.Disposable;
 import java.time.Instant;
 
 /**
- * Логика чат-формы (шаги 00-07, 01-01, 01-02): обрабатывает отправку сообщения,
+ * Логика чат-формы (шаги 00-07, 01-01, 01-02, 01-04): обрабатывает отправку сообщения,
  * ведёт сессию и сохраняет реплики, стримит ответ LLM в UI через
- * {@link Platform#runLater(Runnable)}.
+ * {@link Platform#runLater(Runnable)}, завершает сессию по кнопке, {@code /end},
+ * таймауту и при закрытии окна.
  *
  * <p>Контекст диалога — {@code chat_memory} под {@code conversationId = session_id}
- * (D-B3); сырые реплики — транзакционно через {@link RawPersistService} (шаг 01-03).
- * UI не обращается к хранилищу напрямую (ENGINEERING §1, ARCHITECTURE §748).
+ * (D-B3); сырые реплики — транзакционно через {@link RawPersistService} (шаг 01-03);
+ * закрытие сессии — через {@link SessionEndService} (шаг 01-04). UI не обращается к
+ * хранилищу напрямую (ENGINEERING §1, ARCHITECTURE §748).
  *
  * <p>Обработка {@code Flux<String>} идёт в реактивных потоках; JavaFX обновляется
  * только через {@code Platform.runLater} — Application Thread не блокируется (FR-D-03).
@@ -35,10 +39,15 @@ import java.time.Instant;
 @RequiredArgsConstructor
 public class ChatController {
 
+    /** Примитивная команда завершения сессии (полноценный {@code CommandHandler} — шаг 03-08). */
+    private static final String END_COMMAND = "/end";
+
     private final ChatClient dialogChatClient;
     private final ChatView chatView;
     private final SessionService sessionService;
     private final RawPersistService rawPersistService;
+    private final SessionEndService sessionEndService;
+    private final I18n i18n;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -48,6 +57,7 @@ public class ChatController {
     @PostConstruct
     void registerSendHandler() {
         chatView.onSend(this::send);
+        chatView.onEndSession(() -> requestSessionEnd("user_command"));
     }
 
     private void send() {
@@ -56,7 +66,15 @@ public class ChatController {
             return;
         }
 
+        // Примитив /end (шаг 01-04): не уходит в LLM, закрывает сессию.
+        if (END_COMMAND.equals(text)) {
+            chatView.clearError();
+            requestSessionEnd("user_command");
+            return;
+        }
+
         String sessionId = sessionService.sessionId();
+        sessionService.touch();
 
         chatView.clearError();
         chatView.appendUser(text);
@@ -149,7 +167,34 @@ public class ChatController {
     }
 
     /**
-     * Отменяет активную подписку при завершении приложения, чтобы оборвать поток к LLM.
+     * Запускает завершение сессии в фоновом потоке {@code chat-llm-} (не в JavaFX Thread,
+     * шаг 01-04, WF-2 §4.2). Результат отражается в UI через {@code Platform.runLater}.
+     */
+    private void requestSessionEnd(String endReason) {
+        chatView.setBusy(true);
+        executor.execute(() -> {
+            try {
+                sessionEndService.endSession(endReason);
+                Platform.runLater(() -> {
+                    chatView.endAssistant();
+                    chatView.setBusy(false);
+                    chatView.showInfo(i18n.get("session.end.done"));
+                });
+            } catch (RuntimeException ex) {
+                log.error("Не удалось завершить сессию (endReason={}): {}", endReason, ex.getMessage(), ex);
+                Platform.runLater(() -> {
+                    chatView.endAssistant();
+                    chatView.setBusy(false);
+                    chatView.showSessionError(i18n.get("session.end.error"));
+                });
+            }
+        });
+    }
+
+    /**
+     * Отменяет активную подписку и завершает сессию при закрытии приложения
+     * (шаг 01-04, WF-2 §4.1, {@code end_reason = shutdown}). Если процесс будет убит —
+     * сессия закроется как {@code crash} при следующем старте (FR-RP-05).
      */
     @EventListener
     public void onShutdown(ApplicationShutdownEvent event) {
@@ -157,6 +202,11 @@ public class ChatController {
         if (subscription != null && !subscription.isDisposed()) {
             subscription.dispose();
             log.info("Активная подписка стриминга отменена при завершении приложения");
+        }
+        try {
+            sessionEndService.endSession("shutdown");
+        } catch (RuntimeException ex) {
+            log.error("Не удалось завершить сессию при shutdown: {}", ex.getMessage(), ex);
         }
     }
 }

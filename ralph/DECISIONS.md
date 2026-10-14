@@ -444,3 +444,65 @@ ERROR в лог, в `pending_operations` не пишется (D-DIALOG-NO-QUEUE,
 
 **Проверка:** `RawPersistServiceIT` (2 теста: транзакционная пара + откат обеих операций при
 сбое инкремента); `SessionPersistenceIT` обновлён на `RawPersistService`; `ArchitectureTest` зелёный.
+
+## 01/04 — сигнатура `SessionArchiveService.archive(...)` и таймаут неактивности
+
+**Дата:** 2026-10-14T10:40:00+03:00
+**Тип:** deviated
+**Причина:** три уточнения к шагу `01-04`.
+
+**1. `archive(SessionRow, String)` → `archive(SessionRow, List<MessageRow>, String, Instant)`.
+** Шаг §3 задаёт контракт `String archive(SessionRow session, String endReason)`, читающий
+`messages` внутри. Такой контракт требует от вызывающего (`SessionEndService`) повторного
+чтения `messages`, чтобы (а) решить, вызывать ли архивацию вообще (D-SESSION-WITHOUT-MESSAGES),
+и (б) заполнить `message_count` фактическим числом реплик (§2). Реплики читаются **один раз**
+в `SessionEndService` и передаются в архив; `endedAt` передаётся, чтобы `metadata.json.ended_at`
+точно совпал с `sessions.ended_at` (одно значение `now()` на завершение). Содержимое и путь
+ZIP не изменились (DATA_MODEL §4).
+
+**2. Таймаут неактивности — существующее `remembrancer.session.timeout-minutes`, а не новое
+`remembrancer.session.idle-timeout`.** Шаг §5.г предлагает добавить `remembrancer.session.idle-timeout`
+(PT1H), но namespace уже содержит `remembrancer.session.timeout-minutes: 60` (шаг 00-06,
+`RemembrancerProperties.Session.timeoutMinutes`). Добавление второго свойства с тем же смыслом
+дублировало бы конфигурацию; переиспользовано существующее (по умолчанию 60 мин = 1 ч).
+
+**3. Закрытие при shutdown — синхронный вызов `endSession("shutdown")` из слушателя
+`ApplicationShutdownEvent`** (в `ChatController`, сразу после `dispose()` активной подписки).
+Если процесс убит до срабатывания (kill -9), сессия закрывается как `crash` при следующем
+старте (FR-RP-05) — оба варианта валидны (I-2). GUI-путь не покрыт автотестом (нет headless-JavaFX),
+механизм проверен `SessionEndServiceIT` на уровне `SessionEndService`.
+
+**Что изменено:**
+1. `storage/SessionRepository` + `JdbcSessionRepository`: метод `closeSession(sessionId, endedAt,
+   endReason, archivePath, messageCount)` — `UPDATE ... WHERE session_id=? AND ended_at IS NULL`
+   (однократность, FR-RP-04).
+2. Новый `services/SessionArchiveService` — сборка ZIP (`.zip.tmp` → `ATOMIC_MOVE`), формат
+   `messages.json`/`metadata.json` по DATA_MODEL §4.
+3. Новый `services/SessionEndService` — оркестратор (`processing=archive` → ZIP → `closeSession`
+   под `ConcurrencyGuard`+`TransactionTemplate` → `clearHistory` → `processing.clear()`),
+   `recoverCrashedSession()` для crash-сценария, периодический монитор таймаута.
+4. `services/SessionService`: `clearHistory(sessionId)`, `touch()`/`lastActivityAt()`,
+   `resetAfterSessionEnd()` (сброс кэша, чтобы после завершения следующий `sessionId()` создал
+   новую сессию).
+5. `config/ExecutorConfig`: демонический бин `sessionTimeoutScheduler`.
+6. `ui/ChatView`: кнопка `endSessionButton` + `onEndSession(...)`, `showInfo`/`showSessionError`,
+   `setBusy` отключает кнопку; `ui/ChatController`: `/end`, кнопка, `touch()`, shutdown-hook.
+7. `config/StartupInitializer`: вызов `sessionEndService.recoverCrashedSession()` после Flyway и
+   `clearStaleProcessing()`.
+8. i18n `session.end.button`/`.done`/`.error` в ru/en/base.
+
+**Проверка:** `SessionEndServiceIT` (5 тестов: архивация+закрытие, повторный триггер no-op без
+перезаписи, пустая сессия без архива, crash-recovery, сбой архивации оставляет сессию активной
+и `processing` активным). `./gradlew build` — SUCCESS (21 тест).
+
+## 01/04 — shutdown-сценарий закрывается синхронно в слушателе события
+
+**Дата:** 2026-10-14T10:41:00+03:00
+**Тип:** clarification
+**Причина:** критерий 9 шага `01-04` допускает: «сессия закрыта с `end_reason='shutdown'`
+(или корректно закрыта при следующем старте как `crash` — допустимо, фиксируется в
+`ralph/DECISIONS.md`)». GUI-shutdown нельзя проверить headless.
+**Решение:** `ApplicationShutdownEvent` (публикуется `MainWindow` при закрытии окна) обрабатывается
+синхронно в `ChatController.onShutdown`: сначала `dispose()` активной подписки, затем
+`SessionEndService.endSession("shutdown")`. Тест на уровне `SessionEndService.endSession("shutdown")`
+не отличался бы от `"user_command"` (та же ветка), поэтому отдельный автотест не добавлен.

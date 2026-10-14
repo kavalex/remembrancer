@@ -36,6 +36,13 @@ public class SessionService {
 
     private volatile String currentSessionId;
 
+    /**
+     * Момент последней активности диалога (шаг 01-04, WF-2 §4.1): обновляется
+     * {@link #touch()} при каждой отправленной реплике. Используется монитором
+     * таймаута неактивности ({@code remembrancer.session.timeout-minutes}).
+     */
+    private volatile Instant lastActivityAt = Instant.now();
+
     public SessionService(
             SessionRepository sessionRepository,
             ChatMemory chatMemory,
@@ -92,9 +99,42 @@ public class SessionService {
      * ({@code 01-04}) и {@code /new} ({@code 03-08}).
      */
     public void clearHistory() {
-        String id = sessionId();
-        chatMemory.clear(id);
-        log.info("История chat_memory очищена (conversationId={})", id);
+        clearHistory(sessionId());
+    }
+
+    /**
+     * Очищает контекст модели для указанного {@code conversationId} (шаг 01-04, D-B2).
+     * Не создаёт новую сессию. {@code messages} не трогает (ARCHITECTURE §17).
+     */
+    public void clearHistory(String sessionId) {
+        chatMemory.clear(sessionId);
+        log.info("История chat_memory очищена (conversationId={})", sessionId);
+    }
+
+    /**
+     * Отмечает активность диалога (шаг 01-04): вызывается при отправке реплики,
+     * сбрасывает таймер неактивности (WF-2 §4.1).
+     */
+    public void touch() {
+        lastActivityAt = Instant.now();
+    }
+
+    /**
+     * Момент последней активности диалога и его {@code conversationId} — для монитора
+     * таймаута неактивности (шаг 01-04).
+     */
+    public Instant lastActivityAt() {
+        return lastActivityAt;
+    }
+
+    /**
+     * Сбрасывает кэш активной сессии после её завершения (шаг 01-04): следующий
+     * {@link #sessionId()} создаст новую сессию. Источник истины — таблица
+     * {@code sessions}, кэш лишь ускоряет доступ.
+     */
+    public void resetAfterSessionEnd() {
+        currentSessionId = null;
+        lastActivityAt = Instant.now();
     }
 
     private SessionRow createActiveSession() {

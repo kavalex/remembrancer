@@ -1,5 +1,6 @@
 package kavalex.remembrancer.config;
 
+import kavalex.remembrancer.services.SessionEndService;
 import kavalex.remembrancer.storage.FlywayRunner;
 import kavalex.remembrancer.storage.ProcessingRepository;
 import lombok.RequiredArgsConstructor;
@@ -12,7 +13,10 @@ import org.springframework.stereotype.Component;
  * Оркестрация стартовой инициализации (ENGINEERING §3.4).
  *
  * <p>Выполняется один раз после подъёма контекста, до открытия главного окна:
- * применяет Flyway-миграции и затем очищает висящую запись {@code processing}.
+ * применяет Flyway-миграции, очищает висящую запись {@code processing} и закрывает
+ * сессию, оставшуюся активной с прошлого запуска, как {@code crash} (шаг 01-04,
+ * FR-RP-05, WF-2 §4.5). Crash-recovery вызывается до первого {@code getOrCreateActive()},
+ * иначе диалог продолжился бы в «мёртвой» сессии.
  * Создание workspace и дефолтных промптов остаётся в {@code @PostConstruct}
  * соответствующих компонентов — это предусловия для {@code DataSource} и
  * {@code ChatClient}, которые должны быть готовы до появления их бинов.
@@ -24,10 +28,12 @@ public class StartupInitializer implements ApplicationRunner {
 
     private final FlywayRunner flywayRunner;
     private final ProcessingRepository processingRepository;
+    private final SessionEndService sessionEndService;
 
     @Override
     public void run(ApplicationArguments args) {
         flywayRunner.migrate();
         processingRepository.clearStaleProcessing();
+        sessionEndService.recoverCrashedSession();
     }
 }

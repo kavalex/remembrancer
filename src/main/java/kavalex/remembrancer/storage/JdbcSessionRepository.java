@@ -69,6 +69,15 @@ public class JdbcSessionRepository implements SessionRepository {
                 sessionId);
     }
 
+    @Override
+    public void closeSession(String sessionId, Instant endedAt, String endReason,
+                             String archivePath, int messageCount) {
+        jdbcTemplate.update(
+                "UPDATE sessions SET ended_at = ?, end_reason = ?, archive_path = ?, message_count = ? "
+                        + "WHERE session_id = ? AND ended_at IS NULL",
+                toText(endedAt), endReason, archivePath, messageCount, sessionId);
+    }
+
     private Optional<SessionRow> queryOne(String sql, Object... args) {
         List<SessionRow> rows = jdbcTemplate.query(sql, MAPPER, args);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));

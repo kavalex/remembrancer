@@ -1,5 +1,6 @@
 package kavalex.remembrancer.storage;
 
+import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -32,4 +33,19 @@ public interface SessionRepository {
      * Инкрементирует {@code message_count} после записи реплики.
      */
     void incrementMessageCount(String sessionId);
+
+    /**
+     * Закрывает активную сессию (шаг 01-04, WF-2 §4.2, I-1, I-2).
+     *
+     * <p>{@code UPDATE ... WHERE session_id = ? AND ended_at IS NULL} — однократное
+     * закрытие (иммутабельность архива, FR-RP-04): повторный вызов для уже закрытой
+     * сессии изменяет 0 строк (no-op).
+     *
+     * @param endedAt      момент завершения (ISO-8601 UTC)
+     * @param endReason    {@code user_command|timeout|crash|shutdown}
+     * @param archivePath  относительный путь к ZIP или {@code null} (сессия без реплик)
+     * @param messageCount фактическое число реплик из {@code messages}
+     */
+    void closeSession(String sessionId, Instant endedAt, String endReason,
+                      String archivePath, int messageCount);
 }

@@ -25,13 +25,18 @@ public class ChatView {
 
     private final I18n i18n;
 
+    private static final String ERROR_STYLE = "-fx-text-fill: #b00020;";
+    private static final String INFO_STYLE = "-fx-text-fill: #2e7d32;";
+
     private Runnable sendAction;
+    private Runnable endSessionAction;
     private boolean built;
     private boolean assistantLineStarted;
 
     private TextArea historyArea;
     private TextField inputField;
     private Button sendButton;
+    private Button endSessionButton;
     private Label errorLabel;
     private BorderPane root;
 
@@ -46,6 +51,16 @@ public class ChatView {
         this.sendAction = action;
         if (built) {
             wireSend();
+        }
+    }
+
+    /**
+     * Регистрирует действие завершения сессии (кнопка «Завершить сессию», шаг 01-04).
+     */
+    public void onEndSession(Runnable action) {
+        this.endSessionAction = action;
+        if (built) {
+            wireEndSession();
         }
     }
 
@@ -107,7 +122,27 @@ public class ChatView {
 
     public void showError(String text) {
         ensureBuilt();
+        errorLabel.setStyle(ERROR_STYLE);
         errorLabel.setText(i18n.get("chat.error.llm") + ": " + text);
+    }
+
+    /**
+     * Информационное сообщение (зелёное) без префикса ошибки — например, «сессия
+     * завершена» (шаг 01-04).
+     */
+    public void showInfo(String text) {
+        ensureBuilt();
+        errorLabel.setStyle(INFO_STYLE);
+        errorLabel.setText(text);
+    }
+
+    /**
+     * Ошибка завершения сессии (шаг 01-04): красная строка без префикса {@code chat.error.llm}.
+     */
+    public void showSessionError(String text) {
+        ensureBuilt();
+        errorLabel.setStyle(ERROR_STYLE);
+        errorLabel.setText(text);
     }
 
     public void clearError() {
@@ -119,11 +154,16 @@ public class ChatView {
         ensureBuilt();
         sendButton.setDisable(busy);
         inputField.setDisable(busy);
+        endSessionButton.setDisable(busy);
     }
 
     private void wireSend() {
         sendButton.setOnAction(e -> sendAction.run());
         inputField.setOnAction(e -> sendAction.run());
+    }
+
+    private void wireEndSession() {
+        endSessionButton.setOnAction(e -> endSessionAction.run());
     }
 
     private void ensureBuilt() {
@@ -141,11 +181,12 @@ public class ChatView {
         sendButton = new Button(i18n.get("chat.send"));
         sendButton.setDefaultButton(true);
 
+        endSessionButton = new Button(i18n.get("session.end.button"));
+
         errorLabel = new Label();
         errorLabel.setWrapText(true);
-        errorLabel.setStyle("-fx-text-fill: #b00020;");
 
-        HBox inputRow = new HBox(8, inputField, sendButton);
+        HBox inputRow = new HBox(8, inputField, sendButton, endSessionButton);
         HBox.setHgrow(inputField, Priority.ALWAYS);
 
         VBox bottom = new VBox(4, inputRow, errorLabel);
@@ -159,6 +200,9 @@ public class ChatView {
         built = true;
         if (sendAction != null) {
             wireSend();
+        }
+        if (endSessionAction != null) {
+            wireEndSession();
         }
     }
 }

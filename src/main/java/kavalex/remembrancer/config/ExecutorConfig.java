@@ -4,6 +4,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+
 /**
  * Именованные пулы потоков приложения (ENGINEERING §3.5).
  *
@@ -11,6 +14,9 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
  * вызовы LLM из чат-формы. Оба однопоточные и демонические: фоновые задачи не должны
  * удерживать JVM. Закрываются Spring автоматически при остановке контекста — ручной
  * {@code @PreDestroy} не требуется.
+ *
+ * <p>{@code sessionTimeoutScheduler} — демонический планировщик монитора таймаута
+ * неактивности сессии (шаг 01-04, WF-2 §4.1).
  */
 @Configuration
 public class ExecutorConfig {
@@ -23,6 +29,15 @@ public class ExecutorConfig {
     @Bean("chatExecutor")
     public ThreadPoolTaskExecutor chatExecutor() {
         return singleThreadExecutor("chat-llm-");
+    }
+
+    @Bean("sessionTimeoutScheduler")
+    public ScheduledExecutorService sessionTimeoutScheduler() {
+        return Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "session-timeout-");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     private ThreadPoolTaskExecutor singleThreadExecutor(String threadNamePrefix) {
