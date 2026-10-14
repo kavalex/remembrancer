@@ -44,6 +44,7 @@ public class ChatController {
 
     private final ChatClient dialogChatClient;
     private final ChatView chatView;
+    private final StatusBar statusBar;
     private final SessionService sessionService;
     private final RawPersistService rawPersistService;
     private final SessionEndService sessionEndService;
@@ -130,6 +131,7 @@ public class ChatController {
             Platform.runLater(() -> {
                 chatView.endAssistant();
                 chatView.showError(String.valueOf(ex.getMessage()));
+                statusBar.setLlmError(ex.getMessage());
                 chatView.setBusy(false);
             });
         }
@@ -146,6 +148,7 @@ public class ChatController {
                 chatView.showError(String.valueOf(ex.getMessage()));
             }
         }
+        statusBar.setLlmOk();
         chatView.setBusy(false);
         log.info("Генерация завершена (sessionId={}, длина={})", sessionId, full.length());
     }
@@ -163,6 +166,7 @@ public class ChatController {
         }
         chatView.endAssistant();
         chatView.showError(String.valueOf(error.getMessage()));
+        statusBar.setLlmError(error.getMessage());
         chatView.setBusy(false);
     }
 
