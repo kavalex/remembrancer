@@ -1,6 +1,7 @@
 package kavalex.remembrancer;
 
 import kavalex.remembrancer.services.MessageService;
+import kavalex.remembrancer.services.RawPersistService;
 import kavalex.remembrancer.services.SessionService;
 import kavalex.remembrancer.storage.MessageRow;
 import kavalex.remembrancer.storage.SessionRepository;
@@ -15,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
+import java.time.Instant;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,6 +40,9 @@ class SessionPersistenceIT {
 
     @Autowired
     private MessageService messageService;
+
+    @Autowired
+    private RawPersistService rawPersistService;
 
     @Autowired
     private SessionRepository sessionRepository;
@@ -93,10 +98,8 @@ class SessionPersistenceIT {
         chatMemory.add(id, List.of(
                 new UserMessage("Меня зовут Алекс"),
                 new AssistantMessage("Привет, Алекс!")));
-        messageService.append(id, "user", "Меня зовут Алекс");
-        messageService.append(id, "assistant", "Привет, Алекс!");
-        sessionService.incrementMessageCount(id);
-        sessionService.incrementMessageCount(id);
+        rawPersistService.persistUser(id, "Меня зовут Алекс", Instant.now());
+        rawPersistService.persistAssistant(id, "Привет, Алекс!", Instant.now());
 
         List<MessageRow> rows = messageService.findBySessionId(id);
         assertEquals(2, rows.size());
@@ -119,7 +122,7 @@ class SessionPersistenceIT {
     void clearHistoryDropsChatMemoryButKeepsMessages() {
         String id = sessionService.getOrCreateActive().sessionId();
         chatMemory.add(id, List.of(new UserMessage("привет")));
-        messageService.append(id, "user", "привет");
+        rawPersistService.persistUser(id, "привет", Instant.now());
 
         sessionService.clearHistory();
 

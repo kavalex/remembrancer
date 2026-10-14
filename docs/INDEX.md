@@ -71,7 +71,7 @@
 |---|---|---|---|---|
 | ✅ 01-01 | `step-01-chat-history.md` | История в `chat_memory` (только реплики, I-15) и `messages`. `conversationId = session_id`. Очистка при `/end` и `/new` | средняя | обязательный |
 | ✅ 01-02 | `step-02-streaming.md` | Стриминг ответов через `Platform.runLater` | средняя | обязательный |
-| ⬜ 01-03 | `step-03-raw-persist.md` | Запись реплик в `messages` транзакционно — **без `.jsonl.tmp`** (D-NO-TMP). **Сбой LLM → ERROR, без очереди** (D-DIALOG-NO-QUEUE, I-22) | низкая | обязательный |
+| ✅ 01-03 | `step-03-raw-persist.md` | Запись реплик в `messages` транзакционно — **без `.jsonl.tmp`** (D-NO-TMP). **Сбой LLM → ERROR, без очереди** (D-DIALOG-NO-QUEUE, I-22) | низкая | обязательный |
 | ⬜ 01-04 | `step-04-end-session.md` | Завершение сессии: чтение `messages` → ZIP; crash-сценарий по `sessions.ended_at IS NULL`; сессия без реплик (D-SESSION-WITHOUT-MESSAGES). **Активная сессия — nullable `end_reason`** (D-SESSION-ACTIVE-NULLABLE, I-1, I-2) | средняя | обязательный |
 | ⬜ 01-05 | `step-05-status-bar.md` | Статус-бар с состоянием LLM | низкая | обязательный |
 

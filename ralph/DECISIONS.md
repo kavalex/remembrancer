@@ -414,3 +414,33 @@ ERROR в лог, в `pending_operations` не пишется (D-DIALOG-NO-QUEUE,
 
 **Проверка:** временный живой тест `Step0102CriteriaTest` (удалён): 21 чанк, полный текст
 (33 символа) совпал с `chat_memory` (`USER`+`ASSISTANT`, I-15). `./gradlew build` — SUCCESS.
+
+## 01/03 — трактовка критерия 1 (`SessionService` в `ChatController`)
+
+**Дата:** 2026-10-14T01:00:00+03:00
+**Тип:** clarification
+**Причина:** критерий 1 шага `01-03` гласит «`MessageRepository`/`SessionService` не вызываются
+из `ChatController` напрямую», однако §4 того же шага предписывает `ChatController` вызывать
+`rawPersistService.persistUser(sessionId, …)` — т.е. `ChatController` обязан знать `sessionId`,
+единственный источник которого — `SessionService.sessionId()` (он же задаёт `conversationId`
+для `MessageChatMemoryAdvisor`, D-B3).
+
+**Решение:** запись (`MessageRepository.append` + инкремент `message_count`) полностью вынесена
+из `ChatController` в `RawPersistService`; `MessageService` стал read-only. `ChatController`
+обращается к `SessionService` исключительно за идентичностью сессии (`sessionId()`), что
+необходимо для советника памяти и не является операцией записи. Критерий 1 трактуется как
+запрет прямых **записей** (`append`/`incrementMessageCount`) из `ChatController`, а не как
+запрет получения идентификатора сессии.
+
+**Что изменено:**
+1. Новый `services/RawPersistService` (единственная точка записи реплик): `persistUser`/
+   `persistAssistant(sessionId, content, ts)` под `ConcurrencyGuard.withWriteLock` + транзакцией
+   `TransactionTemplate` (writer-pool, `@Primary`). `TransactionTemplate`/`PlatformTransactionManager`
+   предоставлены Spring Boot (verify, don't recreate — явные бины не создавались).
+2. `services/MessageService` — read-only (метод `append` удалён).
+3. `ui/ChatController` — вместо `messageService.append` + `sessionService.incrementMessageCount`
+   вызывает `rawPersistService.persistUser/persistAssistant`; ошибка записи → `showError` +
+   `setBusy(false)` (WF-1 §3.3).
+
+**Проверка:** `RawPersistServiceIT` (2 теста: транзакционная пара + откат обеих операций при
+сбое инкремента); `SessionPersistenceIT` обновлён на `RawPersistService`; `ArchitectureTest` зелёный.

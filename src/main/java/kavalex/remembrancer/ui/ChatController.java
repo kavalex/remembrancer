@@ -2,7 +2,7 @@ package kavalex.remembrancer.ui;
 
 import jakarta.annotation.PostConstruct;
 import javafx.application.Platform;
-import kavalex.remembrancer.services.MessageService;
+import kavalex.remembrancer.services.RawPersistService;
 import kavalex.remembrancer.services.SessionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,18 +14,19 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 
+import java.time.Instant;
+
 /**
  * Логика чат-формы (шаги 00-07, 01-01, 01-02): обрабатывает отправку сообщения,
  * ведёт сессию и сохраняет реплики, стримит ответ LLM в UI через
  * {@link Platform#runLater(Runnable)}.
  *
  * <p>Контекст диалога — {@code chat_memory} под {@code conversationId = session_id}
- * (D-B3); сырые реплики — в {@code messages} через {@link MessageService}. UI не
- * обращается к хранилищу напрямую (ENGINEERING §1, ARCHITECTURE §748).
+ * (D-B3); сырые реплики — транзакционно через {@link RawPersistService} (шаг 01-03).
+ * UI не обращается к хранилищу напрямую (ENGINEERING §1, ARCHITECTURE §748).
  *
  * <p>Обработка {@code Flux<String>} идёт в реактивных потоках; JavaFX обновляется
  * только через {@code Platform.runLater} — Application Thread не блокируется (FR-D-03).
- * Запись пары «{@code chat_memory} + {@code messages}» вне явной транзакции — {@code 01-03}.
  * При сбое LLM сообщение показывается в UI и <b>не</b> ставится в очередь
  * (D-DIALOG-NO-QUEUE, I-22).
  */
@@ -37,7 +38,7 @@ public class ChatController {
     private final ChatClient dialogChatClient;
     private final ChatView chatView;
     private final SessionService sessionService;
-    private final MessageService messageService;
+    private final RawPersistService rawPersistService;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -61,10 +62,19 @@ public class ChatController {
         chatView.appendUser(text);
         chatView.setBusy(true);
 
-        // Реплика пользователя пишется до вызова LLM: при сбое LLM она остаётся
-        // (I-22 / WF-1 §3.3). Ответ ассистента — после успешного завершения стрима.
-        messageService.append(sessionId, "user", text);
-        sessionService.incrementMessageCount(sessionId);
+        try {
+            // Реплика пользователя пишется до вызова LLM: при сбое LLM она остаётся
+            // (I-22 / WF-1 §3.3). Ответ ассистента — после успешного завершения стрима.
+            // Обе записи транзакционны и инкрементируют message_count (RawPersistService,
+            // шаг 01-03). Ошибка записи → ERROR в UI, без очереди (WF-1 §3.3, D-FAIL-FAST).
+            rawPersistService.persistUser(sessionId, text, Instant.now());
+        } catch (RuntimeException ex) {
+            log.error("Не удалось сохранить реплику пользователя (sessionId={}): {}",
+                    sessionId, ex.getMessage(), ex);
+            chatView.showError(String.valueOf(ex.getMessage()));
+            chatView.setBusy(false);
+            return;
+        }
 
         StringBuilder answer = new StringBuilder();
         executor.execute(() -> startStream(sessionId, text, answer));
@@ -110,8 +120,13 @@ public class ChatController {
     private void onStreamComplete(String full, String sessionId) {
         chatView.endAssistant();
         if (!full.isEmpty()) {
-            messageService.append(sessionId, "assistant", full);
-            sessionService.incrementMessageCount(sessionId);
+            try {
+                rawPersistService.persistAssistant(sessionId, full, Instant.now());
+            } catch (RuntimeException ex) {
+                log.error("Не удалось сохранить ответ ассистента (sessionId={}): {}",
+                        sessionId, ex.getMessage(), ex);
+                chatView.showError(String.valueOf(ex.getMessage()));
+            }
         }
         chatView.setBusy(false);
         log.info("Генерация завершена (sessionId={}, длина={})", sessionId, full.length());
@@ -120,9 +135,13 @@ public class ChatController {
     private void onStreamError(Throwable error, String partial, String sessionId) {
         log.error("Ошибка стриминга LLM (sessionId={}): {}", sessionId, error.getMessage(), error);
         if (!partial.isEmpty()) {
-            // WF-1 §3.3: при обрыве сохраняем частичный ответ.
-            messageService.append(sessionId, "assistant", partial);
-            sessionService.incrementMessageCount(sessionId);
+            try {
+                // WF-1 §3.3: при обрыве сохраняем частичный ответ.
+                rawPersistService.persistAssistant(sessionId, partial, Instant.now());
+            } catch (RuntimeException ex) {
+                log.error("Не удалось сохранить частичный ответ (sessionId={}): {}",
+                        sessionId, ex.getMessage(), ex);
+            }
         }
         chatView.endAssistant();
         chatView.showError(String.valueOf(error.getMessage()));
