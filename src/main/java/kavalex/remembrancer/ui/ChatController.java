@@ -61,7 +61,7 @@ public class ChatController {
         chatView.onEndSession(() -> requestSessionEnd("user_command"));
     }
 
-    private void send() {
+    void send() {
         String text = chatView.consumeInput();
         if (text.isEmpty()) {
             return;
@@ -74,7 +74,7 @@ public class ChatController {
             return;
         }
 
-        String sessionId = sessionService.sessionId();
+        String sessionId = sessionService.getOrCreateActiveAtomicId();
         sessionService.touch();
 
         chatView.clearError();
@@ -95,7 +95,7 @@ public class ChatController {
             return;
         }
 
-        StringBuilder answer = new StringBuilder();
+        StringBuffer answer = new StringBuffer();
         executor.execute(() -> startStream(sessionId, text, answer));
     }
 
@@ -104,7 +104,7 @@ public class ChatController {
      * Полный текст накапливается в {@code answer} реактивным потоком; реплика
      * ассистента записывается ровно один раз — в терминальном callback.
      */
-    private void startStream(String sessionId, String text, StringBuilder answer) {
+    private void startStream(String sessionId, String text, StringBuffer answer) {
         log.info("Старт генерации ответа (sessionId={})", sessionId);
         try {
             Disposable subscription = dialogChatClient.prompt()

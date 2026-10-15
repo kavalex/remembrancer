@@ -4,7 +4,6 @@ import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import kavalex.remembrancer.web.OllamaTags;
 import kavalex.remembrancer.web.OllamaTagsClient;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -31,7 +30,6 @@ import java.util.function.Consumer;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class StartupChecker {
 
     public static final String WORKSPACE = "workspace";
@@ -47,12 +45,23 @@ public class StartupChecker {
     private final WorkspaceInitializer workspaceInitializer;
     private final RemembrancerProperties properties;
     private final OllamaTagsClient ollamaTagsClient;
-
-    @Value("${spring.ai.ollama.base-url:http://localhost:11434}")
     private final String baseUrl;
-
-    @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}")
     private final String model;
+
+    public StartupChecker(
+            DataSource dataSource,
+            WorkspaceInitializer workspaceInitializer,
+            RemembrancerProperties properties,
+            OllamaTagsClient ollamaTagsClient,
+            @Value("${spring.ai.ollama.base-url:http://localhost:11434}") String baseUrl,
+            @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String model) {
+        this.dataSource = dataSource;
+        this.workspaceInitializer = workspaceInitializer;
+        this.properties = properties;
+        this.ollamaTagsClient = ollamaTagsClient;
+        this.baseUrl = baseUrl;
+        this.model = model;
+    }
 
     /**
      * Выполняет все базовые проверки без промежуточного оповещения.

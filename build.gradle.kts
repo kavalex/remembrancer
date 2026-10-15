@@ -111,6 +111,7 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
 
 // =========================================================================
 // AOT Cache (optional, JDK 24+). Run: ./gradlew buildAotCache
+// Phase 0 — AOT cache includes future dependencies (Phase 3, 5, 7, 9, 17, 18)
 // =========================================================================
 
 val aotCacheDir = layout.buildDirectory.dir("aot")

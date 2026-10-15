@@ -9,6 +9,7 @@ spring:
       # Пул соединений управляется вручную (Writer/Read, шаг 00-05).
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
   datasource:
+    # Phase 12 — migrations
     url: jdbc:sqlite:${user.home}/.remembrancer/remembrancer.db
     driver-class-name: org.sqlite.JDBC
   sql:

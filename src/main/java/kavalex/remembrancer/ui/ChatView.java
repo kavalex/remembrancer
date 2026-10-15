@@ -88,6 +88,9 @@ public class ChatView {
         historyArea.appendText(i18n.get("chat.user.prefix") + " " + text + "\n");
     }
 
+    /**
+     * Used by Phase 2 — on-demand summarization.
+     */
     public void appendAssistant(String text) {
         ensureBuilt();
         historyArea.appendText(i18n.get("chat.assistant.prefix") + " " + text + "\n");

@@ -34,6 +34,8 @@ public class SessionService {
     private final ChatMemory chatMemory;
     private final String dialogModel;
 
+    private final Object sessionLock = new Object();
+
     private volatile String currentSessionId;
 
     /**
@@ -69,6 +71,21 @@ public class SessionService {
         return created;
     }
 
+    public SessionRow getOrCreateActiveAtomic() {
+        synchronized (sessionLock) {
+            SessionRow session = getOrCreateActive();
+            currentSessionId = session.sessionId();
+            return session;
+        }
+    }
+
+    public String getOrCreateActiveAtomicId() {
+        synchronized (sessionLock) {
+            getOrCreateActive();
+            return currentSessionId;
+        }
+    }
+
     /**
      * Идентификатор активной сессии (создаёт при отсутствии).
      */
@@ -79,6 +96,7 @@ public class SessionService {
 
     /**
      * Активная сессия текущего запуска.
+     * Used by Phase 20 — natural language access; read-only path.
      */
     public SessionRow current() {
         return getOrCreateActive();
@@ -86,6 +104,7 @@ public class SessionService {
 
     /**
      * Увеличивает {@code message_count} после записи реплики.
+     * Invoked by RawPersistService after each replica write.
      */
     public void incrementMessageCount(String sessionId) {
         sessionRepository.incrementMessageCount(sessionId);

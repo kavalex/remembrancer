@@ -14,6 +14,8 @@ import java.util.List;
  * напрямую (ENGINEERING §1, ARCHITECTURE §748). <b>Запись</b> реплик — только через
  * {@link RawPersistService} (единственная точка транзакционной записи, шаг 01-03);
  * этот сервис — read-only.
+ *
+ * <p>Used by Phase 2 — on-demand summarization.
  */
 @Service
 @RequiredArgsConstructor

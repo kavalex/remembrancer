@@ -2,7 +2,6 @@ package kavalex.remembrancer.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -23,16 +22,20 @@ import java.util.List;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class OllamaTagsClient {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
 
     private final HttpClient httpClient;
-
-    @Value("${spring.ai.ollama.base-url:http://localhost:11434}")
     private final String baseUrl;
+
+    public OllamaTagsClient(
+            HttpClient httpClient,
+            @Value("${spring.ai.ollama.base-url:http://localhost:11434}") String baseUrl) {
+        this.httpClient = httpClient;
+        this.baseUrl = baseUrl;
+    }
 
     public OllamaTags fetch() {
         try {

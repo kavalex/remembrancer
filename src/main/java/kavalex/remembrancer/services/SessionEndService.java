@@ -64,7 +64,7 @@ public class SessionEndService {
      * Запускает периодическую проверку таймаута неактивности (WF-2 §4.1).
      */
     @PostConstruct
-    void startTimeoutMonitor() {
+    public void startTimeoutMonitor() {
         sessionTimeoutScheduler.scheduleWithFixedDelay(
                 this::checkIdleTimeout,
                 TIMEOUT_CHECK_PERIOD_SECONDS,
