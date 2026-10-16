@@ -29,7 +29,7 @@ public class PromptInitializer {
     /**
      * LLM-задачи с дефолтным шаблоном на этом шаге (DATA_MODEL §5).
      */
-    private static final List<String> TASKS = List.of("dialog");
+    private static final List<String> TASKS = List.of("dialog", "summarize");
 
     private static final String TEMPLATES_LOCATION = "prompts-templates/";
 

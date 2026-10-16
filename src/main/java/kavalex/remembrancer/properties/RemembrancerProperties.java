@@ -67,6 +67,9 @@ public class RemembrancerProperties {
     @Valid
     private Images images = new Images();
 
+    @Valid
+    private Tasks tasks = new Tasks();
+
     @Getter
     @Setter
     public static class Llm {
@@ -164,5 +167,21 @@ public class RemembrancerProperties {
 
         @NotEmpty
         private List<String> allowedExtensions = List.of("png", "jpg", "jpeg", "gif", "webp", "svg");
+    }
+
+    @Getter
+    @Setter
+    public static class Tasks {
+        @Valid
+        private Summarize summarize = new Summarize();
+
+        @Getter
+        @Setter
+        public static class Summarize {
+            @NotBlank
+            private String model = "qwen2.5:7b-instruct";
+
+            private double temperature = 0.1;
+        }
     }
 }

@@ -42,6 +42,7 @@ public class ChatController {
     /** Примитивная команда завершения сессии (полноценный {@code CommandHandler} — шаг 03-08). */
     private static final String END_COMMAND = "/end";
 
+    @Qualifier("dialogChatClient")
     private final ChatClient dialogChatClient;
     private final ChatView chatView;
     private final StatusBar statusBar;

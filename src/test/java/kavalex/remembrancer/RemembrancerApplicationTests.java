@@ -20,6 +20,7 @@ class RemembrancerApplicationTests {
     @Test
     void contextLoadsWithCoreBeans() {
         assertThat(context.getBean(WorkspaceInitializer.class)).isNotNull();
-        assertThat(context.getBean(ChatClient.class)).isNotNull();
+        assertThat(context.getBean("dialogChatClient", ChatClient.class)).isNotNull();
+        assertThat(context.getBean("summarizeChatClient", ChatClient.class)).isNotNull();
     }
 }
