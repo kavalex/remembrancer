@@ -16,17 +16,19 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 
 /**
- * Запись L1-саммари в {@code summaries} (шаг 02-02, DATA_MODEL §3.3).
+ * Запись и чтение L1-саммари (шаги 02-02 write, 02-05 read).
  *
- * <p>Вычисляет {@code content_hash} (SHA-256 от Markdown), формирует {@code SummaryRow}
- * с {@code revision=1}, {@code status='on_clarification'}, {@code topic_id=NULL},
- * {@code level='L1'} и записывает транзакционно под writer-lock (D-CONCURRENCY).
- * FTS5-синхронизация — триггерами (I-18).
+ * <p>При записи вычисляет {@code content_hash} (SHA-256 от Markdown), формирует
+ * {@code SummaryRow} с {@code revision=1}, {@code status='on_clarification'},
+ * {@code topic_id=NULL}, {@code level='L1'} и записывает транзакционно
+ * под writer-lock (D-CONCURRENCY). FTS5-синхронизация — триггерами (I-18).
  *
- * <p>Точка расширения для {@code 02-03}: вызов {@code embeddingService.indexSummary(...)}
- * в той же транзакции.
+ * <p>При чтении возвращает <b>DTO</b> ({@link SummaryRef}, {@link SummaryDetail}),
+ * а не {@code SummaryRow}: граница слоёв {@code ui ∤ storage} держится через
+ * маппинг в этом сервисе.
  */
 @Service
 @Slf4j
@@ -77,6 +79,54 @@ public class SummaryService {
             embeddingService.indexSummary(row.summaryId(), row.content());
             return row.summaryId();
         }));
+    }
+
+    /**
+     * Возвращает последние L1-саммари в виде кратких DTO (шаг 02-05, FR-M-02).
+     *
+     * <p>Для каждой записи {@code snippet} пересчитывается через {@link SummarySnippets}.
+     *
+     * @param limit максимальное число записей (должно быть > 0)
+     */
+    public List<SummaryRef> recentSummaries(int limit) {
+        List<SummaryRow> rows = summaryRepository.findRecent(limit);
+        log.info("Загружено {} последних саммари (limit={})", rows.size(), limit);
+        return rows.stream().map(SummaryService::toRef).toList();
+    }
+
+    /**
+     * Возвращает полное саммари по идентификатору (шаг 02-05, FR-M-03).
+     */
+    public Optional<SummaryDetail> findDetail(String summaryId) {
+        return summaryRepository.findById(summaryId).map(row -> {
+            log.info("Загружено саммари для детального просмотра: {}", row.summaryId());
+            return toDetail(row);
+        });
+    }
+
+    /**
+     * Маппинг {@code SummaryRow → SummaryRef} (DTO уровня сервиса).
+     *
+     * <p>Сниппет пересчитывается на чтении: {@code snippets} не хранится в БД.
+     */
+    static SummaryRef toRef(SummaryRow row) {
+        return new SummaryRef(
+                row.summaryId(),
+                row.created(),
+                SummarySnippets.snippet(row.content()));
+    }
+
+    /**
+     * Маппинг {@code SummaryRow → SummaryDetail}.
+     */
+    static SummaryDetail toDetail(SummaryRow row) {
+        return new SummaryDetail(
+                row.summaryId(),
+                row.created(),
+                row.level(),
+                row.status(),
+                row.revision(),
+                row.content());
     }
 
     /**

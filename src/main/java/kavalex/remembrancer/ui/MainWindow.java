@@ -9,8 +9,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Главное окно приложения (шаг 00-06, чат-форма — шаг 00-07, статус-бар — шаг 01-05).
- * Открывается только после успешного pre-flight — по событию {@link MainWindowReadyEvent}.
+ * Главное окно приложения (шаги 00-06, чат-форма — 00-07, статус-бар — 01-05,
+ * панель саммари — 02-05). Открывается только после успешного pre-flight —
+ * по событию {@link MainWindowReadyEvent}.
  */
 @Component
 public class MainWindow {
@@ -18,16 +19,19 @@ public class MainWindow {
     private final I18n i18n;
     private final ChatView chatView;
     private final StatusBar statusBar;
+    private final SummaryView summaryView;
     private final String modelName;
 
     public MainWindow(
             I18n i18n,
             ChatView chatView,
             StatusBar statusBar,
+            SummaryView summaryView,
             @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String modelName) {
         this.i18n = i18n;
         this.chatView = chatView;
         this.statusBar = statusBar;
+        this.summaryView = summaryView;
         this.modelName = modelName;
     }
 
@@ -35,6 +39,8 @@ public class MainWindow {
     public void onMainWindowReady(MainWindowReadyEvent event) {
         Stage stage = event.getStage();
         BorderPane root = new BorderPane();
+        // Шаг 02-05: панель саммари слева ~300 px (NFR-U-01).
+        root.setLeft(summaryView.getRoot());
         root.setCenter(chatView.getRoot());
         root.setBottom(statusBar.getRoot());
 
@@ -48,6 +54,9 @@ public class MainWindow {
         stage.setMinHeight(600);
         stage.setOnCloseRequest(e -> event.getContext().publishEvent(
                 new ApplicationShutdownEvent(this)));
+
+        // Шаг 02-05: первичная загрузка саммари после показа окна.
+        summaryView.refresh();
         stage.show();
     }
 }
