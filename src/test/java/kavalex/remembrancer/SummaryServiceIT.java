@@ -4,8 +4,12 @@ import kavalex.remembrancer.services.SummaryContent;
 import kavalex.remembrancer.services.SummaryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
@@ -16,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Интеграционный тест шага 02-02: запись L1-саммари в {@code summaries} + FTS5.
@@ -28,9 +35,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     <li>пустая сессия → 0 строк.</li>
  * </ul>
  */
-@SpringBootTest(classes = RemembrancerConfig.class,
+@SpringBootTest(classes = {RemembrancerConfig.class, SummaryServiceIT.TestConfig.class},
         properties = "remembrancer.workspace=build/step-0202-workspace")
 class SummaryServiceIT {
+
+    /**
+     * Тестовая конфигурация: заменяет {@link EmbeddingModel} на mock (без Ollama).
+     */
+    @TestConfiguration
+    static class TestConfig {
+
+        @Bean
+        @Primary
+        EmbeddingModel embeddingModel() {
+            EmbeddingModel mock = mock(EmbeddingModel.class);
+            when(mock.embed(anyString())).thenReturn(new float[768]);
+            return mock;
+        }
+    }
 
     @Autowired
     private SummaryService summaryService;

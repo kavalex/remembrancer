@@ -53,6 +53,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
+import org.mockito.Mockito;
 
 /**
  * Интеграционный тест шага 01-04: завершение сессии, ZIP-архив, crash-recovery.
@@ -69,7 +70,7 @@ import static org.mockito.Mockito.verify;
 class SessionEndServiceIT {
 
     /**
-     * Тестовая конфигурация: заменяет {@link SummarizationService} на mock (без LLM).
+     * Тестовая конфигурация: заменяет {@link SummarizationService} и {@link EmbeddingModel} на mock (без LLM/Ollama).
      */
     @TestConfiguration
     static class TestConfig {
@@ -78,6 +79,15 @@ class SessionEndServiceIT {
         @Primary
         SummarizationService summarizationService() {
             return mock(SummarizationService.class);
+        }
+
+        @Bean
+        @Primary
+        org.springframework.ai.embedding.EmbeddingModel embeddingModel() {
+            org.springframework.ai.embedding.EmbeddingModel m =
+                    mock(org.springframework.ai.embedding.EmbeddingModel.class);
+            when(m.embed(anyString())).thenReturn(new float[768]);
+            return m;
         }
     }
 

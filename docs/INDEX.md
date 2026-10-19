@@ -88,8 +88,8 @@
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
 | ✅ 02-01 | `step-01-summarize-task.md` | Задача summarize со structured output (JSON Schema) | средняя | обязательный |
-| ⬜ 02-02 | `step-02-summary-storage.md` | Запись в `summaries` (**`revision=1`**, **`content_hash`**, D-L3-REVISION-HISTORY, I-6); FTS5-триггеры (`summaries_fts`, I-18) | средняя | обязательный |
-| ⬜ 02-03 | `step-03-embedding-service.md` | `EmbeddingService` + `nomic-embed-text` (**всегда локальная**, D-EMBEDDINGS-LOCAL-ONLY, I-14); запись в `vec_embeddings` (`scope='summary'`) в одной транзакции с **`upsert` через `DELETE` + `INSERT`** (D-VEC-UNIQUE-LOGICAL-KEY, I-13, I-16) | средняя | обязательный |
+| ✅ 02-02 | `step-02-summary-storage.md` | Запись в `summaries` (**`revision=1`**, **`content_hash`**, D-L3-REVISION-HISTORY, I-6); FTS5-триггеры (`summaries_fts`, I-18) | средняя | обязательный |
+| ✅ 02-03 | `step-03-embedding-service.md` | `EmbeddingService` + `nomic-embed-text` (**всегда локальная**, D-EMBEDDINGS-LOCAL-ONLY, I-14); запись в `vec_embeddings` (`scope='summary'`) в одной транзакции с **`upsert` через `DELETE` + `INSERT`** (D-VEC-UNIQUE-LOGICAL-KEY, I-13, I-16) | средняя | обязательный |
 | ⬜ 02-04 | `step-04-greeting.md` | Приветственное сообщение после сессии | низкая | обязательный |
 | ⬜ 02-05 | `step-05-summary-view.md` | Просмотр саммари в UI (чтение из SQLite) | высокая | обязательный |
 | ⬜ 02-06 | `step-06-retrieval-summaries.md` | `@Tool`: `listSummaries`, `readSummary` для `dialogChatClient` | средняя | обязательный |

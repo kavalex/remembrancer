@@ -5,6 +5,7 @@ import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -38,6 +39,8 @@ public class SummaryService {
     private final ConcurrencyGuard concurrencyGuard;
     private final TransactionTemplate transactionTemplate;
     private final RemembrancerProperties properties;
+    @Lazy
+    private final EmbeddingService embeddingService;
 
     /**
      * Сохраняет саммари сессии в {@code summaries}.
@@ -71,7 +74,7 @@ public class SummaryService {
 
         return concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
             summaryRepository.insert(row);
-            // 02-03: embeddingService.indexSummary(row.summaryId(), row.content());
+            embeddingService.indexSummary(row.summaryId(), row.content());
             return row.summaryId();
         }));
     }
