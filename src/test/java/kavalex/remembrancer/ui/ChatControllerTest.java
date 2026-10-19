@@ -112,7 +112,7 @@ class ChatControllerTest {
 
         controller.send();
 
-        verify(sessionEndService, never()).endSession("user_command");
+        verify(executor).execute(any(Runnable.class));
         verify(dialogChatClient, never()).prompt();
     }
 }

@@ -21,22 +21,17 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Оркестратор завершения сессии (шаг 01-04, WF-2 §4.2, шаги 1–2 и 11–13).
+ * Оркестратор завершения сессии (шаг 01-04, WF-2 §4.2, шаги 02-02).
  *
  * <p>Порядок: пометить {@code processing=archive}, собрать ZIP из {@code messages}
  * (только при непустой сессии, D-SESSION-WITHOUT-MESSAGES), затем {@code closeSession}
- * (одна транзакция под writer-lock, D-CONCURRENCY), очистить {@code chat_memory} по
- * {@code conversationId = session_id} (D-B2) и снять флаг {@code processing}.
- * {@code messages} не удаляются (ARCHITECTURE §17).
+ * (одна транзакция под writer-lock, D-CONCURRENCY), суммаризация (шаг 02-02),
+ * очистить {@code chat_memory} по {@code conversationId = session_id} (D-B2) и снять
+ * флаг {@code processing}. {@code messages} не удаляются (ARCHITECTURE §17).
  *
- * <p>Идемпотентность — на уровне {@code closeSession} ({@code WHERE ended_at IS NULL},
- * FR-RP-04): повторный триггер для закрытой сессии — no-op. Очередь
- * ({@code pending_operations}) не используется: диалог в очередь не ставится
- * (D-DIALOG-NO-QUEUE, I-22).
- *
- * <p>Сбои архивации/закрытия — {@code ERROR} (D-FAIL-FAST): сессия остаётся активной,
- * {@code processing} не очищается; повтор — при следующем триггере или при старте
- * (crash-recovery).
+ * <p>Сбой суммаризации не ломает закрытие сессии: очистка — в {@code finally};
+ * исключение пробрасывается наружу (D-FAIL-FAST). Сбой на архивации/{@code closeSession} —
+ * {@code processing} не очищается (маркер для crash-recovery).
  */
 @Slf4j
 @Service
@@ -47,6 +42,7 @@ public class SessionEndService {
     private static final long TIMEOUT_CHECK_PERIOD_SECONDS = 60;
 
     private static final String STEP_ARCHIVE = "archive";
+    private static final String STEP_SUMMARIZE = "summarize";
 
     private final SessionRepository sessionRepository;
     private final SessionService sessionService;
@@ -56,6 +52,8 @@ public class SessionEndService {
     private final ConcurrencyGuard concurrencyGuard;
     private final TransactionTemplate transactionTemplate;
     private final RemembrancerProperties properties;
+    private final SummarizationService summarizationService;
+    private final SummaryService summaryService;
 
     @Qualifier("sessionTimeoutScheduler")
     private final ScheduledExecutorService sessionTimeoutScheduler;
@@ -76,14 +74,15 @@ public class SessionEndService {
      * Завершает активную сессию. Нет активной сессии — no-op (повторный триггер безопасен).
      *
      * @param endReason {@code user_command|timeout|shutdown|crash} (I-2)
+     * @return результат завершения или {@code Optional.empty()} при отсутствии активной сессии
      */
-    public void endSession(String endReason) {
+    public Optional<SessionEndOutcome> endActiveSession(String endReason) {
         Optional<SessionRow> active = sessionRepository.findActive();
         if (active.isEmpty()) {
             log.info("Завершение сессии: активной сессии нет (endReason={}) — no-op", endReason);
-            return;
+            return Optional.empty();
         }
-        endActiveSession(active.get(), endReason);
+        return Optional.of(doEndActiveSession(active.get(), endReason));
     }
 
     /**
@@ -103,14 +102,21 @@ public class SessionEndService {
         log.warn("Обнаружена незакрытая сессия прошлого запуска {} — закрытие как crash",
                 session.sessionId());
         try {
-            endActiveSession(session, "crash");
+            doEndActiveSession(session, "crash");
         } catch (RuntimeException ex) {
             log.error("Crash-recovery: не удалось закрыть сессию {}: {}",
                     session.sessionId(), ex.getMessage(), ex);
         }
     }
 
-    private void endActiveSession(SessionRow session, String endReason) {
+    /**
+     * Основная логика завершения сессии: архивация → закрытие → суммаризация → очистка.
+     *
+     * @param session   активная сессия
+     * @param endReason причина завершения
+     * @return результат завершения с саммари (или без — для пустой сессии)
+     */
+    private SessionEndOutcome doEndActiveSession(SessionRow session, String endReason) {
         String sessionId = session.sessionId();
         processingRepository.setActive(STEP_ARCHIVE, sessionId);
 
@@ -126,17 +132,31 @@ public class SessionEndService {
                         sessionRepository.closeSession(
                                 sessionId, endedAt, endReason, archivePath, messages.size())));
 
-        // chat_memory: очистка по conversationId (D-B2); сессия уже закрыта, сбой не блокирует.
+        Optional<SummaryContent> summaryOpt = Optional.empty();
         try {
-            sessionService.clearHistory(sessionId);
-        } catch (RuntimeException ex) {
-            log.error("Не удалось очистить chat_memory сессии {}: {}", sessionId, ex.getMessage(), ex);
+            if (!messages.isEmpty()) {
+                processingRepository.setActive(STEP_SUMMARIZE, sessionId);
+                SummaryContent c = summarizationService.summarize(messages);
+                String id = summaryService.persistSessionSummary(sessionId, c);
+                summaryOpt = Optional.of(c);
+                log.info("Саммари сессии {} создано (summaryId={})", sessionId, id);
+            } else {
+                log.info("Сессия {} без реплик — саммари не создаётся", sessionId);
+            }
+        } finally {
+            // chat_memory: очистка по conversationId (D-B2); сессия уже закрыта, сбой не блокирует.
+            try {
+                sessionService.clearHistory(sessionId);
+            } catch (RuntimeException ex) {
+                log.error("Не удалось очистить chat_memory сессии {}: {}", sessionId, ex.getMessage(), ex);
+            }
+            sessionService.resetAfterSessionEnd();
+            processingRepository.clear();
         }
-        sessionService.resetAfterSessionEnd();
 
-        processingRepository.clear();
         log.info("Сессия {} завершена (endReason={}, реплик={}, archivePath={})",
                 sessionId, endReason, messages.size(), archivePath);
+        return new SessionEndOutcome(sessionId, summaryOpt);
     }
 
     private void checkIdleTimeout() {
@@ -149,7 +169,7 @@ public class SessionEndService {
             if (Instant.now().isAfter(last.plus(timeout))) {
                 log.info("Таймаут неактивности ({} мин) — завершение сессии",
                         properties.getSession().getTimeoutMinutes());
-                endSession("timeout");
+                endActiveSession("timeout");
             }
         } catch (RuntimeException ex) {
             log.error("Ошибка проверки таймаута неактивности: {}", ex.getMessage(), ex);

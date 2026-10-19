@@ -6,6 +6,9 @@ import kavalex.remembrancer.services.RawPersistService;
 import kavalex.remembrancer.services.SessionArchiveService;
 import kavalex.remembrancer.services.SessionEndService;
 import kavalex.remembrancer.services.SessionService;
+import kavalex.remembrancer.services.SummarizationService;
+import kavalex.remembrancer.services.SummaryContent;
+import kavalex.remembrancer.services.SummaryService;
 import kavalex.remembrancer.storage.MessageRepository;
 import kavalex.remembrancer.storage.ProcessingRepository;
 import kavalex.remembrancer.storage.SessionRepository;
@@ -17,6 +20,9 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
@@ -46,6 +52,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 /**
  * Интеграционный тест шага 01-04: завершение сессии, ZIP-архив, crash-recovery.
@@ -57,9 +64,22 @@ import static org.mockito.Mockito.when;
  * очистку {@code chat_memory} при сохранных {@code messages}; сбой архивации оставляет
  * сессию активной и {@code processing} активным.
  */
-@SpringBootTest(classes = RemembrancerConfig.class,
+@SpringBootTest(classes = {RemembrancerConfig.class, SessionEndServiceIT.TestConfig.class},
         properties = "remembrancer.workspace=build/step-0104-workspace")
 class SessionEndServiceIT {
+
+    /**
+     * Тестовая конфигурация: заменяет {@link SummarizationService} на mock (без LLM).
+     */
+    @TestConfiguration
+    static class TestConfig {
+
+        @Bean
+        @Primary
+        SummarizationService summarizationService() {
+            return mock(SummarizationService.class);
+        }
+    }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final DateTimeFormatter DATE =
@@ -92,6 +112,9 @@ class SessionEndServiceIT {
     @Autowired
     private DataSource dataSource;
 
+    @Autowired
+    private SummarizationService summarizationService;
+
     private JdbcTemplate jdbc;
 
     @BeforeEach
@@ -100,7 +123,15 @@ class SessionEndServiceIT {
         this.jdbc.update("DELETE FROM SPRING_AI_CHAT_MEMORY");
         this.jdbc.update("DELETE FROM messages");
         this.jdbc.update("DELETE FROM sessions");
+        this.jdbc.update("DELETE FROM summaries");
         deleteRecursively(workspaceInitializer.getWorkspaceRoot().resolve("archives"));
+
+        // Мок SummarizationService: возвращает фиксированный SummaryContent (без LLM).
+        when(summarizationService.summarize(any())).thenReturn(new SummaryContent(
+                "Тестовое саммари сессии",
+                List.of("Факт 1", "Факт 2"),
+                List.of("Решение 1"),
+                List.of("Открытый вопрос 1")));
     }
 
     @Test
@@ -111,7 +142,7 @@ class SessionEndServiceIT {
         rawPersistService.persistUser(id, "привет", Instant.now());
         rawPersistService.persistAssistant(id, "здравствуй", Instant.now());
 
-        sessionEndService.endSession("user_command");
+        sessionEndService.endActiveSession("user_command");
 
         SessionRow closed = sessionRepository.findById(id).orElseThrow();
         assertTrue(closed.endedAt() != null, "ended_at должен быть заполнен");
@@ -148,6 +179,24 @@ class SessionEndServiceIT {
         assertEquals(2, metadata.get("message_count").asInt());
         assertEquals("user_command", metadata.get("end_reason").asText());
 
+        // Саммари записано в summaries (02-02): 1 строка, level=L1, revision=1, status=on_clarification.
+        Map<String, Object> summary = jdbc.queryForMap(
+                "SELECT level, status, revision, topic_id, session_id, content_hash IS NOT NULL AS has_hash "
+                        + "FROM summaries WHERE session_id = ?", id);
+        assertEquals("L1", summary.get("level"));
+        assertEquals("on_clarification", summary.get("status"));
+        assertEquals(1, summary.get("revision"));
+        assertNull(summary.get("topic_id"), "topic_id = NULL до Phase 3 (FR-S-05)");
+        assertEquals(id, summary.get("session_id"));
+        assertEquals(1, summary.get("has_hash"));
+
+        // FTS5 синхронизирован триггерами (I-18).
+        String summaryId = (String) jdbc.queryForMap(
+                "SELECT summary_id FROM summaries WHERE session_id = ?", id).get("summary_id");
+        Integer ftsCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM summaries_fts WHERE summary_id = ?", Integer.class, summaryId);
+        assertEquals(1, ftsCount, "summaries_fts синхронизирован триггерами (I-18)");
+
         // chat_memory очищен по conversationId, messages сохранены (D-B2, ARCHITECTURE §17).
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ?",
@@ -163,14 +212,14 @@ class SessionEndServiceIT {
         String id = session.sessionId();
         rawPersistService.persistUser(id, "привет", Instant.now());
 
-        sessionEndService.endSession("user_command");
+        sessionEndService.endActiveSession("user_command");
         Path zip = workspaceInitializer.getWorkspaceRoot().resolve(
                 sessionRepository.findById(id).orElseThrow().archivePath());
         byte[] before = Files.readAllBytes(zip);
         String endReasonBefore = sessionRepository.findById(id).orElseThrow().endReason();
 
         // Повторный триггер: активной сессии нет → no-op; архив не перезаписывается.
-        sessionEndService.endSession("timeout");
+        sessionEndService.endActiveSession("timeout");
 
         assertEquals(endReasonBefore, sessionRepository.findById(id).orElseThrow().endReason());
         assertArrayEqualsContent(before, Files.readAllBytes(zip));
@@ -181,7 +230,7 @@ class SessionEndServiceIT {
     void emptySessionClosesWithoutArchive() {
         SessionRow session = sessionService.getOrCreateActive();
 
-        sessionEndService.endSession("user_command");
+        sessionEndService.endActiveSession("user_command");
 
         SessionRow closed = sessionRepository.findById(session.sessionId()).orElseThrow();
         assertTrue(closed.endedAt() != null);
@@ -190,6 +239,15 @@ class SessionEndServiceIT {
         assertNull(closed.archivePath(), "сессия без реплик — без архива (FR-RP-07)");
         assertFalse(Files.exists(workspaceInitializer.getWorkspaceRoot()
                 .resolve("archives").resolve(DATE.format(session.startedAt()))));
+
+        // Пустая сессия — без саммари (02-02): строк в summaries нет.
+        Integer summaryCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM summaries WHERE session_id = ?",
+                Integer.class, session.sessionId());
+        assertEquals(0, summaryCount, "пустая сессия — без строк в summaries (D-SESSION-WITHOUT-MESSAGES)");
+        Integer ftsCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM summaries_fts", Integer.class);
+        assertEquals(0, ftsCount, "пустая сессия — без строк в summaries_fts");
     }
 
     @Test
@@ -224,9 +282,11 @@ class SessionEndServiceIT {
                 new org.springframework.transaction.support.TransactionTemplate(
                         new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource)),
                 new kavalex.remembrancer.properties.RemembrancerProperties(),
+                mock(SummarizationService.class),
+                mock(SummaryService.class),
                 mock(ScheduledExecutorService.class));
 
-        assertThrows(UncheckedIOException.class, () -> failingService.endSession("user_command"));
+        assertThrows(UncheckedIOException.class, () -> failingService.endActiveSession("user_command"));
 
         SessionRow stillActive = sessionRepository.findById(id).orElseThrow();
         assertNull(stillActive.endedAt(), "сессия остаётся активной при сбое архивации");

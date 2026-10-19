@@ -179,7 +179,7 @@ public class ChatController {
         chatView.setBusy(true);
         executor.execute(() -> {
             try {
-                sessionEndService.endSession(endReason);
+                sessionEndService.endActiveSession(endReason);
                 Platform.runLater(() -> {
                     chatView.endAssistant();
                     chatView.setBusy(false);
@@ -209,7 +209,7 @@ public class ChatController {
             log.info("Активная подписка стриминга отменена при завершении приложения");
         }
         try {
-            sessionEndService.endSession("shutdown");
+            sessionEndService.endActiveSession("shutdown");
         } catch (RuntimeException ex) {
             log.error("Не удалось завершить сессию при shutdown: {}", ex.getMessage(), ex);
         }
