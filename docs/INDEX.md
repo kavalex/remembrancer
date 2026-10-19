@@ -92,7 +92,7 @@
 | ✅ 02-03 | `step-03-embedding-service.md` | `EmbeddingService` + `nomic-embed-text` (**всегда локальная**, D-EMBEDDINGS-LOCAL-ONLY, I-14); запись в `vec_embeddings` (`scope='summary'`) в одной транзакции с **`upsert` через `DELETE` + `INSERT`** (D-VEC-UNIQUE-LOGICAL-KEY, I-13, I-16) | средняя | обязательный |
 | ✅ 02-04 | `step-04-greeting.md` | Приветственное сообщение после сессии | низкая | обязательный |
 | ✅ 02-05 | `step-05-summary-view.md` | Просмотр саммари в UI (чтение из SQLite): DTO `SummaryRef`/`SummaryDetail`, `findRecent/findById/findBySessionId`, панель `SummaryView` (read-only, L1, DESC `created`), интеграция в `MainWindow` | высокая | обязательный |
-| ⬜ 02-06 | `step-06-retrieval-summaries.md` | `@Tool`: `listSummaries`, `readSummary` для `dialogChatClient` | средняя | обязательный |
+| ✅ 02-06 | `step-06-retrieval-summaries.md` | `@Tool`: `listSummaries`, `readSummary` для `dialogChatClient` через маркер `DialogToolProvider` (`llm/`) + `core/RetrievalService` (имплементирует маркер, llm ∤ core) | средняя | обязательный |
 
 **Критерий завершения:** саммари создаётся в `summaries` с `revision=1`; индексируется в `summaries_fts` и `vec_embeddings`; приветствие показывается; клик на саммари читает содержимое; retrieval-инструменты зарегистрированы.
 

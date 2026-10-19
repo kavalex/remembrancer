@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Ручное создание {@link ChatClient}-бинов (шаг 00-06, D-A6, ARCHITECTURE §4).
@@ -41,10 +42,12 @@ public class ChatClientConfig {
     @DependsOn("promptInitializer")
     public ChatClient dialogChatClient(ChatModel chatModel,
                                        WorkspaceInitializer workspaceInitializer,
-                                       ChatMemory chatMemory) {
+                                       ChatMemory chatMemory,
+                                       List<DialogToolProvider> toolProviders) {
         return ChatClient.builder(chatModel)
                 .defaultSystem(buildSystemPrompt(workspaceInitializer))
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                .defaultTools(toolProviders.toArray())
                 .build();
     }
 

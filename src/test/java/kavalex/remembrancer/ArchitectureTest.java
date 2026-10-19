@@ -41,6 +41,15 @@ class ArchitectureTest {
     }
 
     @Test
+    void llmDoesNotDependOnCore() {
+        // Шаг 02-06: направление core → llm (маркер DialogToolProvider и реализации).
+        rule(noClasses()
+                        .that().resideInAPackage("..llm..")
+                        .should().dependOnClassesThat().resideInAPackage("..core.."),
+                "llm must not depend on core (only the opposite; ChatClientConfig consumes the marker via List<DialogToolProvider>)");
+    }
+
+    @Test
     void noCyclesBetweenPackages() {
         rule(slices()
                         .matching("kavalex.remembrancer.(*)..")
