@@ -3,7 +3,10 @@ package kavalex.remembrancer.ui;
 import jakarta.annotation.PostConstruct;
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.GreetingAfterSession;
+import kavalex.remembrancer.services.GreetingService;
 import kavalex.remembrancer.services.RawPersistService;
+import kavalex.remembrancer.services.SessionEndOutcome;
 import kavalex.remembrancer.services.SessionEndService;
 import kavalex.remembrancer.services.SessionService;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +20,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 
 import java.time.Instant;
+import java.util.Optional;
 
 /**
  * Логика чат-формы (шаги 00-07, 01-01, 01-02, 01-04): обрабатывает отправку сообщения,
@@ -49,6 +53,7 @@ public class ChatController {
     private final SessionService sessionService;
     private final RawPersistService rawPersistService;
     private final SessionEndService sessionEndService;
+    private final GreetingService greetingService;
     private final I18n i18n;
 
     @Qualifier("chatExecutor")
@@ -179,11 +184,14 @@ public class ChatController {
         chatView.setBusy(true);
         executor.execute(() -> {
             try {
-                sessionEndService.endActiveSession(endReason);
+                Optional<SessionEndOutcome> outcomeOpt = sessionEndService.endActiveSession(endReason);
+                GreetingAfterSession greeting = outcomeOpt
+                        .map(greetingService::greetingAfterSession)
+                        .orElseGet(GreetingAfterSession::withoutSummary);
                 Platform.runLater(() -> {
                     chatView.endAssistant();
                     chatView.setBusy(false);
-                    chatView.showInfo(i18n.get("session.end.done"));
+                    chatView.showInfo(formatGreeting(greeting));
                 });
             } catch (RuntimeException ex) {
                 log.error("Не удалось завершить сессию (endReason={}): {}", endReason, ex.getMessage(), ex);
@@ -194,6 +202,18 @@ public class ChatController {
                 });
             }
         });
+    }
+
+    /**
+     * Форматирует приветствие после сессии (WF-2 §4.2, шаг 14).
+     *
+     * <p>Без проверки {@code !snippet.isEmpty()} — инвариант {@link GreetingAfterSession} это гарантирует.
+     */
+    private String formatGreeting(GreetingAfterSession greeting) {
+        if (greeting.withSummary()) {
+            return i18n.get("session.end.done.with.summary", greeting.summarySnippet());
+        }
+        return i18n.get("session.end.done");
     }
 
     /**

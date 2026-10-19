@@ -1,10 +1,14 @@
 package kavalex.remembrancer.ui;
 
+import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.GreetingService;
 import kavalex.remembrancer.services.RawPersistService;
+import kavalex.remembrancer.services.SessionEndOutcome;
 import kavalex.remembrancer.services.SessionEndService;
 import kavalex.remembrancer.services.SessionService;
 import kavalex.remembrancer.storage.SessionRow;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,9 +19,16 @@ import org.springframework.core.task.TaskExecutor;
 import reactor.core.publisher.Flux;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -25,6 +36,30 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ChatControllerTest {
+
+    private static final AtomicBoolean TOOLKIT_STARTED = new AtomicBoolean(false);
+
+    /**
+     * Поднимаем JavaFX Toolkit один раз на JVM через {@link Platform#startup(Runnable)}
+     * — после этого {@link Platform#runLater(Runnable)} можно вызывать из тестов
+     * даже при запуске {@code gradle test} без графической оболочки.
+     *
+     * <p>Если тулkit уже поднят (повторный вход в тестовый класс) — пропускаем.
+     */
+    @BeforeAll
+    static void initToolkit() {
+        if (TOOLKIT_STARTED.compareAndSet(false, true)) {
+            try {
+                CountDownLatch latch = new CountDownLatch(1);
+                Platform.startup(latch::countDown);
+                latch.await(5, TimeUnit.SECONDS);
+            } catch (IllegalStateException already) {
+                // Уже инициализирован — ок.
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
 
     @Mock
     private ChatClient dialogChatClient;
@@ -43,6 +78,9 @@ class ChatControllerTest {
 
     @Mock
     private SessionEndService sessionEndService;
+
+    @Mock
+    private GreetingService greetingService;
 
     @Mock
     private I18n i18n;
@@ -67,8 +105,30 @@ class ChatControllerTest {
                 sessionService,
                 rawPersistService,
                 sessionEndService,
+                greetingService,
                 i18n,
                 executor);
+    }
+
+    /**
+     * Выполнить {@code Runnable}, переданный в executor.execute(...), синхронно
+     * и дождаться завершения всех последующих {@code Platform.runLater(...)}-вызовов.
+     */
+    private void executeInlineAndAwaitJfx() throws InterruptedException {
+        CountDownLatch jfxLatch = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            Runnable runnable = invocation.getArgument(0);
+            runnable.run();
+            // Ждём, пока все Platform.runLater-задачи внутри runnable завершатся.
+            try {
+                Platform.runLater(jfxLatch::countDown);
+                assertTrue(jfxLatch.await(5, TimeUnit.SECONDS),
+                        "Platform.runLater не отработал в отведённое время");
+            } catch (IllegalStateException ignored) {
+                // Тулkit не поднялся — упавший verify() сообщит о причине.
+            }
+            return null;
+        }).when(executor).execute(any(Runnable.class));
     }
 
     @Test
@@ -77,7 +137,7 @@ class ChatControllerTest {
 
         controller.send();
 
-        verify(sessionService, never()).getOrCreateActiveAtomic();
+        verify(sessionService, never()).getOrCreateActiveAtomicId();
         verify(dialogChatClient, never()).prompt();
     }
 
@@ -114,5 +174,52 @@ class ChatControllerTest {
 
         verify(executor).execute(any(Runnable.class));
         verify(dialogChatClient, never()).prompt();
+    }
+
+    /**
+     * Шаг 02-04: завершение сессии без активной (endActiveSession → Optional.empty)
+     * → приветствие без саммари.
+     */
+    @Test
+    void endSession_emptyOutcome_showsGreetingWithoutSummary() throws InterruptedException {
+        when(chatView.consumeInput()).thenReturn("/end");
+        when(sessionEndService.endActiveSession("user_command")).thenReturn(Optional.empty());
+        when(i18n.get("session.end.done")).thenReturn("session.end.done");
+        executeInlineAndAwaitJfx();
+
+        controller.send();
+
+        verify(sessionEndService).endActiveSession("user_command");
+        verify(greetingService, never()).greetingAfterSession(any());
+        verify(chatView).endAssistant();
+        verify(chatView).setBusy(false);
+        verify(chatView).showInfo("session.end.done");
+        // Параметризованная ветка «session.end.done.with.summary» НЕ должна была сработать.
+        verify(i18n, never()).get(eq("session.end.done.with.summary"), anyString());
+        assertTrue(true);
+    }
+
+    /**
+     * Шаг 02-04: завершение непустой сессии с саммари → приветствие с фрагментом
+     * (вызов {@code showInfo} с параметризованной i18n-строкой).
+     */
+    @Test
+    void endSession_nonEmptyOutcome_showsGreetingWithSummary() throws InterruptedException {
+        SessionEndOutcome outcome = new SessionEndOutcome("session-test",
+                Optional.of(new kavalex.remembrancer.services.SummaryContent(
+                        "Итог сессии", List.of(), List.of(), List.of())));
+        when(chatView.consumeInput()).thenReturn("/end");
+        when(sessionEndService.endActiveSession("user_command")).thenReturn(Optional.of(outcome));
+        when(greetingService.greetingAfterSession(outcome))
+                .thenReturn(kavalex.remembrancer.services.GreetingAfterSession.withSummary("Итог сессии"));
+        when(i18n.get("session.end.done.with.summary", "Итог сессии"))
+                .thenReturn("Сессия завершена. Итог: Итог сессии");
+        executeInlineAndAwaitJfx();
+
+        controller.send();
+
+        verify(sessionEndService).endActiveSession("user_command");
+        verify(greetingService).greetingAfterSession(outcome);
+        verify(chatView).showInfo("Сессия завершена. Итог: Итог сессии");
     }
 }
