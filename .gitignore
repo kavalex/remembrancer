@@ -56,3 +56,10 @@ workspace/
 
 # AOT cache
 build/aot/
+
+# ralph log
+ralph-*.log
+
+# workspace-backup (spec 00-01 §6)
+workspace-backup-*/
+

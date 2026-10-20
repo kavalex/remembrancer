@@ -1,13 +1,10 @@
 package kavalex.remembrancer;
 
 import javafx.application.Application;
-import javafx.application.Platform;
 import javafx.stage.Stage;
 import kavalex.remembrancer.ui.StageReadyEvent;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.context.event.EventListener;
 
 /**
  * Точка входа JavaFX-приложения.
@@ -38,16 +35,6 @@ public class RemembrancerApplication extends Application {
         if (context != null) {
             context.close();
         }
-    }
-
-    @EventListener(ApplicationReadyEvent.class)
-    void registerShutdownHook() {
-        Platform.exit();
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            if (context != null) {
-                context.close();
-            }
-        }));
     }
 
     public static void main(String[] args) {
