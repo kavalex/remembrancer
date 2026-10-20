@@ -68,7 +68,7 @@ Flyway-миграций, таблиц — они появятся в `00-04`». 
 **Что изменено:** в `application.yml` в `spring.autoconfigure.exclude` добавлен
 `org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration` (FQCN в
 Boot 4.1 проверен по spring-boot-jdbc-4.1.1.jar).
-**Альтернативы:** оставить бин (дormant) — риск при строгой трактовке критерия №7;
+**Альтернативы:** оставить бин (неактивный, dormant) — риск при строгой трактовке критерия №7;
 убрать `spring-boot-starter-jdbc` — нужен с `00-04` (Flyway-стартер тянет jdbc).
 **Восстановление:** снимается в `00-04` (Flyway и JDBC-доступ).
 
@@ -326,7 +326,7 @@ ERROR в лог, в `pending_operations` не пишется (D-DIALOG-NO-QUEUE,
 ### 6. Whisper JNI (Java 25)
 - Гипотеза: whisper-jni работает на Java 25, ggml-base грузится, нативы из JAR через `System.load`.
 - Результат: **PASS**.
-- Факты: whisper-jni 1.7.1, Темurin 25.0.4.1, macOS aarch64. ggml-base.bin 147,951,465 B
+- Факты: whisper-jni 1.7.1, Temurin 25.0.4.1, macOS aarch64. ggml-base.bin 147,951,465 B
   (sha256 `60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe`). Нативы
   распаковываются из JAR в temp и грузятся `System.load`, без `UnsatisfiedLinkError`/SIP-проблем.
   Расшифровки RU/EN/контрольные корректны; latency 94 мс (GPU/Metal) и ~254 мс (CPU) на 3.8 c аудио.
