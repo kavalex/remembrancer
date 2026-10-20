@@ -15,7 +15,7 @@
 | 0. Скелет + spike внешних зависимостей | 8 | ✅ завершена (8/8) |
 | 1. Диалог и raw-persist | 5 | ✅ завершена (5/5) |
 | 2. Суммаризация | 6 | ⬜ не начата |
-| 3. Темы, greeting-router, GLiNER setup | 8 | ⬜ не начата |
+| 3. Темы, greeting-router, GLiNER setup | 8 | 🟡 в работе (1/8) |
 | 4. Управление саммари + vector | 6 | ⬜ не начата |
 | 5. Артефакты, знания, promotion, UI-редактор | 9 | ⬜ не начата |
 | 6. Pre-flight, очередь, конкурентность | 6 | ⬜ не начата |
@@ -106,7 +106,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 03-01 | `step-01-onnx-runtime.md` | ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память (~1.5 ГБ RAM) | высокая | обязательный |
+| ✅ 03-01 | `step-01-onnx-runtime.md` | ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память (~1.5 ГБ RAM) | высокая | обязательный |
 | ⬜ 03-02 | `step-02-tokenizer.md` | **DeBERTa-v3 tokenizer — реализация выбрана по итогам spike `00-08`** (DJL или собственная; D-SPIKE-EXTERNAL-DEPS, D-GLINER-ONNX-SETUP) | средняя | обязательный |
 | ⬜ 03-03 | `step-03-decision-service.md` | `DecisionService`: методы `choose`, `score`, `noul` | средняя | обязательный |
 | ⬜ 03-04 | `step-04-topic-model.md` | **`TopicRepository`** подключается к **существующей таблице `topics`** (создана Flyway Phase 0); список тем по умолчанию | низкая | обязательный |

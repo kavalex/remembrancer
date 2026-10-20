@@ -558,3 +558,32 @@ summarize); ChatControllerTest.abortActiveStream (dispose + персист ча�
 **Проверка:** SummarizationServiceTest (бюджет: in/out/перегруженная реплика/точное попадание;
 негативный summarize → RuntimeException); SummaryServiceIT (регексы 16 hex, rollback-тест
 FR-S-04); `./gradlew build` — SUCCESS.
+
+## 03/01 — размещение конфигурации модели, ленивая загрузка, обёртка над OrtSession
+
+**Дата:** 2026-10-20
+**Тип:** architectural
+**Причина:** спека 03-01 предлагает «DecisionModelConfig в пакете core», «бин OrtSession» и
+warm-up «через @PostConstruct». Три отклонения от спеки — ради соответствия ENGINEERING
+§1/§2/§3.4 и зелёного `./gradlew build` без файла модели на диске.
+**Что изменено:**
+1. `DecisionModelConfig` размещён в `config/` (а не `core/`): ENGINEERING §2 и
+   ARCHITECTURE §20 — `@Configuration` только в `config/`.
+2. Spring-бин — обёртка `DecisionModel`, а не сырой `OrtSession`: ENGINEERING §1 (вендорные
+   типы `ai.onnxruntime.*` не выставляются наружу как бины и не протекают в API). Доступ к
+   сессии/среде — package-private методы `session()`/`environment()` внутри пакета
+   `decision` для шагов 03-02/03-03.
+3. Загрузка ленивая (`@Bean @Lazy` + `DecisionModelInitializer` как `ApplicationRunner`), а не
+   `@PostConstruct` (ENGINEERING §3.4: оркестрация — через `ApplicationRunner`). Модель
+   ≈832 МБ отсутствует в git и на диске, поэтому бин создаётся только при наличии файла; иначе
+   `DecisionModelInitializer` пишет WARN и откладывает критичность на pre-flight (Phase 6).
+   Fail-fast (FR-JEV-06) сохраняется: при наличии файла отсутствие/повреждение → `IllegalStateException`
+   со старта. `OrtEnvironment` — JVM-wide singleton ORT, намеренно не закрывается (закрытие
+   сломало бы последующие `getEnvironment()`), закрывается только `OrtSession`.
+**Альтернативы:** держать `OrtSession` бином — нарушает ENGINEERING §1; грузить модель в
+`@PostConstruct` — уронит контекст без файла (красный `build`); закрывать `OrtEnvironment` —
+риск для NLI (Phase 7) и повторных сессий.
+**Проверка:** `./gradlew build` — SUCCESS (unit `DecisionModelTest`: missing/directory/corrupt
+→ `IllegalStateException` с путём и подсказкой, resolve, дефолты секции; `DecisionModelIT`
+пропускается без модели, при наличии проверяет load/warm-up/IO `input_ids`+`attention_mask`);
+`git status` не показывает `*.onnx`; README копируется в `<workspace>/models/decision/`.

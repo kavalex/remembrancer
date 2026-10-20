@@ -112,6 +112,21 @@ public class RemembrancerProperties {
         @Valid
         private GreetingRouter greetingRouter = new GreetingRouter();
 
+        /**
+         * Путь к файлу модели GLiNER2.5-Decide (ONNX, шаг 03-01). Абсолютный путь
+         * используется как есть, относительный — от корня workspace
+         * ({@link WorkspaceInitializer#getWorkspaceRoot()}). Дефолт задан один раз здесь,
+         * в {@code application.yml} не дублируется (ENGINEERING §3.3, §8).
+         */
+        @NotBlank
+        private String modelPath = "models/decision/model.onnx";
+
+        /**
+         * Число intra-op потоков CPU для ONNX Runtime (spike 00/08: 1 поток).
+         */
+        @Positive
+        private int threads = 1;
+
         @Getter
         @Setter
         public static class GreetingRouter {
