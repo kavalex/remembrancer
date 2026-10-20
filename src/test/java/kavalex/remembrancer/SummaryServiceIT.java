@@ -58,6 +58,9 @@ class SummaryServiceIT {
     private SummaryService summaryService;
 
     @Autowired
+    private org.springframework.context.ApplicationContext applicationContext;
+
+    @Autowired
     private DataSource dataSource;
 
     private JdbcTemplate jdbc;
@@ -117,5 +120,39 @@ class SummaryServiceIT {
         // Проверяем, что таблица пуста.
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM summaries", Integer.class);
         assertEquals(0, count, "таблица summaries пуста до вызова persistSessionSummary");
+    }
+
+    /**
+     * Аудит фазы 02 (FR-S-04 атомарность): сбой эмбеддинга внутри персиста
+     * откатывает транзакцию целиком — строки summaries и summaries_fts не появляются.
+     */
+    @Test
+    void persistSessionSummary_embeddingFailure_rollsBack() {
+        kavalex.remembrancer.services.EmbeddingService failingEmbedding =
+                mock(kavalex.remembrancer.services.EmbeddingService.class);
+        org.mockito.Mockito.doThrow(new IllegalStateException("vec0 недоступен"))
+                .when(failingEmbedding)
+                .indexSummary(anyString(), anyString());
+
+        SummaryService failingService = new SummaryService(
+                applicationContext.getBean(kavalex.remembrancer.storage.SummaryRepository.class),
+                applicationContext.getBean(kavalex.remembrancer.services.ConcurrencyGuard.class),
+                applicationContext.getBean(org.springframework.transaction.support.TransactionTemplate.class),
+                new kavalex.remembrancer.properties.RemembrancerProperties(),
+                failingEmbedding);
+
+        SummaryContent content = new SummaryContent(
+                "Итог отката",
+                List.of("Факт"),
+                List.of("Решение"),
+                List.of());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> failingService.persistSessionSummary("session-rollback", content));
+
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries", Integer.class),
+                "строка summaries откатилась (FR-S-04)");
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries_fts", Integer.class),
+                "summaries_fts откатилась (I-18)");
     }
 }
