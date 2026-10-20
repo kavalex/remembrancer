@@ -5,6 +5,7 @@ import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.GreetingAfterSession;
 import kavalex.remembrancer.services.GreetingService;
+import kavalex.remembrancer.services.DialogStreamControl;
 import kavalex.remembrancer.services.RawPersistService;
 import kavalex.remembrancer.services.SessionEndOutcome;
 import kavalex.remembrancer.services.SessionEndService;
@@ -37,11 +38,15 @@ import java.util.Optional;
  * только через {@code Platform.runLater} — Application Thread не блокируется (FR-D-03).
  * При сбое LLM сообщение показывается в UI и <b>не</b> ставится в очередь
  * (D-DIALOG-NO-QUEUE, I-22).
+ *
+ * <p>Реализует порт {@code DialogStreamControl}: при закрытии сессии (любой триггер)
+ * {@code SessionEndService} отменяет активную подписку и сохраняет частичный
+ * ответ до снапшота сообщений (FR-RP-03, шаг 01-04 риск 5).
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class ChatController {
+public class ChatController implements DialogStreamControl {
 
     /** Примитивная команда завершения сессии (полноценный {@code CommandHandler} — шаг 03-08). */
     private static final String END_COMMAND = "/end";
@@ -59,7 +64,13 @@ public class ChatController {
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
 
-    private volatile Disposable activeSubscription;
+    /** Защита состояния активного стрима: подписка, буфер, флаг сохранения. */
+    private final Object streamLock = new Object();
+
+    private Disposable activeSubscription;
+    private StringBuffer activeAnswer;
+    private String activeSessionId;
+    private boolean assistantPersisted;
 
     @PostConstruct
     void registerSendHandler() {
@@ -108,11 +119,17 @@ public class ChatController {
     /**
      * Запускает поток ответа ({@code stream().content()}) и оформляет подписку.
      * Полный текст накапливается в {@code answer} реактивным потоком; реплика
-     * ассистента записывается ровно один раз — в терминальном callback.
+     * ассистента записывается ровно один раз — в терминальном callback или в
+     * {@link #abortAndPersistPartial()} (порт закрытия сессии).
      */
     private void startStream(String sessionId, String text, StringBuffer answer) {
         log.info("Старт генерации ответа (sessionId={})", sessionId);
         try {
+            synchronized (streamLock) {
+                activeSessionId = sessionId;
+                activeAnswer = answer;
+                assistantPersisted = false;
+            }
             Disposable subscription = dialogChatClient.prompt()
                     .user(text)
                     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
@@ -125,13 +142,26 @@ public class ChatController {
                             },
                             error -> {
                                 String partial = answer.toString();
-                                Platform.runLater(() -> onStreamError(error, partial, sessionId));
+                                synchronized (streamLock) {
+                                    if (!assistantPersisted && !partial.isEmpty()) {
+                                        persistAssistantSafely(sessionId, partial);
+                                    }
+                                }
+                                String forUi = partial;
+                                Platform.runLater(() -> onStreamError(error, forUi, sessionId));
                             },
                             () -> {
                                 String full = answer.toString();
+                                synchronized (streamLock) {
+                                    if (!assistantPersisted && !full.isEmpty()) {
+                                        persistAssistantSafely(sessionId, full);
+                                    }
+                                }
                                 Platform.runLater(() -> onStreamComplete(full, sessionId));
                             });
-            activeSubscription = subscription;
+            synchronized (streamLock) {
+                activeSubscription = subscription;
+            }
         } catch (Exception ex) {
             log.error("Ошибка запуска стриминга LLM: {}", ex.getMessage(), ex);
             Platform.runLater(() -> {
@@ -143,15 +173,43 @@ public class ChatController {
         }
     }
 
+    private void persistAssistantSafely(String sessionId, String content) {
+        try {
+            rawPersistService.persistAssistant(sessionId, content, Instant.now());
+            assistantPersisted = true;
+        } catch (RuntimeException ex) {
+            log.error("Не удалось сохранить ответ ассистента (sessionId={}): {}",
+                    sessionId, ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * Отменяет активную подписку стриминга и сохраняет накопленный частичный
+     * ответ (шаг 01-04, риск 5: cancel-then-end для любого триггера закрытия
+     * сессии). Вызывается из {@code SessionEndService} до снапшота сообщений
+     * и при shutdown; писется на вызывающем потоке под writer-lock (реентерантно).
+     */
+    @Override
+    public void abortAndPersistPartial() {
+        synchronized (streamLock) {
+            Disposable subscription = activeSubscription;
+            if (subscription != null && !subscription.isDisposed()) {
+                subscription.dispose();
+                log.info("Активная подписка стриминга отменена (закрытие сессии)");
+            }
+            if (!assistantPersisted && activeAnswer != null && activeAnswer.length() > 0) {
+                persistAssistantSafely(activeSessionId, activeAnswer.toString());
+            }
+        }
+    }
+
     private void onStreamComplete(String full, String sessionId) {
         chatView.endAssistant();
-        if (!full.isEmpty()) {
-            try {
-                rawPersistService.persistAssistant(sessionId, full, Instant.now());
-            } catch (RuntimeException ex) {
-                log.error("Не удалось сохранить ответ ассистента (sessionId={}): {}",
-                        sessionId, ex.getMessage(), ex);
-                chatView.showError(String.valueOf(ex.getMessage()));
+        if (!full.isEmpty() && !assistantPersisted) {
+            synchronized (streamLock) {
+                if (!assistantPersisted) {
+                    persistAssistantSafely(sessionId, full);
+                }
             }
         }
         statusBar.setLlmOk();
@@ -161,13 +219,12 @@ public class ChatController {
 
     private void onStreamError(Throwable error, String partial, String sessionId) {
         log.error("Ошибка стриминга LLM (sessionId={}): {}", sessionId, error.getMessage(), error);
-        if (!partial.isEmpty()) {
-            try {
-                // WF-1 §3.3: при обрыве сохраняем частичный ответ.
-                rawPersistService.persistAssistant(sessionId, partial, Instant.now());
-            } catch (RuntimeException ex) {
-                log.error("Не удалось сохранить частичный ответ (sessionId={}): {}",
-                        sessionId, ex.getMessage(), ex);
+        if (!partial.isEmpty() && !assistantPersisted) {
+            synchronized (streamLock) {
+                if (!assistantPersisted) {
+                    // WF-1 §3.3: при обрыве сохраняем частичный ответ.
+                    persistAssistantSafely(sessionId, partial);
+                }
             }
         }
         chatView.endAssistant();
@@ -218,16 +275,14 @@ public class ChatController {
 
     /**
      * Отменяет активную подписку и завершает сессию при закрытии приложения
-     * (шаг 01-04, WF-2 §4.1, {@code end_reason = shutdown}). Если процесс будет убит —
-     * сессия закроется как {@code crash} при следующем старте (FR-RP-05).
+     * (шаг 01-04, WF-2 §4.1, {@code end_reason = shutdown}). Отмена стрима и
+     * сохранение частичного ответа идут через порт {@link #abortAndPersistPartial()};
+     * {@code endActiveSession} вызовет его ещё раз (идемпотентно). Если процесс
+     * будет убит — сессия закроется как {@code crash} при следующем старте (FR-RP-05).
      */
     @EventListener
     public void onShutdown(ApplicationShutdownEvent event) {
-        Disposable subscription = activeSubscription;
-        if (subscription != null && !subscription.isDisposed()) {
-            subscription.dispose();
-            log.info("Активная подписка стриминга отменена при завершении приложения");
-        }
+        abortAndPersistPartial();
         try {
             sessionEndService.endActiveSession("shutdown");
         } catch (RuntimeException ex) {

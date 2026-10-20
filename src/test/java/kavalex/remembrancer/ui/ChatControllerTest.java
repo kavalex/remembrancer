@@ -196,7 +196,6 @@ class ChatControllerTest {
         verify(chatView).showInfo("session.end.done");
         // Параметризованная ветка «session.end.done.with.summary» НЕ должна была сработать.
         verify(i18n, never()).get(eq("session.end.done.with.summary"), anyString());
-        assertTrue(true);
     }
 
     /**
@@ -221,5 +220,41 @@ class ChatControllerTest {
         verify(sessionEndService).endActiveSession("user_command");
         verify(greetingService).greetingAfterSession(outcome);
         verify(chatView).showInfo("Сессия завершена. Итог: Итог сессии");
+    }
+
+    /**
+     * Аудит фазы 01 (риск 5): порт {@code abortAndPersistPartial} отменяет активную
+     * подписку и сохраняет накопленный частичный ответ — до закрытия сессии.
+     * Стрим не завершается (Flux.never) — терминальный callback не пишет реплику второй раз.
+     */
+    @Test
+    void abortActiveStream_disposesAndPersistsPartial() {
+        SessionRow session = new SessionRow("session-test", Instant.now(), null, null,
+                "qwen2.5:14b-instruct", 0, null, null, false);
+
+        when(chatView.consumeInput()).thenReturn("Вопрос");
+        when(sessionService.getOrCreateActiveAtomicId()).thenReturn("session-test");
+        when(dialogChatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.user("Вопрос")).thenReturn(requestSpec);
+        when(requestSpec.advisors(any(java.util.function.Consumer.class))).thenReturn(requestSpec);
+        when(requestSpec.stream()).thenReturn(streamResponseSpec);
+        when(streamResponseSpec.content())
+                .thenReturn(Flux.just("Частич").concatWith(Flux.never()));
+
+        doAnswer(invocation -> {
+            Runnable runnable = invocation.getArgument(0);
+            runnable.run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+
+        controller.send();
+
+        // Стрим активен: assistant-реплика ещё НЕ сохранена (нет терминала).
+        verify(rawPersistService, never()).persistAssistant(anyString(), anyString(), any(Instant.class));
+
+        // Порт закрытия сессии — как его вызывает SessionEndService до снапшота сообщений.
+        controller.abortAndPersistPartial();
+
+        verify(rawPersistService).persistAssistant(eq("session-test"), eq("Частич"), any(Instant.class));
     }
 }

@@ -137,6 +137,8 @@ class SessionEndServiceIT {
         deleteRecursively(workspaceInitializer.getWorkspaceRoot().resolve("archives"));
 
         // Мок SummarizationService: возвращает фиксированный SummaryContent (без LLM).
+        // reset — контекст кэшируется между тестами, накопленные вызовы недопустимы.
+        Mockito.reset(summarizationService);
         when(summarizationService.summarize(any())).thenReturn(new SummaryContent(
                 "Тестовое саммари сессии",
                 List.of("Факт 1", "Факт 2"),
@@ -294,6 +296,7 @@ class SessionEndServiceIT {
                 new kavalex.remembrancer.properties.RemembrancerProperties(),
                 mock(SummarizationService.class),
                 mock(SummaryService.class),
+                providerWithNoControl(),
                 mock(ScheduledExecutorService.class));
 
         assertThrows(UncheckedIOException.class, () -> failingService.endActiveSession("user_command"));
@@ -304,6 +307,65 @@ class SessionEndServiceIT {
         assertTrue(processingRepository.isActive(), "processing не очищается при сбое");
         assertEquals("archive", processingRepository.getStep());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM pending_operations", Integer.class));
+    }
+
+    private static org.springframework.beans.factory.ObjectProvider<kavalex.remembrancer.services.DialogStreamControl>
+    providerWithNoControl() {
+        return new org.springframework.beans.factory.ObjectProvider<>() {
+            @Override
+            public kavalex.remembrancer.services.DialogStreamControl getObject(Object... args) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public kavalex.remembrancer.services.DialogStreamControl getObject() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public kavalex.remembrancer.services.DialogStreamControl getIfAvailable() {
+                return null;
+            }
+
+            @Override
+            public kavalex.remembrancer.services.DialogStreamControl getIfUnique() {
+                return null;
+            }
+        };
+    }
+
+    @Test
+    void doubleTrigger_closesSessionOnceAndCreatesSingleSummary() throws InterruptedException {
+        SessionRow session = sessionService.getOrCreateActive();
+        String id = session.sessionId();
+        rawPersistService.persistUser(id, "привет", Instant.now());
+        rawPersistService.persistAssistant(id, "ответ", Instant.now());
+
+        // Два одновременных триггера (таймаут-монитор и /end): весь поток doEndActiveSession
+        // сериализован writer-lock → второй триггер получает no-op.
+        Thread timeoutTrigger = new Thread(() -> sessionEndService.endActiveSession("timeout"));
+        Thread userTrigger = new Thread(() -> sessionEndService.endActiveSession("user_command"));
+        timeoutTrigger.start();
+        userTrigger.start();
+        timeoutTrigger.join();
+        userTrigger.join();
+
+        Mockito.verify(summarizationService, Mockito.times(1)).summarize(any());
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM summaries", Integer.class));
+        assertEquals(1, zipCount());
+        SessionRow closed = sessionRepository.findById(id).orElseThrow();
+        assertTrue(closed.endedAt() != null);
+        List<String> reasons = List.of("timeout", "user_command");
+        assertTrue(reasons.contains(closed.endReason()));
+    }
+
+    private int zipCount() {
+        Path root = workspaceInitializer.getWorkspaceRoot().resolve("archives");
+        try (var stream = Files.walk(root)) {
+            return (int) stream.filter(p -> p.getFileName().toString().endsWith(".zip")).count();
+        } catch (IOException e) {
+            return 0;
+        }
     }
 
     private static Map<String, String> readZip(Path zip) throws IOException {
