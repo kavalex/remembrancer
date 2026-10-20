@@ -34,7 +34,7 @@ public class ExecutorConfig {
     @Bean("sessionTimeoutScheduler")
     public ScheduledExecutorService sessionTimeoutScheduler() {
         return Executors.newSingleThreadScheduledExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "session-timeout-");
+            Thread thread = new Thread(runnable, "session-timeout-scheduler");
             thread.setDaemon(true);
             return thread;
         });

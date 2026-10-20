@@ -21,17 +21,10 @@ public interface SummaryRepository {
     /**
      * Возвращает саммари по идентификатору (шаг 02-05, FR-M-03).
      *
-     * @param summaryId 8 hex
+     * @param summaryId 16 hex
      * @return {@code Optional.empty()}, если запись отсутствует
      */
     Optional<SummaryRow> findById(String summaryId);
-
-    /**
-     * Возвращает все саммари, привязанные к сессии (любой {@code level}).
-     *
-     * @param sessionId идентификатор сессии
-     */
-    List<SummaryRow> findBySessionId(String sessionId);
 
     /**
      * Возвращает последние {@code limit} L1-саммари, упорядоченные по {@code created DESC}.

@@ -10,7 +10,7 @@ import java.time.Instant;
  * {@link SummarySnippets#snippet(String)}. {@code snippet} <b>не хранится</b> в БД —
  * пересчитывается при чтении.
  *
- * @param summaryId идентификатор саммари (8 hex)
+ * @param summaryId идентификатор саммари (16 hex)
  * @param created   момент создания (UTC)
  * @param snippet   краткий фрагмент содержимого (≤ 200 символов)
  */

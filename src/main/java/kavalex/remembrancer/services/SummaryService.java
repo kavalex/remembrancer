@@ -49,7 +49,7 @@ public class SummaryService {
      *
      * @param sessionId идентификатор сессии
      * @param content   результат суммаризации
-     * @return {@code summary_id} (8 hex)
+     * @return {@code summary_id} (16 hex)
      */
     public String persistSessionSummary(String sessionId, SummaryContent content) {
         String markdown = renderMarkdown(content);
@@ -172,10 +172,11 @@ public class SummaryService {
     }
 
     /**
-     * Генерирует 8-hex идентификатор саммари (4 байта → 8 hex lowercase).
+     * Генерирует 16-hex идентификатор саммари (8 байт → 16 hex lowercase,
+     * длина согласована с session-identifier'ами).
      */
     private static String generateSummaryId() {
-        byte[] bytes = new byte[4];
+        byte[] bytes = new byte[8];
         RANDOM.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
     }

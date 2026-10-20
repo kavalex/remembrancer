@@ -8,7 +8,7 @@ import java.time.Instant;
  * <p>Возвращается по запросу пользователя: содержит метаданные и Markdown-содержимое
  * для отображения в read-only {@code TextArea}.
  *
- * @param summaryId идентификатор саммари (8 hex)
+ * @param summaryId идентификатор саммари (16 hex)
  * @param created   момент создания (UTC)
  * @param level     {@code L1 | L2 | L3}
  * @param status    {@code saved | on_clarification}

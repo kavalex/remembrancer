@@ -179,14 +179,14 @@ class SummaryReadIT {
     }
 
     @Test
-    void findBySessionId_returnsAllLevels() {
+    void findDetail_worksForAnyLevelAndOtherSessions() {
         Instant t = Instant.parse("2025-01-01T10:00:00Z");
         insert(row("aaaa0001", "s1", "L1", t, "L1 сессии s1"));
         insert(row("aaaa0002", "s1", "L2", t, "L2 сессии s1"));
         insert(row("aaaa0003", "s2", "L1", t, "L1 другой сессии"));
 
-        // findDetail через repo findBySessionId проверим через сервис: findDetail по id L2
-        // найдёт, что L2 отфильтровано только при recentSummaries.
+        // findDetail доступен по любому level (фильтр L1 действует только в recentSummaries)
+        // и по саммари других сессий.
         Optional<SummaryDetail> l2 = summaryService.findDetail("aaaa0002");
         assertTrue(l2.isPresent());
         assertEquals("L2", l2.get().level());

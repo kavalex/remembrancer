@@ -78,10 +78,10 @@ class SummaryServiceIT {
 
         String summaryId = summaryService.persistSessionSummary("session-1", content);
 
-        // summary_id — 8 hex.
+        // summary_id — 16 hex (длина согласована с session-identifier'ами).
         assertNotNull(summaryId);
-        assertEquals(8, summaryId.length());
-        assertTrue(summaryId.matches("[0-9a-f]{8}"));
+        assertEquals(16, summaryId.length());
+        assertTrue(summaryId.matches("[0-9a-f]{16}"));
 
         // Строка в summaries.
         Map<String, Object> row = jdbc.queryForMap(

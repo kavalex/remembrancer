@@ -48,7 +48,7 @@ public class SessionService {
     public SessionService(
             SessionRepository sessionRepository,
             ChatMemory chatMemory,
-            @Value("${spring.ai.ollama.chat.options.model:}") String dialogModel) {
+            @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String dialogModel) {
         this.sessionRepository = sessionRepository;
         this.chatMemory = chatMemory;
         this.dialogModel = dialogModel;
@@ -69,14 +69,6 @@ public class SessionService {
         currentSessionId = created.sessionId();
         log.info("Начата сессия {} (model={})", created.sessionId(), created.model());
         return created;
-    }
-
-    public SessionRow getOrCreateActiveAtomic() {
-        synchronized (sessionLock) {
-            SessionRow session = getOrCreateActive();
-            currentSessionId = session.sessionId();
-            return session;
-        }
     }
 
     public String getOrCreateActiveAtomicId() {
@@ -100,14 +92,6 @@ public class SessionService {
      */
     public SessionRow current() {
         return getOrCreateActive();
-    }
-
-    /**
-     * Увеличивает {@code message_count} после записи реплики.
-     * Invoked by RawPersistService after each replica write.
-     */
-    public void incrementMessageCount(String sessionId) {
-        sessionRepository.incrementMessageCount(sessionId);
     }
 
     /**

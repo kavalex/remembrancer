@@ -62,14 +62,6 @@ public class JdbcSummaryRepository implements SummaryRepository {
     }
 
     @Override
-    public List<SummaryRow> findBySessionId(String sessionId) {
-        return jdbcTemplate.query(
-                SELECT_PREFIX + " WHERE session_id = ? ORDER BY created DESC, summary_id",
-                SUMMARY_ROW_MAPPER,
-                sessionId);
-    }
-
-    @Override
     public List<SummaryRow> findRecent(int limit) {
         return jdbcTemplate.query(
                 SELECT_PREFIX + " WHERE level = 'L1' ORDER BY created DESC, summary_id LIMIT ?",

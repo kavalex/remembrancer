@@ -26,7 +26,9 @@ public class EmbeddingService {
 
     private static final int EXPECTED_VECTOR_SIZE = 768;
 
-    @Value("${spring.ai.ollama.embedding.options.model:nomic-embed-text}")
+    // Без fallback-дефолта: значение обязан задать application.yml (fail-fast при отсутствии,
+    // устранён дубль дефолта «класс/yml» — аудит фазы 02).
+    @Value("${spring.ai.ollama.embedding.options.model}")
     private final String embeddingModel;
 
     private final EmbeddingModel model;

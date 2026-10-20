@@ -5,7 +5,7 @@ import java.time.Instant;
 /**
  * Строка таблицы {@code summaries} (шаг 02-02, DATA_MODEL §3.3).
  *
- * @param summaryId       8 hex, PRIMARY KEY
+ * @param summaryId       16 hex, PRIMARY KEY
  * @param sessionId       сессия-владелец или {@code null} для L3
  * @param topicId        тема или {@code null} (темы — Phase 3)
  * @param level           {@code L1 | L2 | L3}
