@@ -88,7 +88,7 @@
                .build();
    }
    ```
-   Без `@Tool` и `ChatMemory`. `buildSummarizePrompt` — `private static` (читает `workspace/prompts/summarize.md`, при отсутствии — ERROR-fallback на строку в коде). Имя бина — `summarizeChatClient`.
+   Без `@Tool` и `ChatMemory`. `buildSummarizePrompt` — `private static` (читает `workspace/prompts/summarize.md`; при отсутствии/ошибке чтения — `log.warn` + fallback на строку в коде: такой fallback предписан нормой `00-06`, который здесь уточняет поведение; аудит фазы 00 выровнял формулировку). Имя бина — `summarizeChatClient`.
 
 6. **`SummarizationService`** (`services/`):
    ```java
@@ -100,7 +100,11 @@
        private final ChatClient summarizeChatClient;
 
        public SummaryContent summarize(List<MessageRow> messages) { ... }
-       static String renderTranscript(List<MessageRow> messages) { ... }
+       // Бюджет символов для LLM (remembrancer.tasks.summarize.transcript-max-chars, дефолт 12000;
+       // аудит фазы 02, DECISIONS 02/xx): при превышении — самые поздние реплики (recent-first),
+       // усечённая строка начинается с «(Ранние реплики опущены.)» (строка промпт-слоя,
+       // к UI-i18n не относится); реплика длиннее бюджета срезается с головы.
+       static String renderTranscript(List<MessageRow> messages, int maxChars) { ... }
    }
    ```
    - пустой список → `IllegalArgumentException`;

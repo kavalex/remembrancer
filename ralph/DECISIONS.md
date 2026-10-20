@@ -506,3 +506,55 @@ ZIP не изменились (DATA_MODEL §4).
 синхронно в `ChatController.onShutdown`: сначала `dispose()` активной подписки, затем
 `SessionEndService.endSession("shutdown")`. Тест на уровне `SessionEndService.endSession("shutdown")`
 не отличался бы от `"user_command"` (та же ветка), поэтому отдельный автотест не добавлен.
+
+## 00/xx — удалён недокументированный registerShutdownHook (Platform.exit при старте)
+
+**Дата:** 2026-10-20 (аудит фаз 00–02)
+**Тип:** audit-fix
+**Проблема:** в `RemembrancerApplication` был недокументированный `@EventListener(ApplicationReadyEvent)`
+метод `registerShutdownHook()`: `Platform.exit()` сразу при готовности контекста (ещё до `start()`,
+на launcher-потоке) + `Runtime.addShutdownHook(context.close())`. Спека 00-02 предписывает
+закрытие только через `stop() → context.close()`. Приложение работало лишь потому, что ранний
+`Platform.exit()` в JavaFX 25 фактически no-op; поведение зависит от способа запуска (jpackage) и версии OpenJFX.
+**Решение:** метод удалён полностью — эталонный pattern A (00-02). Завершение процесса:
+implicit exit (закрытие последнего окна → `stop()` → `context.close()` → daemon-потоки гаснут).
+**Проверка:** `./gradlew build` зелёный; ручной прогон при `remembrancer.preflight.checks.llm=false`
+(без Ollama): окно открывается, закрытие окна завершает процесс < 1 c с exit code 0.
+
+## 01/xx — сериализация всего потока закрытия сессии; cancel-then-end через порт DialogStreamControl
+
+**Дата:** 2026-10-20 (аудит фаз 00–02)
+**Тип:** audit-fix
+**Проблема 1 (спека 01-04, риск 3):** под writer-lock был только `closeSession`; `setActive("archive")`,
+чтение messages и ZIP шли вне лока, rowcount UPDATE игнорировался → двойной триггер
+(таймаут-монитор × /end) давал двойную LLM-суммаризацию и дубликаты строк `summaries`.
+**Решение 1:** `doEndActiveSession` целиком под `concurrencyGuard.withWriteLock`, активная сессия
+повторно выбирается уже под локом — второй триггер получает `findActive()=empty` → no-op.
+**Проблема 2 (спека 01-04, риск 5):** подписка стрима отменялась только при shutdown; ответ
+ассистента мог дописаться и персиститься в закрытую сессию ПОСЛЕ архивации → архив без
+полной переписки (нарушение FR-RP-03).
+**Решение 2:** порт `services/DialogStreamControl { void abortAndPersistPartial(); }`,
+реализация — `ChatController` (ui→services легально; `ObjectProvider` в `SessionEndService`
+разрывает конструкторный цикл ChatController↔SessionEndService). `SessionEndService` зовёт порт
+первым делом внутри лока: подписка отменяется, накопленный частичный ответ персистится
+через `RawPersistService` (реентерантный лок) — снапшот messages всегда полный. Работает для
+всех триггеров (кнопка /end, `/end`, таймаут, shutdown, crash-recovery).
+**Проверка:** SessionEndServiceIT.doubleTrigger (2 потока → 1 summary-строка, 1 ZIP, 1 вызов
+summarize); ChatControllerTest.abortActiveStream (dispose + персист частичного ответа);
+`./gradlew build` — SUCCESS.
+
+## 02/xx — бюджет транскрипта суммаризации; id саммари 16 hex
+
+**Дата:** 2026-10-20 (аудит фаз 00–02)
+**Тип:** audit-fix
+**Проблема 1:** `renderTranscript` не ограничивал длину транскрипта → длинная сессия может
+превысить num-ctx (16384) модели, суммаризация упадёт на стороне Ollama. Спека 02-01 молчала.
+**Решение 1:** бюджет `remembrancer.tasks.summarize.transcript-max-chars` (дефолт 12000,
+запас ниже num-ctx; дефолт только в `RemembrancerProperties`); при превышении берутся самые
+поздние реплики (recent-first), строки-заглушки «(Ранние реплики опущены.)» перед списком;
+реплика длиннее бюджета срезается с головы. Строка-заглушка — часть промпта для LLM (промпт-слой
+русскоязычный per workspace/prompts/summarize.md), к UI-i18n отношения не имеет.
+**Проблема 2:** id саммари — 8 hex при 16 hex у сессий; унифицировано до 16 hex (8 байт).
+**Проверка:** SummarizationServiceTest (бюджет: in/out/перегруженная реплика/точное попадание;
+негативный summarize → RuntimeException); SummaryServiceIT (регексы 16 hex, rollback-тест
+FR-S-04); `./gradlew build` — SUCCESS.

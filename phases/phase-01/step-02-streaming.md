@@ -104,7 +104,7 @@ dialogChatClient.prompt()
 
 ### 5. Отмена и жизненный цикл
 
-- Хранить `reactor.core.Disposable` (или иной дескриптор подписки) в `ChatController`; при завершении приложения (`ApplicationShutdownEvent`/закрытие окна) отменять активную подписку, чтобы оборвать поток к Ollama.
+- Хранить `reactor.core.Disposable` (или иной дескриптор подписки) в `ChatController`; при завершении приложения (`ApplicationShutdownEvent`/закрытие окна) отменять активную подписку, чтобы оборвать поток к Ollama. Аудит фазы 01 (`ralph/DECISIONS.md` 01/xx): отмена активной подписки с сохранением частичного ответа выполняется для **любого** триггера закрытия сессии — через порт `DialogStreamControl` (реализация `ChatController`), вызываемый `SessionEndService` до снапшота `messages` (FR-RP-03).
 - Во время активного стрима `sendButton`/`inputField` отключены (`setBusy(true)`) — повторный ввод исключён (как в `00-07`/`01-01`).
 - `setBusy(false)` обязателен **в обоих** терминальных исходах (`onComplete` и `error`), иначе UI останется заблокированным.
 
