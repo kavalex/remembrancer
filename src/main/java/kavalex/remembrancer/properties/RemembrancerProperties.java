@@ -182,6 +182,10 @@ public class RemembrancerProperties {
             private String model = "qwen2.5:7b-instruct";
 
             private double temperature = 0.1;
+
+            /** Бюджет символов транскрипта для LLM (запас ниже num-ctx 16384; Step 02-01). */
+            @Positive
+            private int transcriptMaxChars = 12_000;
         }
     }
 }
