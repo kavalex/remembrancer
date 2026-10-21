@@ -8,8 +8,12 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import kavalex.remembrancer.core.ChoiceOption;
 import kavalex.remembrancer.i18n.I18n;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Главный чат-компонент (шаг 00-07): история сообщений, поле ввода, кнопка
@@ -30,6 +34,7 @@ public class ChatView {
 
     private Runnable sendAction;
     private Runnable endSessionAction;
+    private Consumer<List<ChoiceOption>> topicSelectionAction;
     private boolean built;
     private boolean assistantLineStarted;
 
@@ -158,6 +163,57 @@ public class ChatView {
         sendButton.setDisable(busy);
         inputField.setDisable(busy);
         endSessionButton.setDisable(busy);
+    }
+
+    /**
+     * Сообщает UI текущую тему сессии после авто-выбора greeting-router (шаг 03-05,
+     * FR-G-02).
+     *
+     * <p>Индикатор темы в заголовке и селектор тем появятся в шаге 03-07; здесь —
+     * информационная строка, подтверждающая, что тема назначена.
+     *
+     * @param topicId идентификатор назначенной темы
+     */
+    public void setTopic(String topicId) {
+        ensureBuilt();
+        showInfo(i18n.get("topic.assigned", topicId));
+    }
+
+    /**
+     * Регистрирует обработчик запроса выбора темы (шаг 03-05).
+     *
+     * <p>Greeting-router может вернуть {@code NeedsSelection} — уверенности не хватило
+     * для авто-выбора. Полноценные кнопки выбора темы появляются в шаге 03-07; пока
+     * обработчик не зарегистрирован, {@link #offerTopicSelection(List)} показывает
+     * нейтральную строку и <b>не блокирует диалог</b> (WF-6).
+     *
+     * @param action получает отсортированный список кандидатов; выбранный пользователем
+     *               {@code topicId} передаётся в {@code SessionService.assignTopic} вызывающим
+     */
+    public void onTopicSelectionRequest(java.util.function.Consumer<List<ChoiceOption>> action) {
+        this.topicSelectionAction = action;
+    }
+
+    /**
+     * Просит пользователя выбрать тему из кандидатов (шаг 03-05, FR-G-02).
+     *
+     * <p>Диалог при этом не прерывается: сообщение уже отправлено в LLM (WF-6).
+     *
+     * @param options кандидаты, отсортированные по убыванию вероятности
+     */
+    public void offerTopicSelection(List<ChoiceOption> options) {
+        ensureBuilt();
+        if (topicSelectionAction != null) {
+            topicSelectionAction.accept(options);
+            return;
+        }
+        // Обработчик появится в 03-07; до этого — информационная строка без кнопок,
+        // чтобы пользователь понимал, что тема пока не выбрана.
+        if (options.isEmpty()) {
+            showInfo(i18n.get("topic.selection.unavailable"));
+        } else {
+            showInfo(i18n.get("topic.selection.pending", options.size()));
+        }
     }
 
     private void wireSend() {

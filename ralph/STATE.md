@@ -1,10 +1,10 @@
 # Текущий шаг
 
 **Фаза:** 03
-**Шаг:** 03-05
+**Шаг:** 03-06
 **STATUS:** in_progress
-**Начат:** 2026-10-21T12:35:00+03:00
-**Обновлён:** 2026-10-21T12:35:00+03:00
+**Начат:** 2026-10-21T12:50:00+03:00
+**Обновлён:** 2026-10-21T12:50:00+03:00
 
 ## Прогресс (фаза 03)
 
@@ -12,7 +12,7 @@
 - [x] 03-02 — DeBERTa-v3 tokenizer (DJL `ai.djl.huggingface:tokenizers:0.38.0`)
 - [x] 03-03 — `DecisionService`: `choose`, `score`, `noul`
 - [x] 03-04 — `TopicRepository` к существующей таблице `topics`; список тем по умолчанию
-- [ ] 03-05 — Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4)
+- [x] 03-05 — Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4)
 - [ ] 03-06 — Input guardrails (`Noul`) параллельно генерации; confidence gating (`Score`)
 - [ ] 03-07 — Дерево тем в UI и заголовок чата
 - [ ] 03-08 — Команды `/topic`, `/topics`, `/new`
@@ -35,7 +35,11 @@ GLiNER, позиции маркеров), `LogitConverters` (sigmoid вмест�
 Шаг 03-04: `TopicRepository`/`TopicRow`/`JdbcTopicRepository`, `TopicIds.kebab` (транслитерация),
 `TopicSeedService` (seeding при пустой таблице, вызывается из `StartupInitializer`), 6 дефолтных тем
 в `application.yml`. Отклонения — `ralph/DECISIONS.md` 03/04.
-Шаг 03-05: greeting-router (`core/TopicRouter`) через `DecisionService.choose` и пороги 0.7/0.4.
+Шаг 03-05: `core/TopicDecision` (sealed) + `core/TopicRouter`, `SessionRepository.assignTopic`,
+`SessionService.assignTopic/currentTopicId`, вызов из `ChatController.send` на `chatExecutor`.
+Кнопки выбора темы — 03-07 (`ChatView.onTopicSelectionRequest` — точка подключения).
+Отклонения — `ralph/DECISIONS.md` 03/05.
+Шаг 03-06: input guardrails (`noul`) параллельно генерации; confidence gating (`score`).
 
 ## История переходов
 
@@ -66,3 +70,4 @@ GLiNER, позиции маркеров), `LogitConverters` (sigmoid вмест�
 - 2026-10-21 — завершён шаг 03-02, начат шаг 03-03
 - 2026-10-21 — завершён шаг 03-03, начат шаг 03-04
 - 2026-10-21 — завершён шаг 03-04, начат шаг 03-05
+- 2026-10-21 — завершён шаг 03-05, начат шаг 03-06

@@ -78,6 +78,14 @@ public class JdbcSessionRepository implements SessionRepository {
                 toText(endedAt), endReason, archivePath, messageCount, sessionId);
     }
 
+    @Override
+    public void assignTopic(String sessionId, String topicId) {
+        // «Без темы» хранится как NULL — это и есть отсутствие привязки.
+        jdbcTemplate.update(
+                "UPDATE sessions SET topic_id = ? WHERE session_id = ? AND ended_at IS NULL",
+                topicId, sessionId);
+    }
+
     private Optional<SessionRow> queryOne(String sql, Object... args) {
         List<SessionRow> rows = jdbcTemplate.query(sql, MAPPER, args);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));

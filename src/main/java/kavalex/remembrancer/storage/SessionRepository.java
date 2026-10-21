@@ -30,6 +30,18 @@ public interface SessionRepository {
     Optional<SessionRow> findById(String sessionId);
 
     /**
+     * Привязывает тему к активной сессии (шаг 03-05, greeting-router, FR-D-06).
+     *
+     * <p>{@code UPDATE ... WHERE session_id = ? AND ended_at IS NULL} — закрытая сессия
+     * не затрагивается (повторный вызов для закрытой меняет 0 строк, no-op). Тема
+     * переопределяется без проверки на {@code NULL}: ручной выбор пользователя в UI
+     * (03-07) тоже идёт этим методом.
+     *
+     * @param topicId идентификатор темы из {@code topics}; {@code null} означает «Без темы»
+     */
+    void assignTopic(String sessionId, String topicId);
+
+    /**
      * Инкрементирует {@code message_count} после записи реплики.
      */
     void incrementMessageCount(String sessionId);

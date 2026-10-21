@@ -131,6 +131,27 @@ public class SessionService {
     }
 
     /**
+     * Тема активной сессии; {@code null}, если тема ещё не назначена (шаг 03-05,
+     * FR-G-02). Greeting-router вызывается только при {@code null}, поэтому повторный
+     * инференс по второй реплике не тратит CPU.
+     */
+    public String currentTopicId() {
+        return getOrCreateActive().topicId();
+    }
+
+    /**
+     * Привязывает тему к активной сессии (шаг 03-05): авто-выбор greeting-router
+     * или ручной выбор пользователя (03-07).
+     *
+     * <p>{@code null} — «Без темы»: сессия продолжается, но остальные саммари этой
+     * сессии не привязываются к теме (FR-G-02, WF-2 §4.3).
+     */
+    public void assignTopic(String sessionId, String topicId) {
+        sessionRepository.assignTopic(sessionId, topicId);
+        log.info("Тема сессии назначена: sessionId={}, topicId={}", sessionId, topicId);
+    }
+
+    /**
      * Сбрасывает кэш активной сессии после её завершения (шаг 01-04): следующий
      * {@link #sessionId()} создаст новую сессию. Источник истины — таблица
      * {@code sessions}, кэш лишь ускоряет доступ.

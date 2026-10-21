@@ -1,6 +1,7 @@
 package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
+import kavalex.remembrancer.core.TopicRouter;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.GreetingService;
 import kavalex.remembrancer.services.RawPersistService;
@@ -83,6 +84,9 @@ class ChatControllerTest {
     private GreetingService greetingService;
 
     @Mock
+    private TopicRouter topicRouter;
+
+    @Mock
     private I18n i18n;
 
     @Mock
@@ -106,6 +110,7 @@ class ChatControllerTest {
                 rawPersistService,
                 sessionEndService,
                 greetingService,
+                topicRouter,
                 i18n,
                 executor);
     }

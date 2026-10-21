@@ -2,6 +2,8 @@ package kavalex.remembrancer.ui;
 
 import jakarta.annotation.PostConstruct;
 import javafx.application.Platform;
+import kavalex.remembrancer.core.TopicDecision;
+import kavalex.remembrancer.core.TopicRouter;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.GreetingAfterSession;
 import kavalex.remembrancer.services.GreetingService;
@@ -59,6 +61,7 @@ public class ChatController implements DialogStreamControl {
     private final RawPersistService rawPersistService;
     private final SessionEndService sessionEndService;
     private final GreetingService greetingService;
+    private final TopicRouter topicRouter;
     private final I18n i18n;
 
     @Qualifier("chatExecutor")
@@ -112,8 +115,48 @@ public class ChatController implements DialogStreamControl {
             return;
         }
 
+        // Greeting-router (шаг 03-05): тема определяется по первому сообщению сессии.
+        // Выполняется на executor, а не на FX-потоке: инференс GLiNER занимает ~300–500 мс CPU
+        // (spike 00/08). Сбой Decision-слоя не блокирует генерацию — реплика уже сохранена,
+        // а пользователь получает сообщение об ошибке и обычный ответ ассистента
+        // (FR-G-07 «не блокирует», FR-D-06 «ошибка не блокирует»).
+        executor.execute(() -> routeTopic(sessionId, text));
+
         StringBuffer answer = new StringBuffer();
         executor.execute(() -> startStream(sessionId, text, answer));
+    }
+
+    /**
+     * Определяет тему сессии по первому сообщению (шаг 03-05, FR-D-06, FR-G-02).
+     *
+     * <p>Вызывается с {@code chatExecutor}. Ошибка маршрутизации ловится и показывается
+     * в UI, но <b>не отменяет генерацию</b>: тема — улучшение ответа, а не условие его получения.
+     */
+    private void routeTopic(String sessionId, String firstMessage) {
+        try {
+            String currentTopicId = sessionService.currentTopicId();
+            TopicDecision decision = topicRouter.route(firstMessage, currentTopicId);
+            Platform.runLater(() -> applyTopicDecision(sessionId, decision));
+        } catch (RuntimeException ex) {
+            log.error("Не удалось определить тему сессии (sessionId={}): {}",
+                    sessionId, ex.getMessage(), ex);
+            Platform.runLater(() -> chatView.showError(
+                    i18n.get("topic.route.error", String.valueOf(ex.getMessage()))));
+        }
+    }
+
+    /** Применяет решение маршрутизатора: привязка темы и/или показ выбора темы. */
+    private void applyTopicDecision(String sessionId, TopicDecision decision) {
+        switch (decision) {
+            case TopicDecision.KeepExisting ignored -> {
+                // Тема уже назначена ранее — ничего не делаем.
+            }
+            case TopicDecision.AutoAssign auto -> {
+                sessionService.assignTopic(sessionId, auto.topicId());
+                chatView.setTopic(auto.topicId());
+            }
+            case TopicDecision.NeedsSelection needs -> chatView.offerTopicSelection(needs.options());
+        }
     }
 
     /**
