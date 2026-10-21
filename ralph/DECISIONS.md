@@ -587,3 +587,32 @@ warm-up «через @PostConstruct». Три отклонения от спек
 → `IllegalStateException` с путём и подсказкой, resolve, дефолты секции; `DecisionModelIT`
 пропускается без модели, при наличии проверяет load/warm-up/IO `input_ids`+`attention_mask`);
 `git status` не показывает `*.onnx`; README копируется в `<workspace>/models/decision/`.
+
+## 03/02 — версия DJL-токенизатора в Version Catalog (`0.38.0`, не `0.21.0-0.38.0`)
+
+**Дата:** 2026-10-21
+**Тип:** deviated (критерий завершения №2 шага `03-02`)
+**Причина:** критерий требует в `gradle/libs.versions.toml` `djlTokenizers = "0.21.0-0.38.0"`.
+Проверка `maven-metadata.xml` (`repo1.maven.org/maven2/ai/djl/huggingface/tokenizers/`)
+показывает, что артефакт `ai.djl.huggingface:tokenizers` имеет версии `0.15.0 … 0.39.0`;
+строки `0.21.0-0.38.0` среди них нет. Это нативная версия сборки tokenizers (из
+`native/lib/tokenizers.properties`), попавшая в отчёт spike `00-08` как `0.21.0-0.38.0`.
+`./gradlew dependencyInsight` подтверждает резолв `ai.djl.huggingface:tokenizers:0.38.0`.
+**Что изменено:** `djlTokenizers = "0.38.0"` в `gradle/libs.versions.toml` (с комментарием,
+поясняющим, что `0.21.0-0.38.0` — версия нативной сборки внутри jar). `build.gradle.kts`
+использует `libs.djl.tokenizers`.
+**Альтернативы:** указать `0.21.0-0.38.0` — сборка падает (артефакт не существует); поднять до
+`0.39.0` — вне объёма шага и spike-факта. Отклонены.
+**Проверка:** `./gradlew build` — SUCCESS; `DecisionTokenizerTest` (8 тестов) — зелёный.
+
+## 03/02 — лог загрузки токенизатора: поле `tokenizer_load_ms`; тесты на реальном `tokenizer.json`
+
+**Дата:** 2026-10-21
+**Тип:** clarification
+**Причина:** критерий №4 требует логировать `tokenizer_load_ms`. В реализации поле называлось
+`load_ms`. Переименовано в `tokenizer_load_ms` в `DecisionTokenizer.open`.
+**Замечание:** в `build/step-0302-workspace/models/decision/` присутствует реальный
+`tokenizer.json` (8.3 МБ, каталог `build/` в `.gitignore`), поэтому тесты, требующие файла
+(round-trip, CLS/SEP, обрезка 512, стабильность id), не пропускаются, а реально проходят:
+`DecisionTokenizerTest` — 8/8 без скипов. Путь по умолчанию берётся из системного свойства
+`remembrancer.test.decision-tokenizer` (иначе `build/step-0302-workspace/…`).

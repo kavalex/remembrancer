@@ -1,15 +1,15 @@
 # Текущий шаг
 
 **Фаза:** 03
-**Шаг:** 03-02
+**Шаг:** 03-03
 **STATUS:** in_progress
-**Начат:** 2026-10-20T15:05:00+03:00
-**Обновлён:** 2026-10-20T15:05:00+03:00
+**Начат:** 2026-10-21T09:20:00+03:00
+**Обновлён:** 2026-10-21T09:20:00+03:00
 
 ## Прогресс (фаза 03)
 
 - [x] 03-01 — ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память
-- [ ] 03-02 — DeBERTa-v3 tokenizer (DJL, выбран в spike 00-08)
+- [x] 03-02 — DeBERTa-v3 tokenizer (DJL `ai.djl.huggingface:tokenizers:0.38.0`)
 - [ ] 03-03 — `DecisionService`: `choose`, `score`, `noul`
 - [ ] 03-04 — `TopicRepository` к существующей таблице `topics`; список тем по умолчанию
 - [ ] 03-05 — Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4)
@@ -22,8 +22,13 @@
 Фаза 00 завершена (8/8).
 Фаза 01 завершена (5/5).
 Фаза 02 завершена (6/6).
-Фаза 03 в работе (1/8). Шаг 03-01: ONNX Runtime Java API + загрузка модели GLiNER2.5-Decide-ONNX — завершён.
-Шаг 03-02: DeBERTa-v3 tokenizer (DJL `ai.djl.huggingface:tokenizers:0.21.0-0.38.0`, выбран в spike 00-08).
+Фаза 03 в работе (2/8). Шаг 03-01: ONNX Runtime Java API + загрузка модели GLiNER2.5-Decide-ONNX — завершён.
+Шаг 03-02: DeBERTa-v3 tokenizer (DJL) — завершён. `DecisionTokenizer` (обёртка над DJL `HuggingFaceTokenizer`),
+`DecisionTokenizerConfig` (@Lazy) + `DecisionTokenizerInitializer` (ApplicationRunner), `tokenizerPath` в
+`RemembrancerProperties.Decision` (дефолт `models/decision/tokenizer.json`). `DecisionTokenizerTest` 8/8 на
+реальном `tokenizer.json` (round-trip, CLS/SEP, обрезка 512, fail-fast). Отклонение: `djlTokenizers = "0.38.0"`
+(артефакт), не `"0.21.0-0.38.0"` (нативная сборка) — см. `ralph/DECISIONS.md` 03/02.
+Шаг 03-03: `DecisionService` (`choose`/`score`/`noul`).
 
 ## История переходов
 
@@ -51,3 +56,4 @@
 - 2026-10-19 — завершён шаг 02-06; фаза 02 завершена, STATUS: phase_done
 - 2026-10-20 — начата фаза 03, шаг 03-01
 - 2026-10-20 — завершён шаг 03-01, начат шаг 03-02
+- 2026-10-21 — завершён шаг 03-02, начат шаг 03-03

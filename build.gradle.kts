@@ -58,6 +58,9 @@ dependencies {
     // --- ONNX Runtime ---
     implementation(libs.onnxruntime)
 
+    // --- Decision (GLiNER2.5-Decide tokenizer, шаг 03-02) ---
+    implementation(libs.djl.tokenizers)
+
     // --- JavaFX ---
     implementation(libs.javafx.controls)
     implementation(libs.javafx.fxml)

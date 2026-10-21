@@ -122,6 +122,15 @@ public class RemembrancerProperties {
         private String modelPath = "models/decision/model.onnx";
 
         /**
+         * Путь к {@code tokenizer.json} DeBERTa-v3 токенизатора (шаг 03-02). Поставляется вместе
+         * с моделью (та же выгрузка onnx-community/GLiNER2.5-Decide-ONNX), поэтому размещается в
+         * {@code <workspace>/models/decision/} (согласованность с {@link #modelPath}, 03-01).
+         * Дефолт задан один раз здесь, в {@code application.yml} не дублируется (ENGINEERING §3.3, §8).
+         */
+        @NotBlank
+        private String tokenizerPath = "models/decision/tokenizer.json";
+
+        /**
          * Число intra-op потоков CPU для ONNX Runtime (spike 00/08: 1 поток).
          */
         @Positive
