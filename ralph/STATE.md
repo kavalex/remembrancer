@@ -1,17 +1,17 @@
 # Текущий шаг
 
 **Фаза:** 03
-**Шаг:** 03-04
+**Шаг:** 03-05
 **STATUS:** in_progress
-**Начат:** 2026-10-21T12:20:00+03:00
-**Обновлён:** 2026-10-21T12:20:00+03:00
+**Начат:** 2026-10-21T12:35:00+03:00
+**Обновлён:** 2026-10-21T12:35:00+03:00
 
 ## Прогресс (фаза 03)
 
 - [x] 03-01 — ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память
 - [x] 03-02 — DeBERTa-v3 tokenizer (DJL `ai.djl.huggingface:tokenizers:0.38.0`)
 - [x] 03-03 — `DecisionService`: `choose`, `score`, `noul`
-- [ ] 03-04 — `TopicRepository` к существующей таблице `topics`; список тем по умолчанию
+- [x] 03-04 — `TopicRepository` к существующей таблице `topics`; список тем по умолчанию
 - [ ] 03-05 — Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4)
 - [ ] 03-06 — Input guardrails (`Noul`) параллельно генерации; confidence gating (`Score`)
 - [ ] 03-07 — Дерево тем в UI и заголовок чата
@@ -32,7 +32,10 @@
 GLiNER, позиции маркеров), `LogitConverters` (sigmoid вместо softmax — ломала бы шкалу порогов WF-6),
 `DecisionService` через `ObjectProvider` (ленивые бины модели/токенизатора не роняют контекст).
 Отклонения от спеки — `ralph/DECISIONS.md` 03/03.
-Шаг 03-04: `TopicRepository` к существующей таблице `topics`.
+Шаг 03-04: `TopicRepository`/`TopicRow`/`JdbcTopicRepository`, `TopicIds.kebab` (транслитерация),
+`TopicSeedService` (seeding при пустой таблице, вызывается из `StartupInitializer`), 6 дефолтных тем
+в `application.yml`. Отклонения — `ralph/DECISIONS.md` 03/04.
+Шаг 03-05: greeting-router (`core/TopicRouter`) через `DecisionService.choose` и пороги 0.7/0.4.
 
 ## История переходов
 
@@ -62,3 +65,4 @@ GLiNER, позиции маркеров), `LogitConverters` (sigmoid вмест�
 - 2026-10-20 — завершён шаг 03-01, начат шаг 03-02
 - 2026-10-21 — завершён шаг 03-02, начат шаг 03-03
 - 2026-10-21 — завершён шаг 03-03, начат шаг 03-04
+- 2026-10-21 — завершён шаг 03-04, начат шаг 03-05

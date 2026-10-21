@@ -1,6 +1,7 @@
 package kavalex.remembrancer.config;
 
 import kavalex.remembrancer.services.SessionEndService;
+import kavalex.remembrancer.services.TopicSeedService;
 import kavalex.remembrancer.storage.FlywayRunner;
 import kavalex.remembrancer.storage.ProcessingRepository;
 import lombok.RequiredArgsConstructor;
@@ -29,10 +30,14 @@ public class StartupInitializer implements ApplicationRunner {
     private final FlywayRunner flywayRunner;
     private final ProcessingRepository processingRepository;
     private final SessionEndService sessionEndService;
+    private final TopicSeedService topicSeedService;
 
     @Override
     public void run(ApplicationArguments args) {
         flywayRunner.migrate();
+        // Темы нужны до первого вызова greeting-router (03-05), поэтому seeding идёт
+        // до crash-recovery: пустая БД без тем — это и есть первый запуск.
+        topicSeedService.seedDefaultsIfEmpty();
         processingRepository.clearStaleProcessing();
         sessionEndService.recoverCrashedSession();
     }

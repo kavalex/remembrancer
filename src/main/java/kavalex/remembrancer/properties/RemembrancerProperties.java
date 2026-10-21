@@ -53,6 +53,9 @@ public class RemembrancerProperties {
     private Decision decision = new Decision();
 
     @Valid
+    private Topics topics = new Topics();
+
+    @Valid
     private Preflight preflight = new Preflight();
 
     @Valid
@@ -141,6 +144,45 @@ public class RemembrancerProperties {
         public static class GreetingRouter {
             private double thresholdAuto = 0.7;
             private double thresholdList = 0.4;
+        }
+    }
+
+    /**
+     * Настройки тем (шаг 03-04, FR-G-06).
+     *
+     * <p><b>Дефолтного списка тем в классе нет намеренно</b> (ENGINEERING §8, «Дубль дефолта»):
+     * единственный источник значений — {@code application.yml}, секция
+     * {@code remembrancer.topics.defaults}. Пустой список в конфигурации прерывает запуск
+     * ({@code @NotEmpty}) — приложению без тем нельзя работать: greeting-router (03-05)
+     * и дерево тем (03-07) строятся на них.
+     */
+    @Getter
+    @Setter
+    public static class Topics {
+
+        /** Темы, которые добавляются при первом запуске в пустую таблицу {@code topics}. */
+        @Valid
+        @NotEmpty
+        private List<DefaultTopic> defaults = List.of();
+
+        /**
+         * Одна дефолтная тема из конфигурации.
+         *
+         * @param topicId     идентификатор (kebab-case, как даёт {@code TopicIds.kebab})
+         * @param displayName отображаемое имя (метка классификатора GLiNER, 03-05)
+         * @param description описание темы (необязательно)
+         */
+        @Getter
+        @Setter
+        public static class DefaultTopic {
+
+            @NotBlank
+            private String topicId;
+
+            @NotBlank
+            private String displayName;
+
+            private String description;
         }
     }
 

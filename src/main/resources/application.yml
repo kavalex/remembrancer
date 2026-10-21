@@ -57,6 +57,29 @@ remembrancer:
     greeting-router:
       threshold-auto: 0.7
       threshold-list: 0.4
+  # Список тем по умолчанию (FR-G-06) — единственный источник значений.
+  # Применяется один раз, при первом запуске в пустую таблицу topics;
+  # темы, созданные пользователем, не затрагиваются (шаг 03-04).
+  topics:
+    defaults:
+      - topic-id: payments
+        display-name: Оплата счетов
+        description: Счета, платежи, возвраты, сверки
+      - topic-id: hr
+        display-name: Сотрудники
+        description: Отпуска, справки, найм, адаптация
+      - topic-id: it-support
+        display-name: Технические проблемы
+        description: Сбои, доступы, поддержка, обновления
+      - topic-id: projects
+        display-name: Проекты
+        description: Сроки, планы, статусы, договорённости
+      - topic-id: home
+        display-name: Личное
+        description: Здоровье, семья, дом, увлечения
+      - topic-id: misc
+        display-name: Разное
+        description: Всё, что не относится к остальным темам
   preflight:
     checks:
       llm: true
