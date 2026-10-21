@@ -1,16 +1,16 @@
 # Текущий шаг
 
 **Фаза:** 03
-**Шаг:** 03-03
+**Шаг:** 03-04
 **STATUS:** in_progress
-**Начат:** 2026-10-21T09:20:00+03:00
-**Обновлён:** 2026-10-21T09:20:00+03:00
+**Начат:** 2026-10-21T12:20:00+03:00
+**Обновлён:** 2026-10-21T12:20:00+03:00
 
 ## Прогресс (фаза 03)
 
 - [x] 03-01 — ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память
 - [x] 03-02 — DeBERTa-v3 tokenizer (DJL `ai.djl.huggingface:tokenizers:0.38.0`)
-- [ ] 03-03 — `DecisionService`: `choose`, `score`, `noul`
+- [x] 03-03 — `DecisionService`: `choose`, `score`, `noul`
 - [ ] 03-04 — `TopicRepository` к существующей таблице `topics`; список тем по умолчанию
 - [ ] 03-05 — Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4)
 - [ ] 03-06 — Input guardrails (`Noul`) параллельно генерации; confidence gating (`Score`)
@@ -28,7 +28,11 @@
 `RemembrancerProperties.Decision` (дефолт `models/decision/tokenizer.json`). `DecisionTokenizerTest` 8/8 на
 реальном `tokenizer.json` (round-trip, CLS/SEP, обрезка 512, fail-fast). Отклонение: `djlTokenizers = "0.38.0"`
 (артефакт), не `"0.21.0-0.38.0"` (нативная сборка) — см. `ralph/DECISIONS.md` 03/02.
-Шаг 03-03: `DecisionService` (`choose`/`score`/`noul`).
+Шаг 03-03: `DecisionService` (`choose`/`score`/`noul`) — завершён. `GlinerPrompt` (форма промпта
+GLiNER, позиции маркеров), `LogitConverters` (sigmoid вместо softmax — ломала бы шкалу порогов WF-6),
+`DecisionService` через `ObjectProvider` (ленивые бины модели/токенизатора не роняют контекст).
+Отклонения от спеки — `ralph/DECISIONS.md` 03/03.
+Шаг 03-04: `TopicRepository` к существующей таблице `topics`.
 
 ## История переходов
 
@@ -57,3 +61,4 @@
 - 2026-10-20 — начата фаза 03, шаг 03-01
 - 2026-10-20 — завершён шаг 03-01, начат шаг 03-02
 - 2026-10-21 — завершён шаг 03-02, начат шаг 03-03
+- 2026-10-21 — завершён шаг 03-03, начат шаг 03-04

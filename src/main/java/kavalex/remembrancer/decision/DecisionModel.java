@@ -3,6 +3,7 @@ package kavalex.remembrancer.decision;
 import ai.onnxruntime.NodeInfo;
 import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
+import ai.onnxruntime.OnnxValue;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
@@ -55,6 +56,18 @@ public final class DecisionModel implements AutoCloseable {
      * Число итераций warm-up для стабилизации первых прогонов ORT.
      */
     private static final int WARMUP_ITERATIONS = 3;
+
+    /** Имя входа id токенов (зафиксировано логом IO сессии, шаг 03-01). */
+    private static final String INPUT_IDS = "input_ids";
+
+    /** Имя входа маски внимания (шаг 03-01). */
+    private static final String ATTENTION_MASK = "attention_mask";
+
+    /** Имя входа позиций маркеров {@code [L]} (шаг 03-01). */
+    private static final String MARKER_POSITIONS = "marker_positions";
+
+    /** Имя выхода логитов (шаг 03-01). */
+    private static final String LOGITS = "logits";
 
     private final OrtEnvironment environment;
     private final OrtSession session;
@@ -180,6 +193,57 @@ public final class DecisionModel implements AutoCloseable {
                 stats.heapMb(), stats.committedMb(), stats.loadMs(),
                 stats.inputNames(), stats.outputNames(), stats.inputShapes(), stats.outputShapes());
         return stats;
+    }
+
+    /**
+     * Запускает инференс на уже подготовленных входах (шаг 03-03, {@code core/DecisionService}).
+     *
+     * <p>Вендорные типы ORT остаются внутри обёртки (ENGINEERING §1: не протекают в публичные API):
+     * метод принимает сырые {@code long[]}-массивы и возвращает сырые {@code float[]}-логиты выхода
+     * {@code logits}. Порядок входов фиксирован моделью (03-01): {@code input_ids},
+     * {@code attention_mask}, {@code marker_positions}; форма каждого — {@code (1, len)}.
+     *
+     * @param inputIds         id токенов без {@code [CLS]}/{@code [SEP]}
+     * @param attentionMask    маска внимания (1 для значимых токенов)
+     * @param markerPositions позиции токенов {@code [L]} в {@code inputIds}
+     * @return логиты выхода {@code logits} формы {@code (1, markers)} в виде плоского массива
+     */
+    public float[] runInference(long[] inputIds, long[] attentionMask, long[] markerPositions) {
+        if (inputIds.length != attentionMask.length) {
+            throw new IllegalStateException("Несовпадение длин input_ids и attention_mask: "
+                    + inputIds.length + " vs " + attentionMask.length);
+        }
+        if (markerPositions.length == 0) {
+            throw new IllegalStateException("Пустой marker_positions — список меток не задан");
+        }
+
+        Map<String, OnnxTensor> inputs = new LinkedHashMap<>();
+        try {
+            inputs.put(INPUT_IDS, OnnxTensor.createTensor(environment,
+                    LongBuffer.wrap(inputIds), new long[]{1, inputIds.length}));
+            inputs.put(ATTENTION_MASK, OnnxTensor.createTensor(environment,
+                    LongBuffer.wrap(attentionMask), new long[]{1, attentionMask.length}));
+            inputs.put(MARKER_POSITIONS, OnnxTensor.createTensor(environment,
+                    LongBuffer.wrap(markerPositions), new long[]{1, markerPositions.length}));
+
+            try (OrtSession.Result result = session.run(inputs)) {
+                OnnxValue value = result.get(LOGITS)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Выход '" + LOGITS + "' отсутствует среди выходов сессии"));
+                if (!(value instanceof OnnxTensor logits)) {
+                    throw new IllegalStateException("Выход модели не является тензором: "
+                            + value.getClass().getSimpleName());
+                }
+                FloatBuffer buffer = logits.getFloatBuffer();
+                float[] flat = new float[buffer.remaining()];
+                buffer.get(flat);
+                return flat;
+            }
+        } catch (OrtException e) {
+            throw new IllegalStateException("Ошибка инференса GLiNER2.5-Decide", e);
+        } finally {
+            inputs.values().forEach(OnnxTensor::close);
+        }
     }
 
     private Map<String, NodeInfo> inputInfo() {
