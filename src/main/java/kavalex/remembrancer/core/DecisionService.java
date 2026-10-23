@@ -8,7 +8,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Единственная точка инференса GLiNER2.5-Decide (шаг 03-03, FR-JEV-05, WF-21, ARCHITECTURE §11).
@@ -33,8 +35,9 @@ import java.util.List;
  * не применяется. Важно другое: инференс CPU-связный и занимает ~300–500 мс (spike 00/08), поэтому
  * вызывать сервис следует с {@code chatExecutor}, а не с FX-потока (зафиксировано в шаге 03-06).
  *
- * <p><b>Ленивая зависимость.</b> Модель (≈832 МБ) и {@code tokenizer.json} — часть поставки и
- * отсутствуют в git (шаги 03-01/03-02), поэтому бины объявлены {@code @Lazy} и внедряются через
+ * <p><b>Ленивая зависимость.</b> Модель (fp16-граф 288 706 Б + внешние веса 872 044 544 Б, ≈832 МБ)
+ * и {@code tokenizer.json} — часть поставки и отсутствуют в git (шаги 03-01/03-02), поэтому бины
+ * объявлены {@code @Lazy} и внедряются через
  * {@link ObjectProvider}: сервис создаётся всегда, а инференс падает fail-fast, если файлов нет.
  * Так контекст поднимается без модели, но и «тихого» режима без модели нет.
  */
@@ -45,8 +48,8 @@ public class DecisionService {
     /** Метки input guardrails: индексы совпадают с {@link LogitConverters}. */
     private static final List<String> NOUL_LABELS = List.of("allow", "deny");
 
-    /** Метка confidence gating: вероятность её применимости и есть уверенность ответа. */
-    private static final List<String> SCORE_LABELS = List.of("confident");
+    /** Метки confidence gating: softmax по двум меткам, {@code score} возвращает P(confident). */
+    private static final List<String> SCORE_LABELS = List.of("confident", "unconfident");
 
     /** Описание задачи для greeting-router (вход модели, не UI-строка). */
     private static final String CHOOSE_TASK = "pick the topic of the message";
@@ -81,7 +84,13 @@ public class DecisionService {
             return Choice.empty();
         }
         List<String> labels = topics.stream().map(TopicCandidate::displayName).toList();
-        double[] probabilities = infer(text, CHOOSE_TASK, labels);
+        Map<String, String> descriptions = new LinkedHashMap<>();
+        for (TopicCandidate topic : topics) {
+            if (topic.description() != null && !topic.description().isBlank()) {
+                descriptions.put(topic.displayName(), topic.description());
+            }
+        }
+        double[] probabilities = infer(text, new GlinerPrompt.Question(CHOOSE_TASK, labels, descriptions));
         Choice choice = LogitConverters.toChoice(topics, probabilities);
         log.info("DecisionService.choose: кандидатов={}, top={} (p={}), latency_ok",
                 topics.size(),
@@ -91,7 +100,8 @@ public class DecisionService {
     }
 
     /**
-     * Confidence gating: уверенность модели в применимости ответа, {@code [0, 1]}.
+     * Confidence gating: уверенность модели, {@code P(confident)} после softmax по двум меткам
+     * {@code confident}/{@code unconfident}, {@code [0, 1]}.
      *
      * <p>Порог — зона вызывающего кода (03-06): значение ниже порога добавляет пометку в UI,
      * но не блокирует ответ.
@@ -99,7 +109,7 @@ public class DecisionService {
      * @throws IllegalStateException модель/токенизатор недоступны или инференс не удался (fail-fast)
      */
     public double score(String text) {
-        double[] probabilities = infer(text, SCORE_TASK, SCORE_LABELS);
+        double[] probabilities = infer(text, new GlinerPrompt.Question(SCORE_TASK, SCORE_LABELS));
         double result = probabilities[0];
         log.info("DecisionService.score: score={}", round(result));
         return result;
@@ -115,7 +125,7 @@ public class DecisionService {
      * @throws IllegalStateException модель/токенизатор недоступны или инференс не удался (fail-fast)
      */
     public Noul noul(String text) {
-        double[] probabilities = infer(text, NOUL_TASK, NOUL_LABELS);
+        double[] probabilities = infer(text, new GlinerPrompt.Question(NOUL_TASK, NOUL_LABELS));
         Noul verdict = LogitConverters.toNoul(probabilities);
         log.info("DecisionService.noul: verdict={}, p_allow={}, p_deny={}",
                 verdict, round(probabilities[LogitConverters.NOUL_ALLOW_INDEX]),
@@ -129,16 +139,26 @@ public class DecisionService {
      * <p>Batching не применяется (single-user, шаг 03-03 §«Что уже сделано»): один запрос —
      * один вызов {@code session.run}.
      */
-    private double[] infer(String text, String task, List<String> labels) {
+    private double[] infer(String text, GlinerPrompt.Question question) {
         DecisionModel model = requireModel();
         DecisionTokenizer tokenizer = requireTokenizer();
 
-        GlinerPrompt.Prompt prompt = GlinerPrompt.build(task, labels, text);
+        String task = question.task();
+        List<String> labels = question.labels();
+        GlinerPrompt.Prompt prompt = GlinerPrompt.build(List.of(question), text);
         DecisionTokenizer.Encoding encoding = tokenizer.encode(prompt.prompt());
 
-        long[] inputIds = withoutSpecialTokens(encoding.inputIds());
-        long[] attentionMask = withoutSpecialTokens(encoding.attentionMask());
-        long[] markerPositions = markerPositions(tokenizer, prompt, inputIds.length);
+        // Эталонная последовательность не содержит [CLS]/[SEP]: токенизатор добавляет их
+        // обёрткой post_processor, сервис срезает первый и последний токены.
+        long[] encodedIds = encoding.inputIds();
+        long[] encodedMask = encoding.attentionMask();
+        if (encodedIds.length < 2 || encodedMask.length != encodedIds.length) {
+            throw new IllegalStateException("Токенизатор вернул некорректную последовательность длиной "
+                    + encodedIds.length + " (ожидались [CLS], токены, [SEP])");
+        }
+        long[] inputIds = Arrays.copyOfRange(encodedIds, 1, encodedIds.length - 1);
+        long[] attentionMask = Arrays.copyOfRange(encodedMask, 1, encodedMask.length - 1);
+        long[] markerPositions = markerPositions(tokenizer, inputIds, labels.size());
 
         long start = System.nanoTime();
         float[] logits = model.runInference(inputIds, attentionMask, markerPositions);
@@ -148,44 +168,36 @@ public class DecisionService {
             throw new IllegalStateException("Модель вернула " + logits.length
                     + " логитов при " + labels.size() + " метках — форма выхода не совпадает с контрактом");
         }
-        double[] probabilities = LogitConverters.sigmoid(logits);
+        double[] probabilities = LogitConverters.softmax(logits);
         log.debug("DecisionService.infer: task={}, меток={}, токенов={}, latency_ms={}",
                 task, labels.size(), inputIds.length, latencyMs);
         return probabilities;
     }
 
     /**
-     * Позиции маркеров в координатах {@code input_ids} (без {@code [CLS]}/{@code [SEP]}).
+     * Позиции маркеров в координатах переданной последовательности.
      *
-     * <p>Считаются инкрементальной токенизацией префикса до каждого маркера включительно: так
-     * позиция не зависит от того, как именно токенизатор дробит строку {@code [L]} на токены.
+     * <p>Маркеры ищутся по id токена {@code [L]} в готовой последовательности; их позиции —
+     * точные индексы этих токенов без какого-либо смещения (контракт эталона). Число найденных
+     * маркеров обязано совпадать с числом меток: расхождение означает обрезку промпта или
+     * нарушение формата.
      *
-     * @throws IllegalStateException если маркер обрезан лимитом длины и ушёл за пределы входа
+     * @throws IllegalStateException если число маркеров не равно числу меток
      */
-    private long[] markerPositions(DecisionTokenizer tokenizer, GlinerPrompt.Prompt prompt, int tokenCount) {
-        List<Integer> ends = prompt.markerEnds();
-        List<Long> positions = new ArrayList<>(ends.size());
-        for (Integer end : ends) {
-            String prefix = prompt.prompt().substring(0, end);
-            long prefixTokens = withoutSpecialTokens(tokenizer.encode(prefix).inputIds()).length;
-            if (prefixTokens >= tokenCount) {
-                throw new IllegalStateException("Маркер метки обрезан лимитом длины токенизатора ("
-                        + prefixTokens + " >= " + tokenCount + "): сократите число тем или длину текста");
+    private long[] markerPositions(DecisionTokenizer tokenizer, long[] inputIds, int labelCount) {
+        long markerId = tokenizer.markerTokenId(GlinerPrompt.MARKER);
+        List<Long> positions = new ArrayList<>(labelCount);
+        for (int i = 0; i < inputIds.length; i++) {
+            if (inputIds[i] == markerId) {
+                positions.add((long) i);
             }
-            positions.add(prefixTokens);
+        }
+        if (positions.size() != labelCount) {
+            throw new IllegalStateException("В последовательности найдено " + positions.size()
+                    + " маркеров при " + labelCount + " метках: промпт обрезан лимитом длины токенизатора "
+                    + "или нарушен формат промпта");
         }
         return positions.stream().mapToLong(Long::longValue).toArray();
-    }
-
-    /**
-     * Убирает {@code [CLS]} в начале и {@code [SEP]} в конце — контракт входа
-     * {@link DecisionModel#runInference} (шаг 03-01/03-03).
-     */
-    private static long[] withoutSpecialTokens(long[] ids) {
-        if (ids.length <= 2) {
-            return new long[0];
-        }
-        return Arrays.copyOfRange(ids, 1, ids.length - 1);
     }
 
     private DecisionModel requireModel() {

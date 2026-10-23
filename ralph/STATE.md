@@ -4,13 +4,13 @@
 **Шаг:** 03-06
 **STATUS:** in_progress
 **Начат:** 2026-10-21T12:50:00+03:00
-**Обновлён:** 2026-10-21T12:50:00+03:00
+**Обновлён:** 2026-10-23T00:00:00+03:00
 
 ## Прогресс (фаза 03)
 
 - [x] 03-01 — ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память
 - [x] 03-02 — DeBERTa-v3 tokenizer (DJL `ai.djl.huggingface:tokenizers:0.38.0`)
-- [x] 03-03 — `DecisionService`: `choose`, `score`, `noul`
+- [x] 03-03 — `DecisionService`: `choose`, `score`, `noul` (приведён к эталону по `FIX-PLAN-2026-10-23.md`)
 - [x] 03-04 — `TopicRepository` к существующей таблице `topics`; список тем по умолчанию
 - [x] 03-05 — Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4)
 - [ ] 03-06 — Input guardrails (`Noul`) параллельно генерации; confidence gating (`Score`)
@@ -28,10 +28,12 @@
 `RemembrancerProperties.Decision` (дефолт `models/decision/tokenizer.json`). `DecisionTokenizerTest` 8/8 на
 реальном `tokenizer.json` (round-trip, CLS/SEP, обрезка 512, fail-fast). Отклонение: `djlTokenizers = "0.38.0"`
 (артефакт), не `"0.21.0-0.38.0"` (нативная сборка) — см. `ralph/DECISIONS.md` 03/02.
-Шаг 03-03: `DecisionService` (`choose`/`score`/`noul`) — завершён. `GlinerPrompt` (форма промпта
-GLiNER, позиции маркеров), `LogitConverters` (sigmoid вместо softmax — ломала бы шкалу порогов WF-6),
-`DecisionService` через `ObjectProvider` (ленивые бины модели/токенизатора не роняют контекст).
-Отклонения от спеки — `ralph/DECISIONS.md` 03/03.
+Шаг 03-03: **приведён к эталону по `ralph/FIX-PLAN-2026-10-23.md`** (2026-10-23). Проверено прогоном
+модели: `DecisionPromptGoldenTest` совпадает с `conversion/reference.json` (`input_ids` — 39 токенов,
+`marker_positions` `[4,6,8,17,19]`), `DecisionServiceIT` — 7 из 8 (порог ≥7/8), `DecisionModelIT`
+выполняется. Конвенция входа: точный формат промпта, `[CLS]`/`[SEP]` срезаются, `marker_positions` —
+точные индексы токенов `[L]` без смещения, вероятности нормируются softmax внутри вопроса.
+Метки `choose` включают описания тем (`[DESCRIPTION] label: desc`). Решение — `ralph/DECISIONS.md` 03/03.
 Шаг 03-04: `TopicRepository`/`TopicRow`/`JdbcTopicRepository`, `TopicIds.kebab` (транслитерация),
 `TopicSeedService` (seeding при пустой таблице, вызывается из `StartupInitializer`), 6 дефолтных тем
 в `application.yml`. Отклонения — `ralph/DECISIONS.md` 03/04.
@@ -71,3 +73,4 @@ GLiNER, позиции маркеров), `LogitConverters` (sigmoid вмест�
 - 2026-10-21 — завершён шаг 03-03, начат шаг 03-04
 - 2026-10-21 — завершён шаг 03-04, начат шаг 03-05
 - 2026-10-21 — завершён шаг 03-05, начат шаг 03-06
+- 2026-10-23 — шаг 03-03 приведён к эталону (`FIX-PLAN-2026-10-23.md`); golden-тест зелёный, состояние 03-06 сохраняется

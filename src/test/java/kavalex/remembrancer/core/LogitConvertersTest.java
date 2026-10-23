@@ -2,8 +2,10 @@ package kavalex.remembrancer.core;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,51 +19,48 @@ class LogitConvertersTest {
 
     private static final double EPSILON = 1e-9;
 
-    // --- sigmoid ---
+    // --- softmax ---
 
     @Test
-    void sigmoid_zeroIsHalf() {
-        assertEquals(0.5, LogitConverters.sigmoid(0.0), EPSILON);
+    void softmax_equalLogitsGiveEqualProbabilities() {
+        assertArrayEquals(new double[]{0.5, 0.5}, LogitConverters.softmax(new float[]{0f, 0f}), EPSILON);
     }
 
     @Test
-    void sigmoid_positiveGrows() {
-        assertEquals(0.7310585786, LogitConverters.sigmoid(1.0), 1e-9);
-        assertEquals(0.8807970779, LogitConverters.sigmoid(2.0), 1e-9);
+    void softmax_sumsToOne() {
+        double[] probabilities = LogitConverters.softmax(new float[]{1f, 2f, 3f});
+
+        assertEquals(1.0, Arrays.stream(probabilities).sum(), EPSILON,
+                "вероятности меток одного вопроса нормированы к 1");
     }
 
     @Test
-    void sigmoid_negativeShrinks() {
-        assertEquals(0.2689414213, LogitConverters.sigmoid(-1.0), 1e-9);
-        assertEquals(0.1192029220, LogitConverters.sigmoid(-2.0), 1e-9);
-    }
-
-    @Test
-    void sigmoid_staysInUnitInterval() {
-        double[] probabilities = LogitConverters.sigmoid(new float[]{-100f, -3f, 0f, 3f, 100f});
-        for (double p : probabilities) {
-            assertTrue(p >= 0.0 && p <= 1.0, "вероятность вне [0,1]: " + p);
-        }
-    }
-
-    @Test
-    void sigmoid_saturatesWithoutOverflow() {
-        // Крайние значения не дают NaN: e^100 и e^-100 переполняются в double,
-        // реализация обязана вернуть насыщенные 0.0/1.0.
-        assertEquals(1.0, LogitConverters.sigmoid(1000.0), EPSILON);
-        assertEquals(0.0, LogitConverters.sigmoid(-1000.0), EPSILON);
-    }
-
-    @Test
-    void sigmoid_preservesOrder() {
-        double[] probabilities = LogitConverters.sigmoid(new float[]{0.1f, 5f, -3f});
+    void softmax_preservesOrderAndGrowsWithLogit() {
+        double[] probabilities = LogitConverters.softmax(new float[]{0.1f, 5f, -3f});
         assertTrue(probabilities[1] > probabilities[0], "больший логит → большая вероятность");
         assertTrue(probabilities[0] > probabilities[2], "больший логит → большая вероятность");
     }
 
     @Test
-    void sigmoid_emptyArrayYieldsEmpty() {
-        assertEquals(0, LogitConverters.sigmoid(new float[0]).length);
+    void softmax_staysFiniteForExtremeLogits() {
+        double[] probabilities = LogitConverters.softmax(new float[]{1000f, -1000f});
+
+        for (double p : probabilities) {
+            assertTrue(Double.isFinite(p), "вероятность конечна: " + p);
+            assertTrue(p >= 0.0 && p <= 1.0, "вероятность вне [0,1]: " + p);
+        }
+        assertEquals(1.0, probabilities[0], EPSILON);
+        assertEquals(0.0, probabilities[1], EPSILON);
+    }
+
+    @Test
+    void softmax_singleLogitIsCertain() {
+        assertArrayEquals(new double[]{1.0}, LogitConverters.softmax(new float[]{42f}), EPSILON);
+    }
+
+    @Test
+    void softmax_emptyArrayYieldsEmpty() {
+        assertEquals(0, LogitConverters.softmax(new float[0]).length);
     }
 
     // --- toChoice ---

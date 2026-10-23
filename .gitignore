@@ -65,5 +65,6 @@ workspace-backup-*/
 
 # Decision-модели (скачиваются в <workspace>/models/decision/, не в git; шаг 03-01)
 *.onnx
+*.onnx_data
 models/decision/
 

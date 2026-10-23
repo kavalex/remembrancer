@@ -268,7 +268,7 @@
 - **Spring AI встроенные:** gate tool calls (`ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`), tool selection (`ToolSearchToolCallingAdvisor`).
 - **Основная LLM:** judge, RAG post-processor, model router.
 - **Правила:** queue prioritization, reflection check.
-**FR-JEV-04.** GLiNER2.5-Decide — 340M параметров, Apache-2.0, ONNX Runtime Java API, DeBERTa-v3-large энкодер. Загружается один раз при старте. Latency ~167 мс на CPU (D-GLINER-ONNX-SETUP).
+**FR-JEV-04.** GLiNER2.5-Decide — 340M параметров, Apache-2.0, ONNX Runtime Java API, DeBERTa-v3-large энкодер. Загружается один раз при старте. Latency ~385 мс на CPU (D-GLINER-ONNX-SETUP).
 **FR-JEV-05.** Типизированные решения: `Choice`, `Score`, `Noul`.
 **FR-JEV-06.** **Fail-fast:** GLiNER2.5-Decide недоступна → операция падает. Pre-flight проверяет модель как критичную (FR-PF-01).
 **FR-JEV-07.** Пороги greeting-router конфигурируемы.
@@ -318,7 +318,7 @@
 ### Производительность
 
 **NFR-PF-01.** Первый токен ответа < 3 сек (локальная LLM).
-**NFR-PF-02.** Определение темы < 1 сек (GLiNER2.5-Decide, ~167 мс).
+**NFR-PF-02.** Определение темы < 1 сек (GLiNER2.5-Decide, ~385 мс).
 **NFR-PF-03.** Суммаризация сессии ≤ 5 мин.
 **NFR-PF-04.** Поиск по саммари (RRF) < 150 мс при 5000 записях.
 **NFR-PF-05.** Pre-flight < 10 сек.

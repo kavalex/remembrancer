@@ -6,16 +6,13 @@ import java.util.List;
 /**
  * Преобразование логитов GLiNER2.5-Decide в типизированные ответы (шаг 03-03, FR-JEV-05, WF-21).
  *
- * <p><b>Почему sigmoid, а не softmax.</b> GLiNER — marker-based модель: выход содержит по одному
- * логиту на каждый маркер метки, и каждая метка оценивается <b>независимо</b> — вопрос «подходит
- * ли текст под метку», а не «какая из меток побеждает в состязании». Softmax нормировал бы метки
- * к сумме 1 и сломал бы шкалу порогов WF-6: пороги {@code 0.7} (авто-выбор темы) и {@code 0.4}
- * (показать список) применяются к <b>одной и той же</b> вероятности и осмыслены только для
- * независимых sigmoid-оценок. Сумма вероятностей тем не равна 1 — это нормально и по контракту
- * шага: «распределение вероятностей по кандидатам» = отсортированный набор независимых оценок.
+ * <p><b>Softmax внутри одного вопроса.</b> Эталонная реализация применяет к логитам меток одного
+ * вопроса устойчивый softmax ({@code exp(z - max) / Σ exp(z - max)}); вероятности меток вопроса
+ * в сумме дают 1. Каждый вызов {@link DecisionService} передаёт метки одного вопроса, поэтому
+ * {@link #softmax(float[])} нормирует весь полученный массив. Пороги {@code 0.7}/{@code 0.4}
+ * применяются к уже нормированной вероятности.
  *
- * <p>Класс содержит только статические чистые функции: тестируется без ORT-сессии и без модели
- * (критерий завершения шага 03-03 №2).
+ * <p>Класс содержит только статические чистые функции: тестируется без ORT-сессии и без модели.
  */
 public final class LogitConverters {
 
@@ -29,31 +26,35 @@ public final class LogitConverters {
     }
 
     /**
-     * Sigmoid по элементам: {@code 1 / (1 + e^(-x))}.
+     * Устойчивый softmax: {@code exp(z_i - max) / Σ exp(z_j - max)}.
      *
-     * <p>Реализовано устойчиво: до {@code -100} и после {@code +100} возвращаются насыщенные
-     * значения {@code 0.0}/{@code 1.0}, без переполнения {@code Math.exp}.
+     * <p>Вычитание максимума предотвращает переполнение {@code Math.exp} при больших логитах.
+     * Сумма результата всегда равна 1 (для непустого массива).
      *
-     * @param logits логиты модели, по одному на метку
-     * @return вероятности {@code [0, 1]} в том же порядке
+     * @param logits логиты модели, по одному на метку одного вопроса
+     * @return вероятности в том же порядке, сумма = 1
      */
-    public static double[] sigmoid(float[] logits) {
+    public static double[] softmax(float[] logits) {
+        if (logits.length == 0) {
+            return new double[0];
+        }
+        float max = logits[0];
+        for (float logit : logits) {
+            if (logit > max) {
+                max = logit;
+            }
+        }
         double[] probabilities = new double[logits.length];
+        double sum = 0;
         for (int i = 0; i < logits.length; i++) {
-            probabilities[i] = sigmoid(logits[i]);
+            double value = Math.exp((double) logits[i] - max);
+            probabilities[i] = value;
+            sum += value;
+        }
+        for (int i = 0; i < probabilities.length; i++) {
+            probabilities[i] /= sum;
         }
         return probabilities;
-    }
-
-    /**
-     * Sigmoid одного логита (устойчивый к переполнению).
-     */
-    public static double sigmoid(double logit) {
-        if (logit >= 0) {
-            return 1.0 / (1.0 + Math.exp(-logit));
-        }
-        double e = Math.exp(logit);
-        return e / (1.0 + e);
     }
 
     /**
@@ -64,7 +65,7 @@ public final class LogitConverters {
      * {@code topics}.
      *
      * @param topics       кандидаты-темы
-     * @param probabilities вероятности из {@link #sigmoid(float[])}
+     * @param probabilities вероятности из {@link #softmax(float[])}
      * @return отсортированный выбор
      * @throws IllegalArgumentException если длины не совпадают
      */
@@ -83,11 +84,10 @@ public final class LogitConverters {
     /**
      * Строит {@link Noul} по вероятностям меток {@code allow}/{@code deny}.
      *
-     * <p>Вердикт — метка с большей вероятностью; ничья (равные вероятности) разрешается в
-     * {@code ALLOW}: запрет требует уверенного отказа, а не неопределённости (deny-as-более-строгий
-     * вариант ложно блокировал бы обычные реплики).
+     * <p>Вердикт — метка с большей вероятностью; ничья разрешается в {@code ALLOW}: запрет
+     * требует уверенного отказа, а неопределённость не должна блокировать обычные реплики.
      *
-     * @param probabilities вероятности из {@link #sigmoid(float[])}; 0 — allow, 1 — deny
+     * @param probabilities вероятности из {@link #softmax(float[])}; 0 — allow, 1 — deny
      */
     public static Noul toNoul(double[] probabilities) {
         if (probabilities.length < 2) {

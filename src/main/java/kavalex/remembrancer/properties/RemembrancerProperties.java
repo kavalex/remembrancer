@@ -120,9 +120,17 @@ public class RemembrancerProperties {
          * используется как есть, относительный — от корня workspace
          * ({@link WorkspaceInitializer#getWorkspaceRoot()}). Дефолт задан один раз здесь,
          * в {@code application.yml} не дублируется (ENGINEERING §3.3, §8).
+         *
+         * <p><b>Имя файла — fp16-вариант.</b> Выгрузка {@code onnx-community/GLiNER2.5-Decide-ONNX}
+         * хранит веса во внешнем файле: граф {@code model_fp16.onnx} (~289 КБ) ссылается на
+         * {@code model_fp16.onnx_data} (872044544 Б, это и есть «≈832 МБ» из spike 00/08).
+         * <b>Оба файла обязательны и не переименовываются</b> — ссылка на внешние данные хранится
+         * внутри графа, и переименование любого из них ломает загрузку (D-GLINER-FP16-EXTERNAL-DATA).
+         * {@code model.onnx} из того же репозитория — fp32-граф с весами на 1,62 ГБ, он здесь
+         * не используется.
          */
         @NotBlank
-        private String modelPath = "models/decision/model.onnx";
+        private String modelPath = "models/decision/model_fp16.onnx";
 
         /**
          * Путь к {@code tokenizer.json} DeBERTa-v3 токенизатора (шаг 03-02). Поставляется вместе

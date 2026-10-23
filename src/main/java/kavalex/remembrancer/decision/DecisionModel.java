@@ -83,7 +83,8 @@ public final class DecisionModel implements AutoCloseable {
      * Открывает модель из файла. Fail-fast: файл обязан существовать и быть обычным файлом,
      * иначе — {@link IllegalStateException} с путём и подсказкой по скачиванию.
      *
-     * @param modelPath абсолютный путь к {@code model.onnx}
+     * @param modelPath абсолютный путь к {@code model_fp16.onnx}; рядом обязателен файл внешних
+     *                  весов {@code model_fp16.onnx_data}
      * @param threads   число intra-op потоков CPU (spike 00/08: 1)
      */
     public static DecisionModel open(Path modelPath, int threads) {
@@ -91,7 +92,8 @@ public final class DecisionModel implements AutoCloseable {
         if (!Files.isRegularFile(path)) {
             throw new IllegalStateException("Модель GLiNER2.5-Decide не найдена: " + path
                     + ". Скачайте onnx-community/GLiNER2.5-Decide-ONNX (Apache-2.0) и положите "
-                    + "model.onnx в <workspace>/models/decision/ (см. README.md в этом каталоге)");
+                    + "model_fp16.onnx вместе с model_fp16.onnx_data в <workspace>/models/decision/ "
+                    + "(см. README.md в этом каталоге)");
         }
 
         long start = System.nanoTime();

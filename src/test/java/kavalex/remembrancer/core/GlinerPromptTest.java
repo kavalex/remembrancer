@@ -5,54 +5,91 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Юнит-тесты сборки промпта {@link GlinerPrompt} (шаг 03-03).
  *
- * <p>Проверяют форму, соответствующую контракту входов GLiNER2.5-Decide
- * ({@code marker_positions} — по одному на метку), и отказ на вырожденных данных.
+ * <p>Фиксируют эталонный формат: маркер перед меткой, блоки через {@code [SEP_STRUCT]},
+ * текст через {@code [SEP_TEXT]}, нормализация текста как в {@code gliner2/processor.py}.
  */
 class GlinerPromptTest {
 
-    @Test
-    void build_containsEveryMarkerAndSeparator() {
-        GlinerPrompt.Prompt prompt = GlinerPrompt.build(
-                "pick the topic", List.of("платежи", "кадры"), "мой вопрос");
+    private static final String TEAM = "team";
+    private static final String URGENT = "urgent";
 
-        assertTrue(prompt.prompt().contains(GlinerPrompt.MARKER), "маркер метки присутствует");
-        assertTrue(prompt.prompt().contains(GlinerPrompt.SEP_STRUCT), "разделитель структур присутствует");
-        assertTrue(prompt.prompt().contains(GlinerPrompt.SEP_TEXT), "разделитель текста присутствует");
-        assertTrue(prompt.prompt().contains("платежи"), "метка попала в промпт");
-        assertTrue(prompt.prompt().endsWith("мой вопрос"), "текст — в конце промпта");
+    @Test
+    void build_matchesReferenceFormat() {
+        GlinerPrompt.Prompt prompt = GlinerPrompt.build(List.of(
+                        new GlinerPrompt.Question(TEAM, List.of("payments", "account", "other")),
+                        new GlinerPrompt.Question(URGENT, List.of("yes", "no"))),
+                "My payouts have failed three times this week and nobody replied to my emails.");
+
+        assertEquals("([P] team ([L] payments[L] account[L] other ) )"
+                        + "[SEP_STRUCT] ([P] urgent ([L] yes[L] no ) )"
+                        + "[SEP_TEXT] my payouts have failed three times this week and nobody replied to my emails .",
+                prompt.prompt());
     }
 
     @Test
-    void build_oneMarkerPerLabel() {
+    void build_markerPrecedesEveryLabel() {
         GlinerPrompt.Prompt prompt = GlinerPrompt.build(
-                "pick the topic", List.of("платежи", "кадры", "ИТ"), "вопрос");
+                "pick the topic", List.of("payments", "account"), "text");
 
-        assertEquals(3, prompt.markerEnds().size(),
-                "по одной позиции маркера на метку — столько же чисел в marker_positions, сколько логитов");
+        assertTrue(prompt.prompt().contains("([L] payments[L] account ) )"),
+                "маркер стоит перед меткой, без хвостового маркера: " + prompt.prompt());
+        assertFalse(prompt.prompt().contains("payments [L]"),
+                "маркер не должен стоять после метки через пробел");
+        assertEquals(2, count(prompt.prompt(), GlinerPrompt.MARKER), "по одному маркеру на метку");
     }
 
     @Test
-    void build_markersOccurInLabelOrder() {
-        GlinerPrompt.Prompt prompt = GlinerPrompt.build(
-                "pick the topic", List.of("первая", "вторая"), "текст");
+    void build_blocksAndTextSeparatedByReferenceTokens() {
+        GlinerPrompt.Prompt prompt = GlinerPrompt.build(List.of(
+                        new GlinerPrompt.Question(TEAM, List.of("payments")),
+                        new GlinerPrompt.Question(URGENT, List.of("yes"))),
+                "text");
 
-        List<Integer> ends = prompt.markerEnds();
-        assertTrue(ends.get(0) < ends.get(1), "позиции маркеров возрастают в порядке меток");
-        assertEquals(GlinerPrompt.MARKER,
-                prompt.prompt().substring(ends.get(0) - GlinerPrompt.MARKER.length(), ends.get(0)),
-                "каждая позиция указывает на конец маркера");
+        assertEquals(1, count(prompt.prompt(), GlinerPrompt.SEP_STRUCT),
+                "между двумя блоками ровно один [SEP_STRUCT]");
+        assertEquals(1, count(prompt.prompt(), GlinerPrompt.SEP_TEXT));
+        assertTrue(prompt.prompt().contains(")[SEP_STRUCT] ([P] "),
+                "пробел после [SEP_STRUCT] и отсутствие пробела перед ним");
+        assertTrue(prompt.prompt().contains(")[SEP_TEXT] text"));
+        assertFalse(prompt.prompt().contains(GlinerPrompt.SEP_STRUCT + " " + GlinerPrompt.SEP_TEXT),
+                "перед текстом нет лишнего [SEP_STRUCT]");
     }
 
     @Test
-    void build_nullTextTreatedAsEmpty() {
-        GlinerPrompt.Prompt prompt = GlinerPrompt.build("task", List.of("метка"), null);
-        assertTrue(prompt.prompt().endsWith(" "), "null-текст даёт пустой хвост, а не падение");
+    void build_normalizesTextLikeReference() {
+        assertEquals("hello world .", text("  Hello   WORLD  "));
+        assertEquals("готово !", text("Готово!"));
+        assertEquals("e-mail : test@example.com .", text("E-mail: Test@Example.com"));
+        assertEquals(".", text(null));
+        assertEquals(".", text("   "));
+    }
+
+    @Test
+    void build_includesLabelDescriptionsInTask() {
+        GlinerPrompt.Prompt prompt = GlinerPrompt.build(List.of(new GlinerPrompt.Question(
+                        "topic", List.of("hr", "it"), java.util.Map.of("hr", "Отпуска", "it", "Сбои"))),
+                "text");
+
+        assertTrue(prompt.prompt().contains(
+                        "([P] topic [DESCRIPTION] hr: Отпуска [DESCRIPTION] it: Сбои ([L] hr[L] it ) )"),
+                "описания меток идут в описании задачи по эталону: " + prompt.prompt());
+    }
+
+    @Test
+    void build_keepsMultiWordLabelInsideSingleMarker() {
+        GlinerPrompt.Prompt prompt = GlinerPrompt.build(
+                "pick the topic", List.of("billing team", "sales"), "text");
+
+        assertTrue(prompt.prompt().contains("([L] billing team[L] sales ) )"),
+                "многословная метка не разрывается: " + prompt.prompt());
+        assertEquals(2, count(prompt.prompt(), GlinerPrompt.MARKER));
     }
 
     @Test
@@ -62,9 +99,30 @@ class GlinerPromptTest {
     }
 
     @Test
-    void prompt_markerEndsImmutable() {
-        GlinerPrompt.Prompt prompt = GlinerPrompt.build("task", List.of("метка"), "текст");
-        List<Integer> ends = prompt.markerEnds();
-        assertThrows(UnsupportedOperationException.class, () -> ends.add(42));
+    void build_emptyQuestionsRejected() {
+        assertThrows(IllegalArgumentException.class,
+                () -> GlinerPrompt.build(List.of(), "текст"));
+    }
+
+    @Test
+    void question_labelsAreImmutable() {
+        GlinerPrompt.Question question = new GlinerPrompt.Question("task",
+                new java.util.ArrayList<>(List.of("метка")));
+        assertThrows(UnsupportedOperationException.class, () -> question.labels().add("ещё"));
+    }
+
+    private static String text(String text) {
+        String prompt = GlinerPrompt.build("task", List.of("label"), text).prompt();
+        return prompt.substring(prompt.indexOf(GlinerPrompt.SEP_TEXT) + GlinerPrompt.SEP_TEXT.length() + 1);
+    }
+
+    private static int count(String text, String token) {
+        int count = 0;
+        int index = 0;
+        while ((index = text.indexOf(token, index)) >= 0) {
+            count++;
+            index += token.length();
+        }
+        return count;
     }
 }

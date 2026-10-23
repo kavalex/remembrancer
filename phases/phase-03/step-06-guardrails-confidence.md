@@ -19,7 +19,7 @@
 
 Прочитано по `src/` и докам — честное состояние:
 
-- `DecisionService.noul(String text)` → `Noul` (`ALLOW`/`DENY`) и `score(String text)` → `double` уже спроектированы в 03-03 (методы независимы от темы; инференс по одному тексту, batch=1).
+- `DecisionService.noul(String text)` → `Noul` (`ALLOW`/`DENY`) и `score(String text)` → `double` уже спроектированы в 03-03 (методы независимы от темы; инференс по одному тексту, batch=1). `score` возвращает `P(confident)` после softmax по двум меткам `confident`/`unconfident`.
 - Поток ответа: `ChatController.send()` → `persistUser` → (03-05: TopicRouter для первого сообщения без темы) → `chatExecutor:startStream` → `dialogChatClient.prompt()...stream().content().subscribe(...)`; в ChatController уже есть механика отмены активной подписки (`abortAndPersistPartial()`, порт `DialogStreamControl`) и флаги `assistantPersisted`/`activeAnswer` под `streamLock` — гвардейский `deny` может их переиспользовать.
 - Терминальные callbacks: `onStreamComplete` (персист полного ответа через `persistAssistantSafely`) и `onStreamError` (частичный ответ персистится, WF-1 §3.3) выполняются через `Platform.runLater` — вычисления Score на FX-потоке недопустимы (~300-500 мс CPU); место для Score — `chatExecutor` перед показом.
 - Отказ гвардейца — **статусная реплика UI**: проект не персистит системные отказы как реплики (I-22 допускает только user/assistant; отказ не может быть assistant-репликой, т.к. ответ LLM отвергнут).
@@ -29,7 +29,7 @@
 
 1. **Порог confidence** — секция свойств `RemembrancerProperties`: новая группа `confidence` (`threshold`), дефолт **только в классе** (ENGINEERING §8), в `application.yml` не дублировать. Дефолт порога — стартовое значение 0.6 с пометкой «калибровка — Phase 7» в javadoc (число в доках не зафиксировано; FR-JEV-07 требует конфигурируемости).
 2. **Parallel guardrails в `send()`** (ui/ChatController):
-   - внутри `startStream` (executor-поток): сначала подписаться на LLM-стрим (сетевой вызов уходит в Reactor-потоки Ollama-клиента и идет сам), **затем** на том же executor-потоке вызвать `decisionService.noul(text)` — фактически инференс CPU (~0.3-0.5 c) выполняется параллельно сетевой генерации без новых потоков; задержка ~167 мс (цель D-GLINER-PARALLEL-GUARDRAILS) скрыта за LLM-latency.
+   - внутри `startStream` (executor-поток): сначала подписаться на LLM-стрим (сетевой вызов уходит в Reactor-потоки Ollama-клиента и идет сам), **затем** на том же executor-потоке вызвать `decisionService.noul(text)` — фактически инференс CPU (~0.3-0.5 c) выполняется параллельно сетевой генерации без новых потоков; задержка ~385 мс (измеренная latency модели, D-GLINER-PARALLEL-GUARDRAILS) скрыта за LLM-latency.
    - `ALLOW` → ничего (ответ продолжается).
    - `DENY` → под `streamLock`: dispose активной подписки, пометить `assistantPersisted = true` (чтобы терминальный callback не персистил частичный ответ — при DENY ответа нет), затем на FX: `chatView.endAssistant()` (после dispose уже поставленные в очередь `runLater` чанки могут дозаписаться — закрыть начатую ассистентскую строку), `chatView.showInfo(i18n.get("guard.deny"))` (ключ добавить в messages*.properties, RU/EN), `statusBar.setLlmOk()` не трогать (это не отказ LLM), `setBusy(false)`. Крайний случай: если LLM успел полностью завершиться до DENY — полный ответ персистится терминальным callback, поверх показывается deny-отказ (косметика, не ошибка).
    - Сброс Noul/Choice/Score-вызова при exception модель-слоя: не ловить (D-FAIL-FAST) — исключение наружу в обработчик существующего `catch` (startStream уже оборачивает) → ERROR-лог + `showError`, стрим подписки dispose аналогично DENY-ветке (без deny-сообщения).
@@ -46,7 +46,7 @@
 
 ## Ссылки
 
-- `D-GLINER-PARALLEL-GUARDRAILS` (docs/DECISIONS.md) — параллельный вызов, deny прерывает генерацию, allow → ответ уже готов, ~167 мс скрыты.
+- `D-GLINER-PARALLEL-GUARDRAILS` (docs/DECISIONS.md) — параллельный вызов, deny прерывает генерацию, allow → ответ уже готов, ~385 мс скрыты.
 - **WF-21** (docs/WORKFLOWS.md §23) — точки №9 `input guardrails | Noul`, №10 `confidence gating | Score`; шаги Parallel guardrails и Confidence gating.
 - **FR-D-13** (docs/REQUIREMENTS.md) — guardrails параллельно, deny прерывает.
 - **FR-JEV-05** (`Noul`, `Score` типизированы), **FR-JEV-06/07** (fail-fast; пороги конфигурируемы), **FR-JEV-08** (параллельность) — docs/REQUIREMENTS.md.

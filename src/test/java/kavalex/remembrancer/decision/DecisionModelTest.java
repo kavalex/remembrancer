@@ -76,7 +76,7 @@ class DecisionModelTest {
     void properties_decisionDefaults() {
         RemembrancerProperties properties = new RemembrancerProperties();
 
-        assertEquals("models/decision/model.onnx", properties.getDecision().getModelPath());
+        assertEquals("models/decision/model_fp16.onnx", properties.getDecision().getModelPath());
         assertEquals(1, properties.getDecision().getThreads());
     }
 }

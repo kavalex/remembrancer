@@ -370,11 +370,24 @@
 - 10 точек: GLiNER2.5-Decide (3), Spring AI advisors (2), основная LLM (3), правила (2).
 
 ### D-GLINER-ONNX-SETUP. GLiNER2.5-Decide setup
-- ONNX Runtime Java API; ONNX-модель `onnx-community/GLiNER2.5-Decide-ONNX`.
-- Tokenizer: DeBERTa-v3. **Конкретная реализация (DJL или собственная) фиксируется по итогам spike `00-08`** (D-SPIKE-EXTERNAL-DEPS) — по критерию «работает на Java 25 + воспроизводимая latency».
+- ONNX Runtime Java API; ONNX-модель `onnx-community/GLiNER2.5-Decide-ONNX` (fp16-граф + внешние веса, см. `D-GLINER-FP16-EXTERNAL-DATA`).
+- Tokenizer: DeBERTa-v3, реализация `ai.djl.huggingface:tokenizers` `0.38.0` (D-SPIKE-EXTERNAL-DEPS).
 - `DecisionService`: `choose`, `score`, `noul`. Загрузка при старте (~1.5 ГБ RAM).
-- Latency ~167 мс на CPU.
+- Latency ~385 мс на CPU (p50, 64 токена; spike `00-08`).
 - **Spike (Phase 0/3):** подтвердить наличие модели, лицензию Apache-2.0, работоспособность DeBERTa-v3 tokenizer на Java, реальную latency.
+
+### D-GLINER-FP16-EXTERNAL-DATA. fp16-модель как граф + внешние веса
+- Используется **fp16**-вариант: граф `model_fp16.onnx` (288 706 Б, sha256 `5daddfd5d3af5d5c29c8380f1f14522167f45e5a49cd001d0221259e1addf871`) и внешние веса `model_fp16.onnx_data` (872 044 544 Б, sha256 `5a3250320f27f77a07f341432b91db5b185fe2305ed3727bb6d6306904c3f07b`).
+- Оба файла **обязательны**, лежат рядом в `<workspace>/models/decision/` и **не переименовываются**: граф ссылается на веса по имени `model_fp16.onnx_data`.
+- fp32 `model.onnx` (1.62 GB inline weights) не используется.
+- Скачивание и проверка целостности — Gradle-задачей `downloadDecisionModel` (sha256, пропуск при совпадении хеша); `.gitignore` покрывает `*.onnx`, `*.onnx_data`, каталог модели.
+
+### D-GLINER-PROMPT-CONTRACT. Контракт промпта и нормализации вероятностей
+- Формат промпта — по эталону `conversion/reference.json`: `([P] <task> ([L] label1[L] label2 ) )`, блоки разделяются `[SEP_STRUCT]`, перед текстом — `[SEP_TEXT]`.
+- Текст **нормализуется**: нижний регистр, разбиение на слова/пунктуацию (GLiNER `WhitespaceTokenSplitter`), завершающая `.` при отсутствии `.`/`!`/`?`.
+- Входы модели: `input_ids`, `attention_mask`, `marker_positions` (INT64); выход — `logits` (`[batch, markers]`). `[CLS]`/`[SEP]` от токенизатора **срезаются** до инференса.
+- `marker_positions` — **точные индексы токенов `[L]`** в срезанной последовательности, без числового смещения; порядок = порядок меток вопроса.
+- Вероятности — **softmax внутри одного вопроса** (сумма = 1), межвопросной нормировки нет.
 
 ### D-GLINER-PARALLEL-GUARDRAILS. Guardrails параллельно генерации
 - Input guardrails — параллельно с генерацией ответа LLM. `deny` прерывает генерацию.

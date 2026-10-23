@@ -374,23 +374,32 @@ public class ChatClientConfig {
 
 ### 11.1 GLiNER2.5-Decide
 
-**Характеристики** (D-GLINER-ONNX-SETUP):
+**Характеристики** (D-GLINER-ONNX-SETUP, D-GLINER-FP16-EXTERNAL-DATA):
 - 340M параметров, Apache-2.0, ONNX.
 - DeBERTa-v3-large энкодер.
 - Работает локально через ONNX Runtime Java API.
+- Два файла fp16: граф `model_fp16.onnx` (288 706 Б) и внешние веса `model_fp16.onnx_data` (872 044 544 Б); лежат рядом, не переименовываются. fp32 `model.onnx` не используется.
 - Загрузка модели при старте (~1.5 ГБ RAM).
-- Latency ~167 мс (p50, 64 токена, CPU).
-- **Tokenizer — DeBERTa-v3. Конкретная реализация (DJL или собственная) фиксируется по итогам spike `00-08`** (D-SPIKE-EXTERNAL-DEPS) по критерию «работает на Java 25 + воспроизводимая latency».
+- Latency ~385 мс (p50, 64 токена, CPU).
+- **Tokenizer — DeBERTa-v3, DJL `ai.djl.huggingface:tokenizers:0.38.0`** (D-SPIKE-EXTERNAL-DEPS).
 
-**`DecisionService`** — Spring-бин с тремя методами:
-- `choose(text, labels)` → распределение вероятностей.
-- `score(text, criterion)` → оценка по шкале.
-- `noul(text, question)` → да/нет с калиброванной вероятностью.
+**Контракт входа/выхода** (эталон `conversion/reference.json`, D-GLINER-PROMPT-CONTRACT):
+- Входы: `input_ids` INT64 `[batch, seq]`, `attention_mask` INT64 `[batch, seq]`, `marker_positions` INT64 `[batch, markers]`.
+- Выход: `logits` FLOAT `[batch, markers]` — один логит на маркер.
+- `[CLS]`/`[SEP]` в `input_ids` отсутствуют: токенизатор добавляет их обёрткой, сервис срезает первый и последний токены.
+- `marker_positions` — точные индексы токенов `[L]` без смещения.
+- Вероятности нормируются softmax **внутри одного вопроса**, сумма = 1.
+- Формат промпта: `([P] задача ([L] метка-1[L] метка-2 ) )[SEP_STRUCT] … [SEP_TEXT] текст`; текст приводится к нижнему регистру и разбивается на слова/пунктуацию.
+
+**`DecisionService`** — Spring-бин с тремя методами (FR-JEV-05):
+- `choose(String text, List<TopicCandidate> topics)` → `Choice` с распределением вероятностей; метки — `displayName`, при наличии `description` передаётся как `[DESCRIPTION]`.
+- `score(String text)` → `double`, `P(confident)` после softmax по двум меткам `confident`/`unconfident`.
+- `noul(String text)` → `Noul` (`ALLOW`/`DENY`).
 
 **Parallel guardrails** (D-GLINER-PARALLEL-GUARDRAILS):
 - input guardrails вызываются **параллельно** с началом генерации ответа LLM.
 - Если guardrail вернул «deny» — генерация прерывается.
-- Если «allow» — ответ уже готов или почти готов. Задержка ~167 мс скрыта.
+- Если «allow» — ответ уже готов или почти готов. Задержка ~385 мс скрыта.
 
 **Пороги greeting-router:** авто 0.7, показать список 0.4 (конфигурируемы).
 

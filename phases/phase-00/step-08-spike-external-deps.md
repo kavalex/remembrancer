@@ -59,7 +59,7 @@
 - ONNX-модель `onnx-community/GLiNER2.5-Decide-ONNX` доступна и лицензирована под Apache-2.0.
 - DeBERTa-v3-large энкодер совместим с ONNX Runtime Java API.
 - Tokenizer DeBERTa-v3 работает в Java (DJL или собственная реализация).
-- Latency `choose`/`score`/`noul` ~167 мс (p50, 64 токена, CPU).
+- Latency `choose`/`score`/`noul` ~167 мс (p50, 64 токена, CPU) — гипотеза; измерено в spike 00/08: ~385 мс.
 - Загрузка модели в память ~1.5 ГБ RAM.
 - 340M параметров.
 
@@ -284,7 +284,7 @@
 Окружение: <OS>, <RAM>, <CPU>
 
 ### 1. GLiNER2.5-Decide
-- Гипотеза: модель, tokenizer, latency ~167 мс, RAM ~1.5 ГБ.
+- Гипотеза: модель, tokenizer, latency ~167 мс, RAM ~1.5 ГБ. Измерено: latency p50 ~385 мс.
 - Результат: PASS / FAIL
 - Факты: <версия модели, latency p50, RSS>
 - Следствие: —

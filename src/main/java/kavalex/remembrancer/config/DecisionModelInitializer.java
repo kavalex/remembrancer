@@ -22,8 +22,8 @@ import java.nio.file.Path;
  * <p>Выполняется после подъёма контекста и создаёт workspace:
  * <ol>
  *     <li>кладёт {@code README.md} с инструкцией скачивания в
- *         {@code <workspace>/models/decision/} (шаблон из classpath, не перезаписывает);</li>
- *     <li>если {@code model.onnx} присутствует — запрашивает ленивый бин
+ *         {@code <workspace>/models/decision/} (шаблон из classpath; перезаписывает при отличии);</li>
+ *     <li>если {@code model_fp16.onnx} присутствует — запрашивает ленивый бин
  *         {@link DecisionModel}, прогревает его и логирует измерения;</li>
  *     <li>если файла нет — WARN и откладывает критичность на pre-flight (Phase 6).</li>
  * </ol>
@@ -68,7 +68,7 @@ public class DecisionModelInitializer implements ApplicationRunner {
     }
 
     /**
-     * Копирует README из classpath в каталог модели, не перезаписывая существующий.
+     * Копирует README из classpath в каталог модели; перезаписывает, если содержимое отличается.
      */
     private void copyReadme(Path modelsDir) {
         try {
@@ -78,17 +78,18 @@ public class DecisionModelInitializer implements ApplicationRunner {
             return;
         }
         Path target = modelsDir.resolve("README.md");
-        if (Files.exists(target)) {
-            return;
-        }
         ClassPathResource resource = new ClassPathResource(README_RESOURCE);
         if (!resource.exists()) {
             log.warn("Шаблон {} не найден в classpath", resource.getPath());
             return;
         }
         try (InputStream in = resource.getInputStream()) {
-            Files.copy(in, target);
-            log.info("Создана инструкция по модели: {}", target);
+            byte[] template = in.readAllBytes();
+            if (Files.exists(target) && java.util.Arrays.equals(Files.readAllBytes(target), template)) {
+                return;
+            }
+            Files.write(target, template);
+            log.info("Обновлена инструкция по модели: {}", target);
         } catch (IOException e) {
             log.warn("Не удалось создать {}: {}", target, e.getMessage());
         }

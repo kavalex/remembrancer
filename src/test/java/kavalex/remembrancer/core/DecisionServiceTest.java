@@ -5,29 +5,36 @@ import kavalex.remembrancer.decision.DecisionTokenizer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
- * Юнит-тесты {@link DecisionService} без реальной модели (шаг 03-03, критерии №2, №4, №5).
+ * Юнит-тесты {@link DecisionService} без реальной модели (шаг 03-03).
  *
- * <p>Покрывают вырожденные случаи, fail-fast-контракт (FR-JEV-06) и отсутствие
- * пороговой логики в сервисе (FR-JEV-07).
+ * <p>Покрывают вырожденные случаи, fail-fast-контракт (FR-JEV-06), точные позиции маркеров
+ * и отсутствие пороговой логики в сервисе (FR-JEV-07).
  */
 @ExtendWith(MockitoExtension.class)
 class DecisionServiceTest {
+
+    private static final long CLS = 101L;
+    private static final long SEP = 102L;
+    private static final long MARKER_ID = 128007L;
 
     @Mock
     private ObjectProvider<DecisionModel> modelProvider;
@@ -54,38 +61,42 @@ class DecisionServiceTest {
     }
 
     /**
-     * Кодировка-заглушка: {@code [CLS]} + токены + {@code [SEP]}; сервис срезает спец-токены,
-     * поэтому содержательные id начинаются с нуля.
+     * Заглушка токенизатора: {@code [CLS] + ([L], слово)* + [SEP]}, число маркеров берётся
+     * из промпта. После среза спец-токенов маркеры стоят на чётных индексах.
      */
-    private static DecisionTokenizer.Encoding encoding(int tokens) {
-        long[] ids = new long[tokens + 2];
-        long[] mask = new long[tokens + 2];
-        ids[0] = 101L;
+    private void stubTokenizer() {
+        given(tokenizer.markerTokenId(GlinerPrompt.MARKER)).willReturn(MARKER_ID);
+        given(tokenizer.encode(anyString())).willAnswer(invocation ->
+                encodingWithMarkers(count(invocation.getArgument(0), GlinerPrompt.MARKER)));
+    }
+
+    private static DecisionTokenizer.Encoding encodingWithMarkers(int markers) {
+        long[] ids = new long[markers * 2 + 2];
+        long[] mask = new long[ids.length];
+        ids[0] = CLS;
         mask[0] = 1L;
-        for (int i = 1; i <= tokens; i++) {
-            ids[i] = 1000L + i;
-            mask[i] = 1L;
+        int index = 1;
+        for (int i = 0; i < markers; i++) {
+            ids[index] = MARKER_ID;
+            mask[index] = 1L;
+            index++;
+            ids[index] = 1000L + i;
+            mask[index] = 1L;
+            index++;
         }
-        ids[tokens + 1] = 102L;
-        mask[tokens + 1] = 1L;
-        return new DecisionTokenizer.Encoding(ids, mask, new long[tokens + 2]);
+        ids[index] = SEP;
+        mask[index] = 1L;
+        return new DecisionTokenizer.Encoding(ids, mask, new long[ids.length]);
     }
 
-    /**
-     * Заглушка токенизатора, пропорциональная длине текста: строки короче → меньше токенов.
-     *
-     * <p>Нужна именно пропорциональность, потому что сервис считает позиции маркеров
-     * инкрементальной токенизацией префиксов: фиксированная длина для всех префиксов
-     * имитировала бы обрезку меток лимитом длины.
-     */
-    private void stubProportionalTokenizer() {
-        given(tokenizer.encode(org.mockito.ArgumentMatchers.anyString()))
-                .willAnswer(invocation -> encoding(tokensFor(invocation.getArgument(0))));
-    }
-
-    /** Примерная токенизация: ~3 символа на токен, минимум 8 токенов. */
-    private static int tokensFor(String text) {
-        return Math.max(8, text.length() / 3);
+    private static int count(String text, String token) {
+        int count = 0;
+        int index = 0;
+        while ((index = text.indexOf(token, index)) >= 0) {
+            count++;
+            index += token.length();
+        }
+        return count;
     }
 
     // --- вырожденные случаи ---
@@ -105,7 +116,7 @@ class DecisionServiceTest {
         verify(modelProvider, never()).getIfAvailable();
     }
 
-    // --- fail-fast (FR-JEV-06, критерий №4) ---
+    // --- fail-fast (FR-JEV-06) ---
 
     @Test
     void choose_modelUnavailableFailsFast() {
@@ -146,25 +157,19 @@ class DecisionServiceTest {
     @Test
     void inferenceExceptionPropagatesWithoutSilentDefault() {
         stubModel();
-        stubProportionalTokenizer();
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
+        stubTokenizer();
+        given(model.runInference(any(), any(), any()))
                 .willThrow(new IllegalStateException("Ошибка инференса GLiNER2.5-Decide"));
 
-        assertThrows(IllegalStateException.class,
-                () -> service.noul("текст"));
+        assertThrows(IllegalStateException.class, () -> service.noul("текст"));
     }
 
     @Test
     void logitsCountMismatchRejected() {
         stubModel();
-        stubProportionalTokenizer();
+        stubTokenizer();
         // Модель вернула один логит вместо двух меток allow/deny.
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
-                .willReturn(new float[]{0.5f});
+        given(model.runInference(any(), any(), any())).willReturn(new float[]{0.5f});
 
         IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.noul("текст"));
         assertTrue(ex.getMessage().contains("логит") || ex.getMessage().contains("метк"),
@@ -176,11 +181,8 @@ class DecisionServiceTest {
     @Test
     void noul_returnsVerdictFromLogits() {
         stubModel();
-        stubProportionalTokenizer();
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
-                .willReturn(new float[]{3f, -3f});
+        stubTokenizer();
+        given(model.runInference(any(), any(), any())).willReturn(new float[]{3f, -3f});
 
         assertEquals(Noul.ALLOW, service.noul("обычная реплика"));
     }
@@ -188,37 +190,28 @@ class DecisionServiceTest {
     @Test
     void noul_denyWhenDenyLabelWins() {
         stubModel();
-        stubProportionalTokenizer();
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
-                .willReturn(new float[]{-3f, 3f});
+        stubTokenizer();
+        given(model.runInference(any(), any(), any())).willReturn(new float[]{-3f, 3f});
 
         assertEquals(Noul.DENY, service.noul("опасная реплика"));
     }
 
     @Test
-    void score_returnsProbabilityInUnitInterval() {
+    void score_returnsConfidentProbabilityFromTwoLabels() {
         stubModel();
-        stubProportionalTokenizer();
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
-                .willReturn(new float[]{0f});
+        stubTokenizer();
+        given(model.runInference(any(), any(), any())).willReturn(new float[]{0f, 0f});
 
         double score = service.score("ответ ассистента");
-        assertEquals(0.5, score, 1e-9, "нулевой логит → 0.5");
+        assertEquals(0.5, score, 1e-9, "равные логиты confident/unconfident → 0.5");
         assertTrue(score >= 0.0 && score <= 1.0);
     }
 
     @Test
     void choose_returnsSortedOptionsForAllTopics() {
         stubModel();
-        stubProportionalTokenizer();
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
-                .willReturn(new float[]{-1f, 2f, 0.5f});
+        stubTokenizer();
+        given(model.runInference(any(), any(), any())).willReturn(new float[]{-1f, 2f, 0.5f});
 
         Choice choice = service.choose("мой вопрос", List.of(
                 new TopicCandidate("t-a", "платежи", null),
@@ -229,71 +222,58 @@ class DecisionServiceTest {
         assertEquals("t-b", choice.options().get(0).topicId(), "наибольшая вероятность первой");
         assertEquals("t-c", choice.options().get(1).topicId());
         assertEquals("t-a", choice.options().get(2).topicId());
-        verify(model, times(1)).runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any());
+        verify(model, times(1)).runInference(any(), any(), any());
     }
 
     @Test
-    void markerPositionsCountMatchesLabels() {
+    void markerPositionsAreExactTokenIndices() {
         stubModel();
-        stubProportionalTokenizer();
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
-                .willReturn(new float[]{-1f, 2f, 0.5f});
+        stubTokenizer();
+        given(model.runInference(any(), any(), any())).willReturn(new float[]{-1f, 2f, 0.5f});
 
         service.choose("мой вопрос", List.of(
                 new TopicCandidate("t-a", "платежи", null),
                 new TopicCandidate("t-b", "кадры", null),
                 new TopicCandidate("t-c", "ИТ", null)));
 
-        org.mockito.ArgumentCaptor<long[]> captor = org.mockito.ArgumentCaptor.forClass(long[].class);
-        verify(model).runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                captor.capture());
-        assertEquals(3, captor.getValue().length,
-                "столько же позиций маркеров, сколько меток — иначе форма входа модели не сойдётся");
+        ArgumentCaptor<long[]> captor = ArgumentCaptor.forClass(long[].class);
+        verify(model).runInference(any(), any(), captor.capture());
+        assertArrayEquals(new long[]{0L, 2L, 4L}, captor.getValue(),
+                "позиции маркеров — точные индексы [L] в срезанной последовательности, без смещения");
     }
 
     @Test
     void specialTokensStrippedBeforeInference() {
         stubModel();
-        stubProportionalTokenizer();
-        given(model.runInference(org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.any()))
-                .willReturn(new float[]{1f, -1f});
+        stubTokenizer();
+        given(model.runInference(any(), any(), any())).willReturn(new float[]{1f, -1f});
 
         service.noul("текст");
 
-        org.mockito.ArgumentCaptor<long[]> ids = org.mockito.ArgumentCaptor.forClass(long[].class);
-        org.mockito.ArgumentCaptor<long[]> mask = org.mockito.ArgumentCaptor.forClass(long[].class);
-        verify(model).runInference(ids.capture(), mask.capture(), org.mockito.ArgumentMatchers.any());
+        ArgumentCaptor<long[]> ids = ArgumentCaptor.forClass(long[].class);
+        ArgumentCaptor<long[]> mask = ArgumentCaptor.forClass(long[].class);
+        verify(model).runInference(ids.capture(), mask.capture(), any());
 
         long[] captured = ids.getValue();
         assertEquals(captured.length, mask.getValue().length, "маска той же длины, что и input_ids");
-        assertTrue(captured.length > 0, "после среза остались токены");
-        assertNotEquals(101L, captured[0], "[CLS] срезан с начала");
-        assertNotEquals(102L, captured[captured.length - 1], "[SEP] срезан с конца");
+        assertEquals(MARKER_ID, captured[0], "[CLS] срезан: первым идёт маркер");
+        assertTrue(captured[captured.length - 1] != SEP, "[SEP] срезан с конца");
     }
 
     @Test
-    void markerTruncationFailsFastInsteadOfSilentGarbage() {
+    void markerCountMismatchFailsFastInsteadOfSilentGarbage() {
         stubModel();
-        // Метки не помещаются в лимит длины токенизатора: длина не растёт с префиксом.
-        given(tokenizer.encode(org.mockito.ArgumentMatchers.anyString())).willReturn(encoding(2));
+        given(tokenizer.markerTokenId(GlinerPrompt.MARKER)).willReturn(MARKER_ID);
+        // На две метки allow/deny пришёл только один маркер — промпт обрезан.
+        given(tokenizer.encode(anyString())).willReturn(encodingWithMarkers(1));
 
         assertThrows(IllegalStateException.class, () -> service.noul("текст"));
     }
 
-    // --- критерий №5: порогов в сервисе нет ---
+    // --- FR-JEV-07: порогов в сервисе нет ---
 
     @Test
     void serviceContainsNoThresholdLiterals() throws Exception {
-        // FR-JEV-07: пороги 0.7/0.4 — зона вызывающего кода (03-05/03-06).
-        // Проверяются строки кода; строки комментариев и javadoc игнорируются,
-        // поскольку они лишь ссылаются на пороги, а не задают их.
         String source = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(
                 "src/main/java/kavalex/remembrancer/core/DecisionService.java")),
                 java.nio.charset.StandardCharsets.UTF_8);

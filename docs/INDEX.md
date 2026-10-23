@@ -108,14 +108,14 @@
 |---|---|---|---|---|
 | ✅ 03-01 | `step-01-onnx-runtime.md` | ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память (~1.5 ГБ RAM) | высокая | обязательный |
 | ✅ 03-02 | `step-02-tokenizer.md` | **DeBERTa-v3 tokenizer — реализация выбрана по итогам spike `00-08`** (DJL или собственная; D-SPIKE-EXTERNAL-DEPS, D-GLINER-ONNX-SETUP) | средняя | обязательный |
-| ✅ 03-03 | `step-03-decision-service.md` | `DecisionService`: `choose`/`score`/`noul` — конвейер `GlinerPrompt` (маркеры `[L]` + `marker_positions`) → `LogitConverters` (sigmoid) → типизированные `Choice`/`double`/`Noul`. **Порогов в сервисе нет** (0.7/0.4 — зона 03-05/03-06), fail-fast без модели (FR-JEV-06) | средняя | обязательный |
+| ✅ 03-03 | `step-03-decision-service.md` | `DecisionService`: `choose`/`score`/`noul` — конвейер `GlinerPrompt` (маркеры `[L]` + `marker_positions`, формат по эталону `conversion/reference.json`) → `LogitConverters` (**softmax внутри вопроса**) → типизированные `Choice`/`double`/`Noul`. **Порогов в сервисе нет** (0.7/0.4 — зона 03-05/03-06), fail-fast без модели (FR-JEV-06) | средняя | обязательный |
 | ✅ 03-04 | `step-04-topic-model.md` | **`TopicRepository`** подключается к **существующей таблице `topics`** (создана Flyway Phase 0); список тем по умолчанию | низкая | обязательный |
 | ✅ 03-05 | `step-05-greeting-router.md` | Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4). Модель недоступна → ERROR | средняя | обязательный |
 | ⬜ 03-06 | `step-06-guardrails-confidence.md` | **Input guardrails** (`Noul`) параллельно генерации (D-GLINER-PARALLEL-GUARDRAILS); **confidence gating** (`Score`) как пост-обработка | средняя | обязательный |
 | ⬜ 03-07 | `step-07-topic-ui.md` | Дерево тем в UI и заголовок чата | высокая | обязательный |
 | ⬜ 03-08 | `step-08-commands.md` | Команды `/topic`, `/topics`, `/new` | средняя | обязательный |
 
-**Критерий завершения:** модель загружается; tokenizer работает; `DecisionService` возвращает типизированные ответы; тема определяется через GLiNER2.5-Decide; guardrails выполняются параллельно; confidence gating работает; тема видна в UI; команды работают; `topic_id = NULL` допустим.
+**Критерий завершения:** модель загружается (гейт `-Dremembrancer.require-decision-model=true`: `DecisionServiceIT` + `DecisionModelIT` без модели — **провал**, не пропуск); `DecisionPromptGoldenTest` совпадает с эталоном (`input_ids`, `marker_positions`, вероятности); tokenizer работает; `DecisionService` возвращает типизированные ответы; контрольный набор `DecisionServiceIT` — не ниже **7 из 8**; тема определяется через GLiNER2.5-Decide; guardrails выполняются параллельно; confidence gating работает; тема видна в UI; команды работают; `topic_id = NULL` допустим.
 
 **Что НЕ делается:** рефлексия, L3, календарь.
 
