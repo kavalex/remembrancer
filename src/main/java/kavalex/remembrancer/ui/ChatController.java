@@ -8,6 +8,8 @@ import kavalex.remembrancer.core.TopicDecision;
 import kavalex.remembrancer.core.TopicRouter;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.services.TopicUiService;
+import kavalex.remembrancer.ui.TopicOption;
 import kavalex.remembrancer.services.GreetingAfterSession;
 import kavalex.remembrancer.services.GreetingService;
 import kavalex.remembrancer.services.DialogStreamControl;
@@ -26,6 +28,8 @@ import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -68,6 +72,8 @@ public class ChatController implements DialogStreamControl {
     private final DecisionService decisionService;
     private final I18n i18n;
     private final RemembrancerProperties properties;
+    private final TopicUiService topicUiService;
+    private final TopicTreeView topicTreeView;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -84,6 +90,40 @@ public class ChatController implements DialogStreamControl {
     void registerSendHandler() {
         chatView.onSend(this::send);
         chatView.onEndSession(() -> requestSessionEnd("user_command"));
+        chatView.setTopicAssignRequest(topicId -> executor.execute(() -> {
+            String sessionId = sessionService.getOrCreateActiveAtomicId();
+            topicUiService.assignTopic(sessionId, topicId);
+            topicUiService.findById(topicId).ifPresent(row -> Platform.runLater(() -> chatView.setTopicHeader(row.displayName())));
+            Platform.runLater(() -> {
+                try {
+                    topicTreeView.refresh();
+                } catch (Exception ignored) {
+                }
+            });
+        }));
+        chatView.setTopicClearRequest(() -> executor.execute(() -> {
+            String sessionId = sessionService.getOrCreateActiveAtomicId();
+            topicUiService.assignTopic(sessionId, null);
+        }));
+        chatView.setTopicCreateRequest((name, onError) -> executor.execute(() -> {
+            try {
+                String sessionId = sessionService.getOrCreateActiveAtomicId();
+                topicUiService.createAndAssign(name, sessionId);
+                Platform.runLater(() -> {
+                    chatView.hideTopicChoice();
+                    chatView.setTopicHeader(name.trim());
+                    try {
+                        topicTreeView.refresh();
+                    } catch (Exception ignored) {
+                    }
+                });
+            } catch (RuntimeException ex) {
+                log.error("Не удалось создать тему: {}", ex.getMessage());
+                if (onError != null) {
+                    onError.run();
+                }
+            }
+        }));
     }
 
     void send() {
@@ -101,6 +141,12 @@ public class ChatController implements DialogStreamControl {
 
         String sessionId = sessionService.getOrCreateActiveAtomicId();
         sessionService.touch();
+        String currentTopicId = sessionService.currentTopicId();
+        if (currentTopicId != null) {
+            topicUiService.findById(currentTopicId).ifPresent(row -> Platform.runLater(() -> chatView.setTopicHeader(row.displayName())));
+        } else {
+            Platform.runLater(() -> chatView.setTopicHeader(null));
+        }
 
         chatView.clearError();
         chatView.appendUser(text);
@@ -159,13 +205,34 @@ public class ChatController implements DialogStreamControl {
     private void applyTopicDecision(String sessionId, TopicDecision decision) {
         switch (decision) {
             case TopicDecision.KeepExisting ignored -> {
-                // Тема уже назначена ранее — ничего не делаем.
+                String current = sessionService.currentTopicId();
+                if (current != null) {
+                    topicUiService.findById(current).ifPresent(row -> chatView.setTopicHeader(row.displayName()));
+                } else {
+                    chatView.setTopicHeader(null);
+                }
             }
             case TopicDecision.AutoAssign auto -> {
                 sessionService.assignTopic(sessionId, auto.topicId());
+                chatView.hideTopicChoice();
+                topicUiService.findById(auto.topicId()).ifPresent(row -> chatView.setTopicHeader(row.displayName()));
                 chatView.setTopic(auto.topicId());
+                try {
+                    topicTreeView.refresh();
+                } catch (Exception ignored) {
+                }
             }
-            case TopicDecision.NeedsSelection needs -> chatView.offerTopicSelection(needs.options());
+            case TopicDecision.NeedsSelection needs -> {
+                chatView.offerTopicSelection(needs.options());
+                List<TopicOption> options = new ArrayList<>();
+                for (kavalex.remembrancer.core.ChoiceOption o : needs.options()) {
+                    topicUiService.findById(o.topicId()).ifPresentOrElse(
+                            row -> options.add(new TopicOption(row.topicId(), row.displayName())),
+                            () -> options.add(new TopicOption(o.topicId(), o.topicId()))
+                    );
+                }
+                chatView.showTopicChoice(options);
+            }
         }
     }
 

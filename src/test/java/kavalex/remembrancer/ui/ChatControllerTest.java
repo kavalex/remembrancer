@@ -97,6 +97,12 @@ class ChatControllerTest {
     private kavalex.remembrancer.properties.RemembrancerProperties properties;
 
     @Mock
+    private kavalex.remembrancer.services.TopicUiService topicUiService;
+
+    @Mock
+    private kavalex.remembrancer.ui.TopicTreeView topicTreeView;
+
+    @Mock
     private TaskExecutor executor;
 
     @Mock
@@ -122,6 +128,8 @@ class ChatControllerTest {
                 decisionService,
                 i18n,
                 properties,
+                topicUiService,
+                topicTreeView,
                 executor);
     }
 

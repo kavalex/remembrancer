@@ -1,15 +1,19 @@
 package kavalex.remembrancer.ui;
 
+import javafx.application.Platform;
+import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextInputDialog;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import kavalex.remembrancer.core.ChoiceOption;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.ui.TopicOption;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -35,6 +39,9 @@ public class ChatView {
     private Runnable sendAction;
     private Runnable endSessionAction;
     private Consumer<List<ChoiceOption>> topicSelectionAction;
+    private java.util.function.BiConsumer<String, Runnable> topicCreateRequest;
+    private java.util.function.Consumer<String> topicAssignRequest;
+    private Runnable topicClearRequest;
     private boolean built;
     private boolean assistantLineStarted;
 
@@ -43,6 +50,9 @@ public class ChatView {
     private Button sendButton;
     private Button endSessionButton;
     private Label errorLabel;
+    private Label topicHeaderLabel;
+    private HBox topicChoiceRow;
+    private VBox centerBox;
     private BorderPane root;
 
     public ChatView(I18n i18n) {
@@ -72,6 +82,13 @@ public class ChatView {
     public BorderPane getRoot() {
         ensureBuilt();
         return root;
+    }
+
+    public void requestTopicHeaderRefresh() {
+        ensureBuilt();
+        if (topicClearRequest != null) {
+            // placeholder hook not used
+        }
     }
 
     /**
@@ -179,27 +196,106 @@ public class ChatView {
         showInfo(i18n.get("topic.assigned", topicId));
     }
 
+    public void setTopicHeader(String displayName) {
+        ensureBuilt();
+        if (displayName == null || displayName.isBlank()) {
+            topicHeaderLabel.setText(i18n.get("topic.header.none"));
+        } else {
+            topicHeaderLabel.setText(i18n.get("topic.header", displayName));
+        }
+    }
+
+    public void showTopicChoice(List<TopicOption> options) {
+        ensureBuilt();
+        hideTopicChoice();
+        if (options == null || options.isEmpty()) {
+            Button create = new Button(i18n.get("topic.choice.create"));
+            create.setOnAction(e -> onCreateTopic());
+            Button none = new Button(i18n.get("topic.choice.none"));
+            none.setOnAction(e -> {
+                hideTopicChoice();
+                if (topicClearRequest != null) {
+                    topicClearRequest.run();
+                }
+                setTopicHeader(null);
+            });
+            topicChoiceRow.getChildren().addAll(create, none);
+        } else {
+            for (TopicOption option : options) {
+                Button btn = new Button(option.displayName() != null ? option.displayName() : option.topicId());
+                btn.setOnAction(e -> {
+                    hideTopicChoice();
+                    if (topicAssignRequest != null) {
+                        topicAssignRequest.accept(option.topicId());
+                    }
+                    setTopicHeader(option.displayName() != null ? option.displayName() : option.topicId());
+                });
+                topicChoiceRow.getChildren().add(btn);
+            }
+            Button create = new Button(i18n.get("topic.choice.create"));
+            create.setOnAction(e -> onCreateTopic());
+            Button none = new Button(i18n.get("topic.choice.none"));
+            none.setOnAction(e -> {
+                hideTopicChoice();
+                if (topicClearRequest != null) {
+                    topicClearRequest.run();
+                }
+                setTopicHeader(null);
+            });
+            topicChoiceRow.getChildren().addAll(create, none);
+        }
+        topicChoiceRow.setVisible(true);
+        topicChoiceRow.setManaged(true);
+    }
+
+    public void hideTopicChoice() {
+        if (!built) {
+            return;
+        }
+        topicChoiceRow.getChildren().clear();
+        topicChoiceRow.setVisible(false);
+        topicChoiceRow.setManaged(false);
+    }
+
+    private void onCreateTopic() {
+        if (!built) {
+            return;
+        }
+        TextInputDialog dialog = new TextInputDialog();
+        dialog.setTitle(i18n.get("topic.create.title"));
+        dialog.setHeaderText(null);
+        dialog.setContentText(i18n.get("topic.create.prompt"));
+        java.util.Optional<String> result = dialog.showAndWait();
+        result.ifPresent(name -> {
+            if (topicCreateRequest != null) {
+                topicCreateRequest.accept(name, () -> {
+                    Platform.runLater(() -> showSessionError(i18n.get("topic.create.error")));
+                });
+            }
+        });
+    }
+
     /**
-     * Регистрирует обработчик запроса выбора темы (шаг 03-05).
-     *
-     * <p>Greeting-router может вернуть {@code NeedsSelection} — уверенности не хватило
-     * для авто-выбора. Полноценные кнопки выбора темы появляются в шаге 03-07; пока
-     * обработчик не зарегистрирован, {@link #offerTopicSelection(List)} показывает
-     * нейтральную строку и <b>не блокирует диалог</b> (WF-6).
-     *
-     * @param action получает отсортированный список кандидатов; выбранный пользователем
-     *               {@code topicId} передаётся в {@code SessionService.assignTopic} вызывающим
+     * Регистрирует обработчик запроса выбора темы (шаг 03-05/03-07).
      */
     public void onTopicSelectionRequest(java.util.function.Consumer<List<ChoiceOption>> action) {
         this.topicSelectionAction = action;
     }
 
+    public void setTopicCreateRequest(java.util.function.BiConsumer<String, Runnable> action) {
+        this.topicCreateRequest = action;
+    }
+
+    public void setTopicAssignRequest(java.util.function.Consumer<String> action) {
+        this.topicAssignRequest = action;
+    }
+
+    public void setTopicClearRequest(Runnable action) {
+        this.topicClearRequest = action;
+    }
+
     /**
      * Просит пользователя выбрать тему из кандидатов (шаг 03-05, FR-G-02).
-     *
-     * <p>Диалог при этом не прерывается: сообщение уже отправлено в LLM (WF-6).
-     *
-     * @param options кандидаты, отсортированные по убыванию вероятности
      */
     public void offerTopicSelection(List<ChoiceOption> options) {
         ensureBuilt();
@@ -207,13 +303,11 @@ public class ChatView {
             topicSelectionAction.accept(options);
             return;
         }
-        // Обработчик появится в 03-07; до этого — информационная строка без кнопок,
-        // чтобы пользователь понимал, что тема пока не выбрана.
-        if (options.isEmpty()) {
+        if (options == null || options.isEmpty()) {
             showInfo(i18n.get("topic.selection.unavailable"));
-        } else {
-            showInfo(i18n.get("topic.selection.pending", options.size()));
+            return;
         }
+        showInfo(i18n.get("topic.selection.pending", options.size()));
     }
 
     private void wireSend() {
@@ -245,16 +339,27 @@ public class ChatView {
         errorLabel = new Label();
         errorLabel.setWrapText(true);
 
+        topicHeaderLabel = new Label(i18n.get("topic.header.none"));
+
+        topicChoiceRow = new HBox(6);
+        topicChoiceRow.setVisible(false);
+        topicChoiceRow.setManaged(false);
+
         HBox inputRow = new HBox(8, inputField, sendButton, endSessionButton);
         HBox.setHgrow(inputField, Priority.ALWAYS);
 
-        VBox bottom = new VBox(4, inputRow, errorLabel);
+        VBox bottom = new VBox(4, topicChoiceRow, inputRow, errorLabel);
         bottom.setStyle("-fx-padding: 8 0 0 0;");
 
+        centerBox = new VBox(4, topicHeaderLabel, historyArea);
+        VBox.setVgrow(historyArea, Priority.ALWAYS);
+
         root = new BorderPane();
-        root.setCenter(historyArea);
+        root.setTop(topicHeaderLabel);
+        root.setCenter(centerBox);
         root.setBottom(bottom);
         root.setStyle("-fx-padding: 8;");
+        BorderPane.setMargin(topicHeaderLabel, new Insets(0, 0, 4, 0));
 
         built = true;
         if (sendAction != null) {

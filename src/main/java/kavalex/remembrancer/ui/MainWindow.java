@@ -1,6 +1,8 @@
 package kavalex.remembrancer.ui;
 
+import javafx.geometry.Orientation;
 import javafx.scene.Scene;
+import javafx.scene.control.SplitPane;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 import kavalex.remembrancer.i18n.I18n;
@@ -20,6 +22,7 @@ public class MainWindow {
     private final ChatView chatView;
     private final StatusBar statusBar;
     private final SummaryView summaryView;
+    private final TopicTreeView topicTreeView;
     private final String modelName;
 
     public MainWindow(
@@ -27,11 +30,13 @@ public class MainWindow {
             ChatView chatView,
             StatusBar statusBar,
             SummaryView summaryView,
+            TopicTreeView topicTreeView,
             @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String modelName) {
         this.i18n = i18n;
         this.chatView = chatView;
         this.statusBar = statusBar;
         this.summaryView = summaryView;
+        this.topicTreeView = topicTreeView;
         this.modelName = modelName;
     }
 
@@ -39,8 +44,10 @@ public class MainWindow {
     public void onMainWindowReady(MainWindowReadyEvent event) {
         Stage stage = event.getStage();
         BorderPane root = new BorderPane();
-        // Шаг 02-05: панель саммари слева ~300 px (NFR-U-01).
-        root.setLeft(summaryView.getRoot());
+        SplitPane leftColumn = new SplitPane(topicTreeView.getRoot(), summaryView.getRoot());
+        leftColumn.setOrientation(Orientation.VERTICAL);
+        leftColumn.setDividerPositions(0.4);
+        root.setLeft(leftColumn);
         root.setCenter(chatView.getRoot());
         root.setBottom(statusBar.getRoot());
 
@@ -57,6 +64,7 @@ public class MainWindow {
 
         // Шаг 02-05: первичная загрузка саммари после показа окна.
         summaryView.refresh();
+        topicTreeView.refresh();
         stage.show();
     }
 }
