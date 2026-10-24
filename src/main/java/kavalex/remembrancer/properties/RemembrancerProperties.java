@@ -1,6 +1,8 @@
 package kavalex.remembrancer.properties;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Positive;
@@ -51,6 +53,9 @@ public class RemembrancerProperties {
 
     @Valid
     private Decision decision = new Decision();
+
+    @Valid
+    private Confidence confidence = new Confidence();
 
     @Valid
     private Topics topics = new Topics();
@@ -153,6 +158,28 @@ public class RemembrancerProperties {
             private double thresholdAuto = 0.7;
             private double thresholdList = 0.4;
         }
+    }
+
+    /**
+     * Confidence gating (шаг 03-06, WF-21 точка №10, FR-JEV-07).
+     *
+     * <p>Порог — единственная настройка: {@code DecisionService.score} возвращает
+     * {@code P(confident)} в {@code [0, 1]}, вызывающий код сравнивает его с порогом.
+     * Дефолт {@code 0.6} задан один раз здесь и <b>не дублируется</b> в
+     * {@code application.yml} (ENGINEERING §8, «дубль дефолта»); значение — стартовое,
+     * калибровка порога — Phase 7.
+     */
+    @Getter
+    @Setter
+    public static class Confidence {
+
+        /**
+         * Порог уверенности: при {@code score < threshold} в UI добавляется пометка
+         * «Низкая уверенность, проверьте», ответ при этом не блокируется (WF-21 §23).
+         */
+        @DecimalMin("0.0")
+        @DecimalMax("1.0")
+        private double threshold = 0.6;
     }
 
     /**

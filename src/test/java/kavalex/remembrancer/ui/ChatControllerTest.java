@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -87,7 +88,13 @@ class ChatControllerTest {
     private TopicRouter topicRouter;
 
     @Mock
+    private kavalex.remembrancer.core.DecisionService decisionService;
+
+    @Mock
     private I18n i18n;
+
+    @Mock
+    private kavalex.remembrancer.properties.RemembrancerProperties properties;
 
     @Mock
     private TaskExecutor executor;
@@ -102,6 +109,7 @@ class ChatControllerTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(properties.getConfidence()).thenReturn(new kavalex.remembrancer.properties.RemembrancerProperties.Confidence());
         controller = new ChatController(
                 dialogChatClient,
                 chatView,
@@ -111,7 +119,9 @@ class ChatControllerTest {
                 sessionEndService,
                 greetingService,
                 topicRouter,
+                decisionService,
                 i18n,
+                properties,
                 executor);
     }
 

@@ -2,9 +2,12 @@ package kavalex.remembrancer.ui;
 
 import jakarta.annotation.PostConstruct;
 import javafx.application.Platform;
+import kavalex.remembrancer.core.DecisionService;
+import kavalex.remembrancer.core.Noul;
 import kavalex.remembrancer.core.TopicDecision;
 import kavalex.remembrancer.core.TopicRouter;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.services.GreetingAfterSession;
 import kavalex.remembrancer.services.GreetingService;
 import kavalex.remembrancer.services.DialogStreamControl;
@@ -62,7 +65,9 @@ public class ChatController implements DialogStreamControl {
     private final SessionEndService sessionEndService;
     private final GreetingService greetingService;
     private final TopicRouter topicRouter;
+    private final DecisionService decisionService;
     private final I18n i18n;
+    private final RemembrancerProperties properties;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -123,6 +128,11 @@ public class ChatController implements DialogStreamControl {
         executor.execute(() -> routeTopic(sessionId, text));
 
         StringBuffer answer = new StringBuffer();
+        // Input guardrails (шаг 03-06, D-GLINER-PARALLEL-GUARDRAILS, FR-D-13):
+        // Noul вызывается параллельно генерации на том же executor-потоке. При DENY
+        // генерация прерывается, пользователь видит отказ (не реплика). При ALLOW
+        // или исключении модельного слоя поведение — fail-fast без подмены (D-FAIL-FAST).
+        executor.execute(() -> runInputGuardrail(sessionId, text, answer));
         executor.execute(() -> startStream(sessionId, text, answer));
     }
 
@@ -156,6 +166,55 @@ public class ChatController implements DialogStreamControl {
                 chatView.setTopic(auto.topicId());
             }
             case TopicDecision.NeedsSelection needs -> chatView.offerTopicSelection(needs.options());
+        }
+    }
+
+    /**
+     * Input guardrails (шаг 03-06, D-GLINER-PARALLEL-GUARDRAILS, FR-D-13).
+     * Вызывается параллельно с генерацией LLM на {@code chatExecutor}.
+     * При {@link Noul#DENY} отменяет активную подписку и показывает отказ — ответ
+     * не персистится как реплика ассистента. Исключение модельного слоя
+     * пробрасывается наружу (fail-fast, без fallback).
+     */
+    private void runInputGuardrail(String sessionId, String text, StringBuffer answer) {
+        try {
+            Noul verdict = decisionService.noul(text);
+            if (verdict == Noul.DENY) {
+                synchronized (streamLock) {
+                    if (!activeSessionId.equals(sessionId)) {
+                        return;
+                    }
+                    Disposable subscription = activeSubscription;
+                    if (subscription != null && !subscription.isDisposed()) {
+                        subscription.dispose();
+                        log.info("Генерация прервана input guardrail (Noul=DENY), sessionId={}", sessionId);
+                    }
+                    assistantPersisted = true;
+                }
+                Platform.runLater(() -> {
+                    chatView.endAssistant();
+                    chatView.showInfo(i18n.get("guard.deny"));
+                    chatView.setBusy(false);
+                });
+            }
+        } catch (RuntimeException ex) {
+            log.error("Ошибка input guardrail (Noul), sessionId={}: {}", sessionId, ex.getMessage(), ex);
+            synchronized (streamLock) {
+                if (!activeSessionId.equals(sessionId)) {
+                    throw ex;
+                }
+                Disposable subscription = activeSubscription;
+                if (subscription != null && !subscription.isDisposed()) {
+                    subscription.dispose();
+                }
+                assistantPersisted = true;
+            }
+            Platform.runLater(() -> {
+                chatView.endAssistant();
+                chatView.showError(String.valueOf(ex.getMessage()));
+                chatView.setBusy(false);
+            });
+            throw ex;
         }
     }
 
@@ -255,9 +314,30 @@ public class ChatController implements DialogStreamControl {
                 }
             }
         }
+        if (!full.isEmpty()) {
+            executor.execute(() -> applyConfidenceGating(full));
+        }
         statusBar.setLlmOk();
         chatView.setBusy(false);
         log.info("Генерация завершена (sessionId={}, длина={})", sessionId, full.length());
+    }
+
+    /**
+     * Confidence gating (шаг 03-06, WF-21 точка №10). Пост-обработка: при
+     * {@code score < threshold} добавляет пометку в UI, ответ не блокируется и не
+     * удаляется. Ошибка инференса не разрушает UX — только логируется.
+     */
+    private void applyConfidenceGating(String answer) {
+        try {
+            double score = decisionService.score(answer);
+            double threshold = properties.getConfidence().getThreshold();
+            if (score < threshold) {
+                log.info("Confidence gating: score={} < threshold={}, добавляем пометку", score, threshold);
+                Platform.runLater(() -> chatView.showInfo(i18n.get("confidence.low")));
+            }
+        } catch (RuntimeException ex) {
+            log.error("Ошибка confidence gating (score): {}", ex.getMessage(), ex);
+        }
     }
 
     private void onStreamError(Throwable error, String partial, String sessionId) {
