@@ -86,6 +86,104 @@ public class ChatController implements DialogStreamControl {
     private String activeSessionId;
     private boolean assistantPersisted;
 
+    private boolean handleCommand(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return false;
+        }
+        if (!trimmed.startsWith("/")) {
+            return false;
+        }
+        if (END_COMMAND.equals(trimmed)) {
+            requestSessionEnd("user_command");
+            return true;
+        }
+        String[] parts = trimmed.split("\\s+");
+        String cmd = parts[0];
+        if ("/topic".equals(cmd)) {
+            handleTopicCommand(parts);
+            return true;
+        }
+        if ("/topics".equals(cmd)) {
+            handleTopicsCommand();
+            return true;
+        }
+        if ("/new".equals(cmd)) {
+            chatView.setTopicHeader(null);
+            chatView.hideTopicChoice();
+            requestSessionEnd("user_command");
+            return true;
+        }
+        chatView.showError(i18n.get("command.unknown", cmd));
+        return true;
+    }
+
+    private void handleTopicCommand(String[] parts) {
+        if (parts.length == 1) {
+            executor.execute(() -> {
+                List<kavalex.remembrancer.services.TopicSummary> active = topicUiService.activeTopics();
+                List<TopicOption> options = new java.util.ArrayList<>();
+                for (kavalex.remembrancer.services.TopicSummary t : active) {
+                    options.add(new TopicOption(t.topicId(), t.displayName()));
+                }
+                Platform.runLater(() -> {
+                    if (options.isEmpty()) {
+                        chatView.showInfo(i18n.get("topic.command.empty"));
+                        return;
+                    }
+                    chatView.showTopicChoice(options);
+                });
+            });
+            return;
+        }
+        if (parts.length != 2) {
+            chatView.showError(i18n.get("command.unknown", parts[0]));
+            return;
+        }
+        String id = parts[1];
+        executor.execute(() -> {
+            var topic = topicUiService.findById(id);
+            if (topic.isEmpty()) {
+                Platform.runLater(() -> chatView.showError(i18n.get("topic.command.notfound", id)));
+                return;
+            }
+            String sessionId = sessionService.getOrCreateActiveAtomicId();
+            topicUiService.assignTopic(sessionId, topic.get().topicId());
+            Platform.runLater(() -> {
+                chatView.hideTopicChoice();
+                chatView.setTopicHeader(topic.get().displayName());
+                try {
+                    topicTreeView.refresh();
+                } catch (Exception ignored) {
+                }
+                chatView.showInfo(i18n.get("topic.command.assigned"));
+            });
+        });
+    }
+
+    private void handleTopicsCommand() {
+        executor.execute(() -> {
+            List<kavalex.remembrancer.services.TopicSummary> active = topicUiService.activeTopics();
+            Platform.runLater(() -> {
+                if (active.isEmpty()) {
+                    chatView.showInfo(i18n.get("topic.command.empty"));
+                    return;
+                }
+                StringBuilder sb = new StringBuilder();
+                for (kavalex.remembrancer.services.TopicSummary t : active) {
+                    if (sb.length() > 0) {
+                        sb.append('\n');
+                    }
+                    sb.append(t.displayName());
+                }
+                chatView.showInfo(sb.toString());
+            });
+        });
+    }
+
     @PostConstruct
     void registerSendHandler() {
         chatView.onSend(this::send);
@@ -132,10 +230,8 @@ public class ChatController implements DialogStreamControl {
             return;
         }
 
-        // Примитив /end (шаг 01-04): не уходит в LLM, закрывает сессию.
-        if (END_COMMAND.equals(text)) {
-            chatView.clearError();
-            requestSessionEnd("user_command");
+        chatView.clearError();
+        if (handleCommand(text)) {
             return;
         }
 
