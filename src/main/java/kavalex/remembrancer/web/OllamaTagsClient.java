@@ -2,8 +2,9 @@ package kavalex.remembrancer.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaConnectionProperties;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -22,24 +23,19 @@ import java.util.List;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class OllamaTagsClient {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
 
     private final HttpClient httpClient;
-    private final String baseUrl;
-
-    public OllamaTagsClient(
-            HttpClient httpClient,
-            @Value("${spring.ai.ollama.base-url:http://localhost:11434}") String baseUrl) {
-        this.httpClient = httpClient;
-        this.baseUrl = baseUrl;
-    }
+    private final OllamaConnectionProperties ollamaConnectionProperties;
 
     public OllamaTags fetch() {
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/tags"))
+            HttpRequest request = HttpRequest.newBuilder(
+                            URI.create(ollamaConnectionProperties.getBaseUrl() + "/api/tags"))
                     .timeout(HTTP_TIMEOUT)
                     .GET()
                     .build();

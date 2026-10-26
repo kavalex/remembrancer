@@ -24,6 +24,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.TaskScheduler;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -39,7 +40,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -297,7 +297,7 @@ class SessionEndServiceIT {
                 mock(SummarizationService.class),
                 mock(SummaryService.class),
                 providerWithNoControl(),
-                mock(ScheduledExecutorService.class));
+                mock(TaskScheduler.class));
 
         assertThrows(UncheckedIOException.class, () -> failingService.endActiveSession("user_command"));
 

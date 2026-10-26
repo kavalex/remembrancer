@@ -1,4 +1,4 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.decision;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -743,3 +743,57 @@ fail-fast. Отклонены.
 порога; `NeedsSelection` с фильтром `p >= 0.4` и топ-3; показ всех тем, когда ни один кандидат
 не достиг порога; пустой список тем; fail-fast без fallback; `display_name` как метка
 классификатора.
+
+## fixup/03 — Аудит фазы 03: переносы по матрице слоёв, фасады, дефолты порогов, логирование
+
+**Дата:** 2026-10-26
+**Тип:** architectural (уборка внутри фазы 03; вне нумерации `NN-MM`, запуск ручной)
+**Причина:** аудит реализованной фазы 03 выявил нарушения чистой архитектуры
+(`ENGINEERING §1`), идиом Spring Boot (`§3`) и мёртвый код. Переносы **вынужденные**,
+а не косметика: каскад по матрице слоёв.
+**Что изменено:**
+1. **`DecisionService` и value-объекты переехали `core/`→`decision/`.** `core` не может
+   зависеть от `storage`, а `TopicRouter` (маршрутизация тем) читает `TopicRepository`.
+   Перенос `TopicRouter` в `services` лишает его видимости `core`, поэтому Decision-классы
+   (`DecisionService`, `Choice`, `ChoiceOption`, `Noul`, `TopicCandidate`, `GlinerPrompt`,
+   `LogitConverters`) перенесены в `decision/`. `RetrievalService` остался в `core`
+   (ему `core→services+llm` разрешено).
+2. **Фасад `services.GuardrailService` — `ui` больше не видит `decision`.** `ui` не имеет
+   `decision` в матрице. Вызовы Noul/Score из `ChatController` инкапсулированы в фасад
+   `GuardrailService` (`isAllowed`, `isLowConfidence`; порог уверенности читается внутри
+   сервиса). Контракт в `services`, вызов — из `ui`.
+3. **Порт `DialogStreamControl` остаётся в `services`, реализация — в `ui`
+   (`ChatStreamCoordinator`).** Соответствует правилу «интерфейс в потребляющем слое,
+   реализация в адаптере»; точка инжекции в `SessionEndService` не менялась
+   (`ObjectProvider<DialogStreamControl>`).
+4. **Дефолты порогов greeting-router — единственное место в классе свойств.** Блок
+   `remembrancer.decision.greeting-router.threshold-auto/threshold-list` удалён из
+   `application.yml`; значения 0.7/0.4 живут только в `RemembrancerProperties.Decision.GreetingRouter`
+   (был «дубль дефолта», `§8`). Заодно `spring.ai.ollama.*` переведены на канонические
+   (не рекомендованные к удалению) ключи `chat.model`/`chat.temperature`/`chat.num-ctx`/`embedding.model`;
+   бизнес-настройки модели читаются через бины Spring AI `OllamaChatProperties`/
+   `OllamaConnectionProperties`/`OllamaEmbeddingProperties`, а не через `@Value` (`§3.3`).
+5. **Логирование Decision-слоя — `DEBUG`, не `INFO`.** `DecisionService.choose/score/noul`
+   понижены до `DEBUG` (ARCHITECTURE §24: GLiNER2.5-Decide — `DEBUG`; инференс ×2 на реплику).
+   `TopicRouter` оставил `INFO` на продуктовое решение, вероятности — `DEBUG`; `GuardrailService`
+   DENY→`INFO`, ALLOW/низкая уверенность→`DEBUG`.
+6. **Архитектурные правила ArchUnit усилены** (`FX-04`): `core↛storage`, `ui↛decision`,
+   `services↛core`, границы `storage`; исправлен `noNewExecutors`/`noSystemOutOrErr` (правило
+   `classes().should(condition)` вместо слепого `noClasses().should(...)`); добавлены канареечные
+   тесты. `ExecutorConfig`: `Executors.newSingleThreadScheduledExecutor`→`ThreadPoolTaskScheduler`,
+   добавлен явный `@PreDestroy` (`§3.4`).
+7. **Мёртвый код удалён, задел сохранён.** Удалены заменённые 03-07 заглушки 03-05
+   (`ChatView.setTopic`/`offerTopicSelection`/`onTopicSelectionRequest`, `TopicOption.fromChoice`,
+   i18n `topic.assigned`/`topic.selection.pending`/`topic.selection.unavailable`).
+   `spring-ai-starter-tool-search-advisor` и `ToolSearchToolCallingAdvisor`/`ToolCallingAdvisor`/
+   `ToolExecutionEligibilityChecker` **не тронуты** — это задел фазы 19 (`docs/INDEX.md`), не мёртвый код.
+8. **`ChatController` разделён на UI-кооператоры** (`ChatCommandHandler`, `ChatStreamCoordinator`,
+   `TopicPresenter`, `SessionLifecycleCoordinator`); контроллер — связка (154 строки), без пустых
+   `catch`. Добавлены тесты команд (`/topic`, `/topics`, `/new`), которых не было после 03-08.
+**Альтернативы:** оставить `TopicRouter` в `core` с прямой зависимостью на `storage` —
+нарушение `§1`; ввести интерфейс-порт для `DecisionService` — альтернативных реализаций нет;
+нормировать `D-CORE-STORAGE-ISOLATION` отдельным `D-*` — решение уже выводится из `§1`,
+дублировать не стали; `RemembrancerProperties`→record, `@Builder`, профили cloud/hybrid —
+вынесены за рамки fixup. Отклонены/отложены.
+**Проверка:** `./gradlew build` — SUCCESS; **219 тестов**, 0 провалов (9 пропущены: IT на
+реальной `model.onnx`). ArchUnit: `ui↛decision` и `core↛storage` — пусто. `ChatController` — 154 строки.

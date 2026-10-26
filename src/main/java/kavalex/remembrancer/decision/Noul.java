@@ -1,4 +1,4 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.decision;
 
 /**
  * Типизированный ответ «да/нет» для input guardrails (шаг 03-03, FR-JEV-05, GLOSSARY «Noul»).

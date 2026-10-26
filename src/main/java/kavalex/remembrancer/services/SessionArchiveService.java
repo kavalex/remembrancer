@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import kavalex.remembrancer.storage.MessageRow;
 import kavalex.remembrancer.storage.SessionRow;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -36,6 +37,7 @@ import java.util.zip.ZipOutputStream;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class SessionArchiveService {
 
     /** Версия схемы архива (DATA_MODEL §4.2). */
@@ -47,10 +49,6 @@ public class SessionArchiveService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final WorkspaceInitializer workspaceInitializer;
-
-    public SessionArchiveService(WorkspaceInitializer workspaceInitializer) {
-        this.workspaceInitializer = workspaceInitializer;
-    }
 
     /**
      * Создаёт архив непустой сессии.

@@ -3,6 +3,7 @@ package kavalex.remembrancer.ui;
 import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import kavalex.remembrancer.i18n.I18n;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Component;
  * Thread (вызывающий код оборачивает в {@link javafx.application.Platform#runLater(Runnable)}).
  */
 @Component
+@RequiredArgsConstructor
 public class StatusBar {
 
     private static final String OK_STYLE = "-fx-text-fill: #2e7d32;";
@@ -28,10 +30,6 @@ public class StatusBar {
     private Label llmLabel;
     private Label modelLabel;
     private HBox root;
-
-    public StatusBar(I18n i18n) {
-        this.i18n = i18n;
-    }
 
     /**
      * Панель для {@code root.setBottom(...)}.

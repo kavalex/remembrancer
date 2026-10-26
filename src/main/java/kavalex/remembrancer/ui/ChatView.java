@@ -11,13 +11,12 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
-import kavalex.remembrancer.core.ChoiceOption;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.ui.TopicOption;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.function.Consumer;
 
 /**
  * Главный чат-компонент (шаг 00-07): история сообщений, поле ввода, кнопка
@@ -29,6 +28,7 @@ import java.util.function.Consumer;
  * toolkit, и создание контролов до этого падает.
  */
 @Component
+@RequiredArgsConstructor
 public class ChatView {
 
     private final I18n i18n;
@@ -38,7 +38,6 @@ public class ChatView {
 
     private Runnable sendAction;
     private Runnable endSessionAction;
-    private Consumer<List<ChoiceOption>> topicSelectionAction;
     private java.util.function.BiConsumer<String, Runnable> topicCreateRequest;
     private java.util.function.Consumer<String> topicAssignRequest;
     private Runnable topicClearRequest;
@@ -54,10 +53,6 @@ public class ChatView {
     private HBox topicChoiceRow;
     private VBox centerBox;
     private BorderPane root;
-
-    public ChatView(I18n i18n) {
-        this.i18n = i18n;
-    }
 
     /**
      * Регистрирует действие отправки (кнопка и клавиша Enter).
@@ -182,20 +177,6 @@ public class ChatView {
         endSessionButton.setDisable(busy);
     }
 
-    /**
-     * Сообщает UI текущую тему сессии после авто-выбора greeting-router (шаг 03-05,
-     * FR-G-02).
-     *
-     * <p>Индикатор темы в заголовке и селектор тем появятся в шаге 03-07; здесь —
-     * информационная строка, подтверждающая, что тема назначена.
-     *
-     * @param topicId идентификатор назначенной темы
-     */
-    public void setTopic(String topicId) {
-        ensureBuilt();
-        showInfo(i18n.get("topic.assigned", topicId));
-    }
-
     public void setTopicHeader(String displayName) {
         ensureBuilt();
         if (displayName == null || displayName.isBlank()) {
@@ -276,12 +257,8 @@ public class ChatView {
     }
 
     /**
-     * Регистрирует обработчик запроса выбора темы (шаг 03-05/03-07).
+     * Регистрирует обработчик создания новой темы (шаг 03-07).
      */
-    public void onTopicSelectionRequest(java.util.function.Consumer<List<ChoiceOption>> action) {
-        this.topicSelectionAction = action;
-    }
-
     public void setTopicCreateRequest(java.util.function.BiConsumer<String, Runnable> action) {
         this.topicCreateRequest = action;
     }
@@ -292,22 +269,6 @@ public class ChatView {
 
     public void setTopicClearRequest(Runnable action) {
         this.topicClearRequest = action;
-    }
-
-    /**
-     * Просит пользователя выбрать тему из кандидатов (шаг 03-05, FR-G-02).
-     */
-    public void offerTopicSelection(List<ChoiceOption> options) {
-        ensureBuilt();
-        if (topicSelectionAction != null) {
-            topicSelectionAction.accept(options);
-            return;
-        }
-        if (options == null || options.isEmpty()) {
-            showInfo(i18n.get("topic.selection.unavailable"));
-            return;
-        }
-        showInfo(i18n.get("topic.selection.pending", options.size()));
     }
 
     private void wireSend() {

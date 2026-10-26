@@ -19,6 +19,10 @@ import java.nio.file.Path;
  * контекста. Загрузку и warm-up запускает {@link DecisionModelInitializer} — только если
  * файл модели реально присутствует. Это сохраняет {@code ./gradlew build} зелёным без модели
  * (отклонение зафиксировано в {@code ralph/DECISIONS.md}).
+ *
+ * <p><b>Жизненный цикл (ENGINEERING §3.4):</b> {@link DecisionModel} реализует
+ * {@link AutoCloseable}, поэтому Spring вызывает {@code close()} при остановке контекста
+ * (inferred destroy method для бина-фабрики) — нативный {@code OrtSession} освобождается.
  */
 @Configuration
 public class DecisionModelConfig {

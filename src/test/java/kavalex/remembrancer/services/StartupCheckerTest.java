@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaConnectionProperties;
 
 import javax.sql.DataSource;
 import java.nio.file.Files;
@@ -52,13 +54,18 @@ class StartupCheckerTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        OllamaConnectionProperties connectionProperties = new OllamaConnectionProperties();
+        connectionProperties.setBaseUrl("http://localhost:11434");
+        OllamaChatProperties chatProperties = new OllamaChatProperties();
+        chatProperties.setModel("qwen2.5:14b-instruct");
+
         checker = new StartupChecker(
                 dataSource,
                 workspaceInitializer,
                 properties,
                 ollamaTagsClient,
-                "http://localhost:11434",
-                "qwen2.5:14b-instruct");
+                connectionProperties,
+                chatProperties);
 
         Connection connection = mock(Connection.class);
         Statement statement = mock(Statement.class);

@@ -6,7 +6,8 @@ import javafx.scene.control.SplitPane;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 import kavalex.remembrancer.i18n.I18n;
-import org.springframework.beans.factory.annotation.Value;
+import lombok.RequiredArgsConstructor;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Component;
  * по событию {@link MainWindowReadyEvent}.
  */
 @Component
+@RequiredArgsConstructor
 public class MainWindow {
 
     private final I18n i18n;
@@ -23,22 +25,7 @@ public class MainWindow {
     private final StatusBar statusBar;
     private final SummaryView summaryView;
     private final TopicTreeView topicTreeView;
-    private final String modelName;
-
-    public MainWindow(
-            I18n i18n,
-            ChatView chatView,
-            StatusBar statusBar,
-            SummaryView summaryView,
-            TopicTreeView topicTreeView,
-            @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String modelName) {
-        this.i18n = i18n;
-        this.chatView = chatView;
-        this.statusBar = statusBar;
-        this.summaryView = summaryView;
-        this.topicTreeView = topicTreeView;
-        this.modelName = modelName;
-    }
+    private final OllamaChatProperties ollamaChatProperties;
 
     @EventListener
     public void onMainWindowReady(MainWindowReadyEvent event) {
@@ -53,7 +40,7 @@ public class MainWindow {
 
         // Окно открывается только после успешного pre-flight — LLM уже доступна (шаг 01-05).
         statusBar.setLlmOk();
-        statusBar.setModel(modelName);
+        statusBar.setModel(ollamaChatProperties.getModel());
 
         stage.setTitle(i18n.get("app.title"));
         stage.setScene(new Scene(root, 1280, 800));

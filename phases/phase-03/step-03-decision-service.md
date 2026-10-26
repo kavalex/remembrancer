@@ -27,7 +27,7 @@
 
 ## Задачи
 
-1. **`core/DecisionService`** (@Service): конструкторная инжекция обёртки `OrtSession`-бина (03-01) и `DecisionTokenizer` (03-02). Без fallback: любое исключение инференса всплывает наверх как есть или как `IllegalStateException` с контекстом (D-LAYA-REPLACED, FR-JEV-06, FR-G-07).
+1. **`decision/DecisionService`** (@Service): конструкторная инжекция обёртки `OrtSession`-бина (03-01) и `DecisionTokenizer` (03-02). Без fallback: любое исключение инференса всплывает наверх как есть или как `IllegalStateException` с контекстом (D-LAYA-REPLACED, FR-JEV-06, FR-G-07). (Пакет `decision/` — после `phase-03-audit-fixup` (`FX-01`) классы `DecisionService`, `Choice`, `ChoiceOption`, `Noul`, `TopicCandidate`, `GlinerPrompt`, `LogitConverters` живут в `kavalex.remembrancer.decision`.)
 2. **Три метода (FR-JEV-05):**
    - `Choice choose(String text, List<TopicCandidate> topics)` → отсортированный список `ChoiceOption(topicId, probability)` по topics-кандидатам (greeting-router: текст + список тем; пороги 0.7/0.4 применяются в 03-05, не здесь — WF-6 шаг 4). Вырожденный случай: пустой список тем → пустой результат без инференса.
    - `Score score(String text)` → один `double` вероятность (confidence gating, 03-06).

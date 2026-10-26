@@ -4,7 +4,7 @@ import kavalex.remembrancer.storage.EmbeddingRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.embedding.EmbeddingModel;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaEmbeddingProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,10 +26,10 @@ public class EmbeddingService {
 
     private static final int EXPECTED_VECTOR_SIZE = 768;
 
-    // Без fallback-дефолта: значение обязан задать application.yml (fail-fast при отсутствии,
-    // устранён дубль дефолта «класс/yml» — аудит фазы 02).
-    @Value("${spring.ai.ollama.embedding.options.model}")
-    private final String embeddingModel;
+    // Имя модели берётся из биндинга Spring AI Ollama starter'а
+    // (spring.ai.ollama.embedding.model, application.yml — единственный источник),
+    // без @Value и без дубля дефолта «класс/yml» (ENGINEERING §3.3, §8; FX-05).
+    private final OllamaEmbeddingProperties ollamaEmbeddingProperties;
 
     private final EmbeddingModel model;
     private final EmbeddingRepository embeddingRepository;
@@ -67,6 +67,7 @@ public class EmbeddingService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void indexSummary(String summaryId, String content) {
-        embeddingRepository.upsert("summary", summaryId, embeddingModel, embed(content));
+        embeddingRepository.upsert("summary", summaryId,
+                ollamaEmbeddingProperties.getModel(), embed(content));
     }
 }

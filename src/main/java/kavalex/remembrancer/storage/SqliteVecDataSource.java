@@ -1,5 +1,6 @@
 package kavalex.remembrancer.storage;
 
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.sqlite.SQLiteConfig;
@@ -24,16 +25,22 @@ import java.util.logging.Logger;
  */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class SqliteVecDataSource implements DataSource {
 
-    private final SQLiteDataSource delegate;
     private final VecExtensionLoader vecExtensionLoader;
-    private final Path dbPath;
+    private final WorkspaceInitializer workspace;
 
-    public SqliteVecDataSource(WorkspaceInitializer workspace, VecExtensionLoader vecExtensionLoader) {
-        this.vecExtensionLoader = vecExtensionLoader;
+    private SQLiteDataSource delegate;
+    private Path dbPath;
+
+    /**
+     * Инициализация вендорного делегата (ENGINEERING §3.4: конфигурация ресурса — в
+     * {@code @PostConstruct}, а не в конструкторе бина с инжекцией через Lombok).
+     */
+    @jakarta.annotation.PostConstruct
+    void initDelegate() {
         this.dbPath = workspace.getDbPath();
-
         SQLiteConfig config = new SQLiteConfig();
         config.enableLoadExtension(true);
         // Обязательные PRAGMA (шаг 00-05, D-CONCURRENCY). Применяются Xerial на каждом

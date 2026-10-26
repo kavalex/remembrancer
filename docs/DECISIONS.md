@@ -493,6 +493,7 @@
 6. `FR-M-04` — добавлено «через `EditService`» (см. D-EDIT-SERVICE-SUMMARY).
 7. `GLOSSARY §Soul` — в `status` добавлено `edited`.
 8. В `ARCHITECTURE §1` добавлен `INVARIANTS.md` в карту документов.
+9. Аудит фазы 03 (fixup, 2026-10-26, вне нумерации `NN-MM`): переносы по матрице `ENGINEERING §1` (`DecisionService` и value-объекты `core/`→`decision/`; `TopicRouter`→`services/`, т.к. зависит от `storage`), фасад `services.GuardrailService` (чтобы `ui` не видел `decision`), дефолты порогов greeting-router — единственное место в `RemembrancerProperties` (удалён дубль в yml), логирование Decision-слоя — `DEBUG`, усиление правил ArchUnit, удаление мёртвой заглушки 03-05. Новых `D-*` не требует: всё выводится из `ENGINEERING §1`, `§3.3`, `§8`, `§24`. Детали — `ralph/DECISIONS.md`, запись `fixup/03`.
 
 ---
 

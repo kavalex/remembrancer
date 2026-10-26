@@ -1,15 +1,18 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.services;
 
 import java.util.List;
 
 /**
- * Результат маршрутизации первого сообщения к теме (шаг 03-05, WF-6, FR-D-06).
+ * Результат маршрутизации первого сообщения к теме (шаг 03-05, FX-02, WF-6, FR-D-06).
  *
  * <p>Запечатанный интерфейс: возможных исходов ровно три, добавление нового потребует
  * правки всех веток {@code switch}. UI (03-07) строит кнопки по этим вариантам, но
  * интерпретирует их в {@code ui/}, а не здесь — слой не форматирует строки (ENGINEERING §1).
  *
  * <p>Пороги 0.7/0.4 применяет {@link TopicRouter}; в самих вариантах порогов нет.
+ *
+ * <p>Слой {@code services} не видит {@code core}, а {@code ui} не видит {@code decision}
+ * (ENGINEERING §1), поэтому контракт несёт {@link TopicChoice}, а не {@code decision.ChoiceOption}.
  */
 public sealed interface TopicDecision {
 
@@ -24,10 +27,11 @@ public sealed interface TopicDecision {
     /**
      * Уверенность выше порога авто-выбора — тема определена однозначно.
      *
-     * @param topicId    выбранная тема
-     * @param probability вероятность лучшего кандидата (для лога и заголовка, 03-07)
+     * @param topicId     выбранная тема
+     * @param displayName отображаемое имя темы (для заголовка, 03-07)
+     * @param probability вероятность лучшего кандидата (для лога, 03-07)
      */
-    record AutoAssign(String topicId, double probability) implements TopicDecision {
+    record AutoAssign(String topicId, String displayName, double probability) implements TopicDecision {
     }
 
     /**
@@ -42,7 +46,7 @@ public sealed interface TopicDecision {
      *
      * @param options кандидаты, отсортированные по убыванию вероятности
      */
-    record NeedsSelection(List<ChoiceOption> options) implements TopicDecision {
+    record NeedsSelection(List<TopicChoice> options) implements TopicDecision {
 
         public NeedsSelection {
             options = List.copyOf(options);

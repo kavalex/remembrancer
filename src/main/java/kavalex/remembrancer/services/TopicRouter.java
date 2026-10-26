@@ -1,5 +1,9 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.decision.Choice;
+import kavalex.remembrancer.decision.ChoiceOption;
+import kavalex.remembrancer.decision.DecisionService;
+import kavalex.remembrancer.decision.TopicCandidate;
 import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.TopicRepository;
 import kavalex.remembrancer.storage.TopicRow;
@@ -7,10 +11,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Greeting-router — точка интеграции №1 WF-21 (шаг 03-05, FR-D-06, FR-G-02, FR-G-07).
+ * Greeting-router — точка интеграции №1 WF-21 (шаг 03-05, FX-02, FR-D-06, FR-G-02, FR-G-07).
  *
  * <p>Определяет тему первого сообщения сессии через {@link DecisionService#choose} и
  * применяет пороги из конфигурации:
@@ -27,6 +33,9 @@ import java.util.List;
  *
  * <p><b>Потоки.</b> Инференс занимает ~300–500 мс CPU (spike 00/08), поэтому вызывающий
  * код обязан звать роутер с {@code chatExecutor}, а не с FX-потока.
+ *
+ * <p><b>Слой.</b> Оркестрация (хранилище + Decision-слой + пороги свойств) — поэтому роутер
+ * живёт в {@code services}, а не в {@code core} (ENGINEERING §1: у {@code core} нет {@code storage}).
  */
 @Service
 @Slf4j
@@ -52,14 +61,20 @@ public class TopicRouter {
             return new TopicDecision.KeepExisting(currentTopicId);
         }
 
-        List<TopicCandidate> candidates = topicRepository.findActive().stream()
-                .map(TopicRouter::toCandidate)
-                .toList();
-        if (candidates.isEmpty()) {
+        List<TopicRow> rows = topicRepository.findActive();
+        if (rows.isEmpty()) {
             // Тем нет вовсе: классифицировать не по чему. Это не сбой модели, а состояние данных.
             log.warn("Нет активных тем — маршрутизация пропущена");
             return new TopicDecision.NeedsSelection(List.of());
         }
+
+        Map<String, String> displayNames = new LinkedHashMap<>();
+        List<TopicCandidate> candidates = rows.stream()
+                .map(row -> {
+                    displayNames.put(row.topicId(), row.displayName());
+                    return new TopicCandidate(row.topicId(), row.displayName(), row.description());
+                })
+                .toList();
 
         Choice choice = decisionService.choose(firstMessage, candidates);
         List<ChoiceOption> options = choice.options();
@@ -72,13 +87,17 @@ public class TopicRouter {
         double listThreshold = properties.getDecision().getGreetingRouter().getThresholdList();
 
         if (best.probability() > autoThreshold) {
-            log.info("Greeting-router: авто-выбор темы {} (p={})", best.topicId(), round(best.probability()));
-            return new TopicDecision.AutoAssign(best.topicId(), best.probability());
+            log.info("Greeting-router: авто-выбор темы {}", best.topicId());
+            log.debug("Greeting-router: авто-выбор, top p={} (autoThreshold={})",
+                    round(best.probability()), autoThreshold);
+            return new TopicDecision.AutoAssign(best.topicId(), displayNameOf(displayNames, best.topicId()),
+                    best.probability());
         }
 
-        List<ChoiceOption> shown = selectForDisplay(options, listThreshold);
-        log.info("Greeting-router: нужен выбор темы, кандидатов показано={} (top p={})",
-                shown.size(), round(options.get(0).probability()));
+        List<TopicChoice> shown = selectForDisplay(options, listThreshold, displayNames);
+        log.info("Greeting-router: нужен выбор темы, кандидатов показано={}", shown.size());
+        log.debug("Greeting-router: нужен выбор, top p={} (listThreshold={})",
+                round(options.get(0).probability()), listThreshold);
         return new TopicDecision.NeedsSelection(shown);
     }
 
@@ -87,18 +106,28 @@ public class TopicRouter {
      *
      * @param options      кандидаты, отсортированные по убыванию вероятности
      * @param listThreshold порог показа списка
+     * @param displayNames отображаемые имена тем по идентификатору
      */
-    private static List<ChoiceOption> selectForDisplay(List<ChoiceOption> options, double listThreshold) {
-        List<ChoiceOption> aboveThreshold = options.stream()
+    private static List<TopicChoice> selectForDisplay(List<ChoiceOption> options, double listThreshold,
+                                                      Map<String, String> displayNames) {
+        List<TopicChoice> aboveThreshold = options.stream()
                 .filter(option -> option.probability() >= listThreshold)
                 .limit(TOP_CANDIDATES)
+                .map(option -> toChoice(option, displayNames))
                 .toList();
         // Ни один кандидат не достиг порога списка — показываем все темы подряд (WF-6).
-        return aboveThreshold.isEmpty() ? options : aboveThreshold;
+        return aboveThreshold.isEmpty()
+                ? options.stream().map(option -> toChoice(option, displayNames)).toList()
+                : aboveThreshold;
     }
 
-    private static TopicCandidate toCandidate(TopicRow row) {
-        return new TopicCandidate(row.topicId(), row.displayName(), row.description());
+    private static TopicChoice toChoice(ChoiceOption option, Map<String, String> displayNames) {
+        return new TopicChoice(option.topicId(), displayNameOf(displayNames, option.topicId()),
+                option.probability());
+    }
+
+    private static String displayNameOf(Map<String, String> displayNames, String topicId) {
+        return displayNames.getOrDefault(topicId, topicId);
     }
 
     private static String round(double value) {

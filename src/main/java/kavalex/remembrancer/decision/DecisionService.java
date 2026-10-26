@@ -1,7 +1,6 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.decision;
 
-import kavalex.remembrancer.decision.DecisionModel;
-import kavalex.remembrancer.decision.DecisionTokenizer;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -43,6 +42,7 @@ import java.util.Map;
  */
 @Service
 @Slf4j
+@RequiredArgsConstructor
 public class DecisionService {
 
     /** Метки input guardrails: индексы совпадают с {@link LogitConverters}. */
@@ -62,12 +62,6 @@ public class DecisionService {
 
     private final ObjectProvider<DecisionModel> modelProvider;
     private final ObjectProvider<DecisionTokenizer> tokenizerProvider;
-
-    public DecisionService(ObjectProvider<DecisionModel> modelProvider,
-                           ObjectProvider<DecisionTokenizer> tokenizerProvider) {
-        this.modelProvider = modelProvider;
-        this.tokenizerProvider = tokenizerProvider;
-    }
 
     /**
      * Greeting-router: вероятность соответствия текста каждой теме-кандидату.
@@ -92,7 +86,7 @@ public class DecisionService {
         }
         double[] probabilities = infer(text, new GlinerPrompt.Question(CHOOSE_TASK, labels, descriptions));
         Choice choice = LogitConverters.toChoice(topics, probabilities);
-        log.info("DecisionService.choose: кандидатов={}, top={} (p={}), latency_ok",
+        log.debug("DecisionService.choose: кандидатов={}, top={} (p={}), latency_ok",
                 topics.size(),
                 choice.options().isEmpty() ? "-" : choice.options().get(0).topicId(),
                 choice.options().isEmpty() ? "-" : round(choice.options().get(0).probability()));
@@ -111,7 +105,7 @@ public class DecisionService {
     public double score(String text) {
         double[] probabilities = infer(text, new GlinerPrompt.Question(SCORE_TASK, SCORE_LABELS));
         double result = probabilities[0];
-        log.info("DecisionService.score: score={}", round(result));
+        log.debug("DecisionService.score: score={}", round(result));
         return result;
     }
 
@@ -127,7 +121,7 @@ public class DecisionService {
     public Noul noul(String text) {
         double[] probabilities = infer(text, new GlinerPrompt.Question(NOUL_TASK, NOUL_LABELS));
         Noul verdict = LogitConverters.toNoul(probabilities);
-        log.info("DecisionService.noul: verdict={}, p_allow={}, p_deny={}",
+        log.debug("DecisionService.noul: verdict={}, p_allow={}, p_deny={}",
                 verdict, round(probabilities[LogitConverters.NOUL_ALLOW_INDEX]),
                 round(probabilities[LogitConverters.NOUL_DENY_INDEX]));
         return verdict;

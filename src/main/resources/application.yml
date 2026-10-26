@@ -33,13 +33,11 @@ spring:
     ollama:
       base-url: http://localhost:11434
       chat:
-        options:
-          model: qwen2.5:14b-instruct
-          temperature: 0.7
-          num-ctx: 16384
+        model: qwen2.5:14b-instruct
+        temperature: 0.7
+        num-ctx: 16384
       embedding:
-        options:
-          model: nomic-embed-text
+        model: nomic-embed-text
 
 remembrancer:
   workspace: ${user.home}/.remembrancer
@@ -53,10 +51,8 @@ remembrancer:
     schedule: "0 0 2 * * *"
   knowledge:
     default-review-interval: 3m
-  decision:
-    greeting-router:
-      threshold-auto: 0.7
-      threshold-list: 0.4
+  # Пороги greeting-router заданы один раз в RemembrancerProperties.Decision.GreetingRouter
+  # (0.7 / 0.4), в yml не дублируются (ENGINEERING §3.3, §8; FX-05).
   # Список тем по умолчанию (FR-G-06) — единственный источник значений.
   # Применяется один раз, при первом запуске в пустую таблицу topics;
   # темы, созданные пользователем, не затрагиваются (шаг 03-04).

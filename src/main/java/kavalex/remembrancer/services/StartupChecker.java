@@ -4,8 +4,10 @@ import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import kavalex.remembrancer.web.OllamaTags;
 import kavalex.remembrancer.web.OllamaTagsClient;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaConnectionProperties;
 import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
@@ -30,6 +32,7 @@ import java.util.function.Consumer;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class StartupChecker {
 
     public static final String WORKSPACE = "workspace";
@@ -45,22 +48,15 @@ public class StartupChecker {
     private final WorkspaceInitializer workspaceInitializer;
     private final RemembrancerProperties properties;
     private final OllamaTagsClient ollamaTagsClient;
-    private final String baseUrl;
-    private final String model;
+    private final OllamaConnectionProperties ollamaConnectionProperties;
+    private final OllamaChatProperties ollamaChatProperties;
 
-    public StartupChecker(
-            DataSource dataSource,
-            WorkspaceInitializer workspaceInitializer,
-            RemembrancerProperties properties,
-            OllamaTagsClient ollamaTagsClient,
-            @Value("${spring.ai.ollama.base-url:http://localhost:11434}") String baseUrl,
-            @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String model) {
-        this.dataSource = dataSource;
-        this.workspaceInitializer = workspaceInitializer;
-        this.properties = properties;
-        this.ollamaTagsClient = ollamaTagsClient;
-        this.baseUrl = baseUrl;
-        this.model = model;
+    private String baseUrl() {
+        return ollamaConnectionProperties.getBaseUrl();
+    }
+
+    private String model() {
+        return ollamaChatProperties.getModel();
     }
 
     /**
@@ -154,27 +150,27 @@ public class StartupChecker {
         }
         if (tags.reachable()) {
             return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.OK,
-                    "llm: OK (" + properties.getLlm().getProvider() + " @ " + baseUrl + ")");
+                    "llm: OK (" + properties.getLlm().getProvider() + " @ " + baseUrl() + ")");
         }
         return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                "llm: Ollama недоступна (" + baseUrl + "). Запустите `ollama serve`.");
+                "llm: Ollama недоступна (" + baseUrl() + "). Запустите `ollama serve`.");
     }
 
     private CheckItem checkModel(OllamaTags tags) {
         if (!properties.getPreflight().getChecks().isModels()) {
             return new CheckItem(MODEL, CheckCategory.INFO, CheckStatus.OK,
-                    "model " + model + ": проверка отключена");
+                    "model " + model() + ": проверка отключена");
         }
         if (!tags.reachable()) {
             return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "model " + model + ": не удалось проверить (" + tags.error() + ")");
+                    "model " + model() + ": не удалось проверить (" + tags.error() + ")");
         }
-        if (tags.hasModel(model)) {
+        if (tags.hasModel(model())) {
             return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.OK,
-                    "model " + model + ": OK");
+                    "model " + model() + ": OK");
         }
         return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                "model " + model + ": не найдена. Выполните `ollama pull " + model + "`");
+                "model " + model() + ": не найдена. Выполните `ollama pull " + model() + "`");
     }
 
     private CheckItem checkFreeDisk() {

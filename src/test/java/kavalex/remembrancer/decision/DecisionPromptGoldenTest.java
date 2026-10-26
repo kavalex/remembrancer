@@ -2,8 +2,6 @@ package kavalex.remembrancer.decision;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import kavalex.remembrancer.core.GlinerPrompt;
-import kavalex.remembrancer.core.LogitConverters;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 

@@ -1,4 +1,4 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.decision;
 
 /**
  * Кандидат-тема для greeting-router (шаг 03-03, контракт {@code DecisionService.choose}).

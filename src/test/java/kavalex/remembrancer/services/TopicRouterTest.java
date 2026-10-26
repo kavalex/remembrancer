@@ -1,5 +1,9 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.decision.Choice;
+import kavalex.remembrancer.decision.ChoiceOption;
+import kavalex.remembrancer.decision.DecisionService;
+import kavalex.remembrancer.decision.TopicCandidate;
 import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.TopicRepository;
 import kavalex.remembrancer.storage.TopicRow;
@@ -23,10 +27,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * Юнит-тесты {@link TopicRouter} (шаг 03-05, критерии №1, №2, №3, №4).
+ * Юнит-тесты {@link TopicRouter} (шаг 03-05, FX-02, критерии №1, №2, №3, №4).
  *
  * <p>Инференс замокан: проверяется логика маршрутизации и порогов, а не поведение
- * GLiNER (оно — в {@link DecisionServiceTest} и {@link DecisionServiceIT}).
+ * GLiNER (оно — в {@code DecisionServiceTest} и {@code DecisionServiceIT}).
  */
 @ExtendWith(MockitoExtension.class)
 class TopicRouterTest {
@@ -105,6 +109,7 @@ class TopicRouterTest {
 
         TopicDecision.AutoAssign assign = assertInstanceOf(TopicDecision.AutoAssign.class, decision);
         assertEquals("payments", assign.topicId());
+        assertEquals("Оплата счетов", assign.displayName(), "display_name едет из строки темы");
         assertEquals(0.85, assign.probability(), 1e-9);
     }
 
@@ -152,7 +157,7 @@ class TopicRouterTest {
 
         assertEquals(3, selection.options().size(), "показываем топ-3 при p >= 0.4");
         assertEquals(List.of("a", "b", "c"),
-                selection.options().stream().map(ChoiceOption::topicId).toList());
+                selection.options().stream().map(TopicChoice::topicId).toList());
     }
 
     @Test
@@ -175,8 +180,21 @@ class TopicRouterTest {
                 assertInstanceOf(TopicDecision.NeedsSelection.class, router.route("реплика", null));
 
         assertEquals(List.of("a", "b"),
-                selection.options().stream().map(ChoiceOption::topicId).toList(),
+                selection.options().stream().map(TopicChoice::topicId).toList(),
                 "p == 0.4 попадает в список");
+    }
+
+    @Test
+    void route_needsSelection_carriesDisplayName() {
+        givenTopics(topic("it-support", "Технические проблемы"));
+        givenChoice("it-support", "0.55");
+
+        TopicDecision.NeedsSelection selection =
+                assertInstanceOf(TopicDecision.NeedsSelection.class, router.route("не работает VPN", null));
+
+        assertEquals(1, selection.options().size());
+        assertEquals("Технические проблемы", selection.options().get(0).displayName(),
+                "UI не делает повторный findById ради заголовка");
     }
 
     @Test
@@ -210,10 +228,10 @@ class TopicRouterTest {
     @Test
     void needsSelection_optionsAreImmutable() {
         TopicDecision.NeedsSelection selection = new TopicDecision.NeedsSelection(
-                List.of(new ChoiceOption("a", 0.5)));
+                List.of(new TopicChoice("a", "A", 0.5)));
 
         assertThrows(UnsupportedOperationException.class, () -> selection.options().add(
-                new ChoiceOption("b", 0.4)));
+                new TopicChoice("b", "B", 0.4)));
     }
 
     @Test

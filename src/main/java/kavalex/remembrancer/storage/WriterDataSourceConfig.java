@@ -17,6 +17,9 @@ import org.springframework.context.annotation.Primary;
  *
  * <p>Соединения берутся у {@link SqliteVecDataSource} (уже умеет загружать {@code vec0}
  * и применять обязательные {@code PRAGMA} на каждое соединение).
+ *
+ * <p><b>Жизненный цикл (ENGINEERING §3.4):</b> {@link HikariDataSource} реализует
+ * {@link java.io.Closeable}, поэтому Spring закрывает пул сам (inferred destroy method).
  */
 @Configuration
 public class WriterDataSourceConfig {

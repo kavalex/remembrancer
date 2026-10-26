@@ -7,7 +7,9 @@ import javafx.scene.control.TreeView;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.TopicSummary;
 import kavalex.remembrancer.services.TopicUiService;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -15,6 +17,7 @@ import java.util.List;
 
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class TopicTreeView {
 
     private final I18n i18n;
@@ -24,11 +27,6 @@ public class TopicTreeView {
     private TreeView<String> treeView;
     private boolean built;
 
-    public TopicTreeView(I18n i18n, TopicUiService topicUiService) {
-        this.i18n = i18n;
-        this.topicUiService = topicUiService;
-    }
-
     public BorderPane getRoot() {
         ensureBuilt();
         return root;
@@ -36,11 +34,11 @@ public class TopicTreeView {
 
     public void refresh() {
         ensureBuilt();
-        List<kavalex.remembrancer.services.TopicSummary> topics = topicUiService.activeTopics();
+        List<TopicSummary> topics = topicUiService.activeTopics();
         Platform.runLater(() -> {
             TreeItem<String> rootItem = new TreeItem<>(i18n.get("topic.tree.title"));
             rootItem.setExpanded(true);
-            for (kavalex.remembrancer.services.TopicSummary topic : topics) {
+            for (TopicSummary topic : topics) {
                 rootItem.getChildren().add(new TreeItem<>(topic.displayName()));
             }
             treeView.setRoot(rootItem);

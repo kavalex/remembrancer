@@ -2,9 +2,10 @@ package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.storage.SessionRepository;
 import kavalex.remembrancer.storage.SessionRow;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
@@ -23,6 +24,7 @@ import java.util.Optional;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class SessionService {
 
     /** Длина hex-идентификатора сессии (шаг требует ≥ 12). */
@@ -32,7 +34,7 @@ public class SessionService {
 
     private final SessionRepository sessionRepository;
     private final ChatMemory chatMemory;
-    private final String dialogModel;
+    private final OllamaChatProperties ollamaChatProperties;
 
     private final Object sessionLock = new Object();
 
@@ -44,15 +46,6 @@ public class SessionService {
      * таймаута неактивности ({@code remembrancer.session.timeout-minutes}).
      */
     private volatile Instant lastActivityAt = Instant.now();
-
-    public SessionService(
-            SessionRepository sessionRepository,
-            ChatMemory chatMemory,
-            @Value("${spring.ai.ollama.chat.options.model:qwen2.5:14b-instruct}") String dialogModel) {
-        this.sessionRepository = sessionRepository;
-        this.chatMemory = chatMemory;
-        this.dialogModel = dialogModel;
-    }
 
     /**
      * Активная сессия текущего запуска: существующая ({@code ended_at IS NULL}) либо
@@ -167,7 +160,7 @@ public class SessionService {
                 Instant.now(),
                 null,
                 null,
-                dialogModel,
+                ollamaChatProperties.getModel(),
                 0,
                 null,
                 null,

@@ -18,6 +18,10 @@ import java.nio.file.Path;
  * {@link DecisionTokenizerInitializer} — только если файл реально присутствует. Это сохраняет
  * {@code ./gradlew build} зелёным без поставки модели (отклонение зафиксировано в
  * {@code ralph/DECISIONS.md}).
+ *
+ * <p><b>Жизненный цикл (ENGINEERING §3.4):</b> {@link DecisionTokenizer} реализует
+ * {@link AutoCloseable}; Spring вызывает {@code close()} при остановке контекста
+ * (inferred destroy method) — DJL-токенизатор освобождает нативные ресурсы.
  */
 @Configuration
 public class DecisionTokenizerConfig {

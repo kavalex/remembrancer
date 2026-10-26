@@ -1,7 +1,5 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.decision;
 
-import kavalex.remembrancer.decision.DecisionModel;
-import kavalex.remembrancer.decision.DecisionTokenizer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -275,7 +273,7 @@ class DecisionServiceTest {
     @Test
     void serviceContainsNoThresholdLiterals() throws Exception {
         String source = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(
-                "src/main/java/kavalex/remembrancer/core/DecisionService.java")),
+                "src/main/java/kavalex/remembrancer/decision/DecisionService.java")),
                 java.nio.charset.StandardCharsets.UTF_8);
 
         for (String line : source.split("\n")) {

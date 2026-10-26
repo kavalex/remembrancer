@@ -1,4 +1,4 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.decision;
 
 import kavalex.remembrancer.RemembrancerConfig;
 import org.junit.jupiter.api.BeforeAll;

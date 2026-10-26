@@ -23,7 +23,7 @@
 - Поток ответа: `ChatController.send()` → `persistUser` → (03-05: TopicRouter для первого сообщения без темы) → `chatExecutor:startStream` → `dialogChatClient.prompt()...stream().content().subscribe(...)`; в ChatController уже есть механика отмены активной подписки (`abortAndPersistPartial()`, порт `DialogStreamControl`) и флаги `assistantPersisted`/`activeAnswer` под `streamLock` — гвардейский `deny` может их переиспользовать.
 - Терминальные callbacks: `onStreamComplete` (персист полного ответа через `persistAssistantSafely`) и `onStreamError` (частичный ответ персистится, WF-1 §3.3) выполняются через `Platform.runLater` — вычисления Score на FX-потоке недопустимы (~300-500 мс CPU); место для Score — `chatExecutor` перед показом.
 - Отказ гвардейца — **статусная реплика UI**: проект не персистит системные отказы как реплики (I-22 допускает только user/assistant; отказ не может быть assistant-репликой, т.к. ответ LLM отвергнут).
-- Точка, где guardrails НЕ должны жить: `llm/` (ChatClientConfig) — там нет профиля для per-send logic, и D-DECISION-SCOPE не переносит вызов в advisor; фаза 3 делает это явным оркестрированием в `ui/ChatController` (точка входа диалога), как и greeting-router в `core/TopicRouter`.
+- Точка, где guardrails НЕ должны жить: `llm/` (ChatClientConfig) — там нет профиля для per-send logic, и D-DECISION-SCOPE не переносит вызов в advisor; фаза 3 делает это явным оркестрированием в `ui` (точка входа диалога), как и greeting-router в `services/TopicRouter`. После `phase-03-audit-fixup` (`FX-03`) UI не вызывает `decision.DecisionService` напрямую: `Noul`/`Score` инкапсулированы в фасаде `services.GuardrailService` (`isAllowed`, `isLowConfidence`), т.к. у `ui` нет зависимости на `decision` (`ENGINEERING §1`).
 
 ## Задачи
 

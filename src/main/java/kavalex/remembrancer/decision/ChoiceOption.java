@@ -1,4 +1,4 @@
-package kavalex.remembrancer.core;
+package kavalex.remembrancer.decision;
 
 /**
  * Одна опция выбора темы с вероятностью (шаг 03-03, FR-JEV-05).

@@ -19,6 +19,9 @@ import org.springframework.context.annotation.Configuration;
  * на пуле не выставлен: Xerial {@code SQLiteConnection} не позволяет менять read-only
  * после создания соединения (см. DECISIONS 00/05); read-only — ответственность сервисов
  * (шаг 00-05, §4).
+ *
+ * <p><b>Жизненный цикл (ENGINEERING §3.4):</b> {@link HikariDataSource} реализует
+ * {@link java.io.Closeable}, поэтому Spring закрывает пул сам (inferred destroy method).
  */
 @Configuration
 public class ReadDataSourceConfig {

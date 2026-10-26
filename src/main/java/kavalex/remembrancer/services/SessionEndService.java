@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -18,8 +19,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Оркестратор завершения сессии (шаг 01-04, WF-2 §4.2, шаги 02-02).
@@ -65,7 +64,7 @@ public class SessionEndService {
     private final ObjectProvider<DialogStreamControl> streamControlProvider;
 
     @Qualifier("sessionTimeoutScheduler")
-    private final ScheduledExecutorService sessionTimeoutScheduler;
+    private final TaskScheduler sessionTimeoutScheduler;
 
     /**
      * Запускает периодическую проверку таймаута неактивности (WF-2 §4.1).
@@ -74,9 +73,7 @@ public class SessionEndService {
     public void startTimeoutMonitor() {
         sessionTimeoutScheduler.scheduleWithFixedDelay(
                 this::checkIdleTimeout,
-                TIMEOUT_CHECK_PERIOD_SECONDS,
-                TIMEOUT_CHECK_PERIOD_SECONDS,
-                TimeUnit.SECONDS);
+                Duration.ofSeconds(TIMEOUT_CHECK_PERIOD_SECONDS));
     }
 
     /**
