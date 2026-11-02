@@ -56,7 +56,7 @@
 - Простая форма: ввод → отправка → ответ.
 - **i18n (закладка):** `messages_ru.properties` и `messages_en.properties`; все UI-строки Phase 0 — через `ResourceBundle` (FR-I18N-01). Полировка — в Phase 14.
 - **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS) — короткие проверки **до начала Phase 1** (не привязывается к шагу `00-04`; шаги `00-05`…`00-07` от spike не зависят):
-  - GLiNER2.5-Decide: ONNX-модель, **tokenizer (DJL vs собственная реализация — выбрать по результатам)**, latency, RAM.
+  - NLI (ONNX): tokenizer (собственная реализация BertWordPiece), latency на CPU, RAM.
   - `sqlite-vec` в jpackage-сборке.
   - NLI ONNX: конвертация, tokenizer.
   - PlantUML ELK — факт встроенности.
@@ -64,7 +64,7 @@
   - Whisper JNI на Java 25.
   - `chat_memory` с фиксированной версией Spring AI.
 
-**Критерий:** приложение запускается как JavaFX-окно; splash показывает прогресс; ввод → ответ; `remembrancer.db` создан через Flyway, **включая seed-строки `soul`/`user_profile`**; `sqlite-vec` загружен; все spike-проверки пройдены или выявлены проблемы до Phase 1; **выбор tokenizer GLiNER зафиксирован**.
+**Критерий:** приложение запускается как JavaFX-окно; splash показывает прогресс; ввод → ответ; `remembrancer.db` создан через Flyway, **включая seed-строки `soul`/`user_profile`**; `sqlite-vec` загружен; все spike-проверки пройдены или выявлены проблемы до Phase 1.
 
 **Что НЕ делается:** стриминг, история, темы, саммари, архивы, очередь, артефакты, знания, профиль, душа, decision-слой, NLI.
 
@@ -114,27 +114,23 @@
 
 ---
 
-## 6. Фаза 3: Темы и greeting-router (GLiNER2.5-Decide setup)
+## 6. Фаза 3: Темы, guardrails и confidence (rules + LLM judge)
 
-**Цель:** диалоги привязываются к темам; greeting-router работает на GLiNER2.5-Decide; input guardrails и confidence gating готовы.
+**Цель:** диалоги привязываются к темам; input guardrails работают внутри цепочки `ChatClient`; confidence gating готов; авто-определение темы — Phase 4 (эмбеддинги).
 
 **Содержание:**
-- **Setup GLiNER2.5-Decide** (D-GLINER-ONNX-SETUP):
-  - ONNX Runtime Java API, загрузка ONNX-модели при старте.
-  - **DeBERTa-v3 tokenizer** — **конкретная реализация (DJL или собственная) выбрана по итогам spike `00-08`** (D-SPIKE-EXTERNAL-DEPS).
-  - `DecisionService` с тремя методами: `choose`, `score`, `noul`.
+- **Темы и `TopicRouter`**: список активных тем, `KeepExisting` / `NeedsSelection`; авто-выбор темы по эмбеддингам — Phase 4 (`D-GLINER-RETIRED`).
 - Список тем по умолчанию в `application.yml`.
-- Задача `greeting-router`: GLiNER2.5-Decide `Choice`. Пороги: авто 0.7, показать список 0.4.
-- **Input guardrails** (`Noul`) — вызываются **параллельно** с генерацией ответа LLM (D-GLINER-PARALLEL-GUARDRAILS). Если `deny` — генерация прерывается.
-- **Confidence gating** (`Score`) — пост-обработка; при `score` ниже порога — пометка в UI.
-- Fallback **не используется**: модель недоступна → операция падает с ERROR (D-LAYA-REPLACED).
+- **Input guardrails** — Spring AI advisors внутри цепочки: `RulesGuardAdvisor` (пусто, длина, стоп-фразы) + `LlmJudgeGuardAdvisor` (LLM-судья). Отказ — `GuardrailDeniedException`, модель не вызывается (D-GUARDRAILS-IN-CHAIN).
+- **Confidence gating** — пост-обработка после генерации: `ConfidenceService` (LLM-судья + порог), при низкой оценке — пометка в UI, ответ сохраняется.
+- Fallback **не используется**: модель недоступна → операция падает с ERROR (D-FAIL-FAST).
 - Левая панель `TreeView`, заголовок чата с темой.
 - Команды `/topic`, `/topics`, `/new`.
 - Саммари без темы — `topic_id = NULL`.
 - **`TopicRepository`** подключается к существующей таблице `topics` (создана Flyway Phase 0).
-- Кэш эмбеддингов темы в `topics.embedding` (для retrieval, не как fallback).
+- Кэш эмбеддингов темы в `topics.embedding` — Phase 4 (авто-выбор темы).
 
-**Критерий:** тема определяется через GLiNER2.5-Decide; низкая уверенность → кнопки; тема в заголовке и в дереве; `/topic` переключает; guardrails работают параллельно; confidence gating добавляет пометку; модель недоступна → ERROR.
+**Критерий:** тема в заголовке и в дереве; `/topic` переключает; отказ guardrail не вызывает модель и не сохраняет ответ; confidence gating добавляет пометку, ответ не удаляется; модель недоступна → ERROR.
 
 **Что НЕ делается:** рефлексия.
 
@@ -148,11 +144,12 @@
 - Кнопки «Удалить», «Перепривязать», «Перегенерировать».
 - Обновление агрегатов UI.
 - Экран списка сессий и экран обработки архива.
-- **Векторный индекс:** интеграция `sqlite-vec`; `vec_embeddings` с `+scope='summary'`, `+entity_id`, `+model`, `+updated_at`, размерность 768; индексация существующих и новых саммари.
+- **Векторный индекс:** интеграция `sqlite-vec`; `vec_embeddings` с metadata-колонками `scope` (=`summary`) и `entity_id` (фильтруются в KNN) и auxiliary-колонками `+model`, `+updated_at` (D-VEC-SCOPE-METADATA), размерность 768; индексация существующих и новых саммари.
 - **`upsert` через `DELETE` + `INSERT`** по `(scope, entity_id)` (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
 - `/search` — RRF-поиск по саммари (FTS5 + vector) с приоритетом knowledge > summary > artifact (I-19).
 - `/reindex` — агрегаты UI + FTS5 + `vec_embeddings` (для саммари).
 - **`@Tool searchMemory`, `@Tool searchTopicMemory`** регистрируются в `dialogChatClient`.
+- **Эмбеддинг-роутер тем** (точка решения №1, `D-GLINER-RETIRED`): cosine по `topics.embedding`, короткий список и авто-выбор темы первого сообщения — вынесено в отдельную ручную итерацию [`phases/phase-04-embedding-router/`](../phases/phase-04-embedding-router/README.md).
 
 **Критерий:** клик на теме — список саммари; удаление/перепривязка/перегенерация работают; `/search` через RRF; `/reindex` пересобирает; после двойной индексации — одна запись на `(scope, entity_id)`.
 
@@ -200,7 +197,7 @@
 **Цель:** устойчивость к недоступности ресурсов; блокировка UI только при критичных операциях.
 
 **Содержание:**
-- `StartupChecker`: workspace, SQLite, `sqlite-vec` extension, LLM, модели; **GLiNER2.5-Decide — критичная**; **NLI — критичная, если `remembrancer.reflection.enabled=true` (default)** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); внешние CLI — если whitelist не пуст; `processing`, `pending_operations`, версия в таблице `schema_version`.
+- `StartupChecker`: workspace, SQLite, `sqlite-vec` extension, LLM, модели; **NLI — критичная, если `remembrancer.reflection.enabled=true` (default)** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); внешние CLI — если whitelist не пуст; `processing`, `pending_operations`, версия в таблице `schema_version`.
 - **Seed-строки `soul`/`user_profile`** созданы Flyway Phase 0. StartupChecker **проверяет их наличие** и восстанавливает дефолт только при внешнем удалении (fallback D-F6) — **не создаёт их штатно**.
 - Таблица `knowledge` — только проверка (D-F5, I-33).
 - `DiagnosticScreen` с инструкциями.
@@ -211,7 +208,7 @@
 - **`OverlayBlocker`** — блокировка UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Шаги `reflect-*` не блокируют UI; статус — в статус-баре.
 - Отображение очереди в статус-баре и чате.
 
-**Критерий:** критичные проверки при старте; GLiNER2.5-Decide блокирует запуск; NLI проверяется при включённой рефлексии; **seed-строки `soul`/`user_profile` присутствуют и восстанавливаются при удалении**; при провале LLM операция в очередь с `attempts = 1` (кроме `dialog`); auto-retry; команды работают; `failed` после 4; UI блокируется только при `archive/summarize/persist`.
+**Критерий:** критичные проверки при старте; NLI блокирует запуск при включённой рефлексии; **seed-строки `soul`/`user_profile` присутствуют и восстанавливаются при удалении**; при провале LLM операция в очередь с `attempts = 1` (кроме `dialog`); auto-retry; команды работают; `failed` после 4; UI блокируется только при `archive/summarize/persist`.
 
 **Что НЕ делается:** рефлексия, L3, календарь.
 
@@ -234,7 +231,7 @@
 - `UserProfileService` + `user-reflection`: 7 дней, чанки по дням, **UPDATE seed-строки** `user_profile` (`id=1`).
 - `SoulService` + `soul-reflection`: предложения в `soul_proposals` (`status=pending`); без применения; история не хранится (D-E4). Правки — **UPDATE seed-строки** `soul` (`id=1`).
 - `reflect-knowledge`: `reviews[]` (`review_after < now`), `self_stale[]` (`commit_hash ≠ git rev-parse HEAD`); HTTP-проверка `sources` не выполняется; `self_stale` неоткладываемо.
-- Fail-fast (D-NO-FALLBACK-REFLECTION, I-21): NLI/LLM/GLiNER2.5-Decide недоступны → вся рефлексия падает, `failed_reason`; git недоступен (в git-проекте) → падает; **проект не в git → `self_stale[]` пустой, не сбой** (D-COMMIT-HASH-NULLABLE, I-8).
+- Fail-fast (D-NO-FALLBACK-REFLECTION, I-21): NLI/LLM недоступны → вся рефлексия падает, `failed_reason`; git недоступен (в git-проекте) → падает; **проект не в git → `self_stale[]` пустой, не сбой** (D-COMMIT-HASH-NULLABLE, I-8).
 - Команды `/profile`, `/soul`, `/soul proposals`, `/soul apply <id>`, `/soul reject <id>` (D-G1).
 - **UI-редактор для души и профиля** (`MarkdownEditorDialog` → `EditService`); доступ по **`/edit soul`** (D-SOUL-EDIT-COMMAND).
 
@@ -342,7 +339,7 @@
   - `sqlite-vec` (`vec0.so`/`.dylib`/`.dll`).
   - Whisper JNI (загрузка через `System.load()`).
   - ONNX Runtime.
-- Модели: NLI, GLiNER2.5-Decide, Whisper `ggml-base`, Voices.
+- Модели: NLI, Whisper `ggml-base`, Voices.
 - PlantUML (с ELK) и JFreeChart (jar, SVG через JFreeSVG).
 - SQLite.
 - **Smoke-тест Whisper** в упакованном образе (`13-05`): проверка загрузки native lib (`System.load()`) и работоспособности STT в собранном jpackage-образе. Ранее был в Phase 18 (`18-07`).
@@ -443,7 +440,8 @@
 **Цель:** интеграция оставшихся точек decision-слоя.
 
 **Содержание (D-DECISION-SCOPE, D-TOOL-SELECTION-SPRING-AI):**
-- GLiNER2.5-Decide (greeting-router, guardrails, confidence gating) уже в Phase 3.
+- Guardrails (`RulesGuardAdvisor` + `LlmJudgeGuardAdvisor`) и confidence gating уже в Phase 3; greeting-router в Phase 4 переходит на эмбеддинги.
+- **Вернуть зависимость `spring-ai-starter-tool-search-advisor`** (удалена в phase-03-cleanup как неиспользуемая — здесь она впервые нужна для точки №4).
 - **Оставшиеся 7 точек:**
   1. **gate tool calls** — Spring AI `ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`.
   2. **model router** — основная LLM (`@Tool selectModel`).
@@ -452,7 +450,7 @@
   5. **queue prioritization** — правила.
   6. **reflection check** — правила.
   7. **RAG post-processor** — основная LLM + RRF/cosine.
-- Fallback **не используется** (D-LAYA-REPLACED).
+- Fallback **не используется** (D-FAIL-FAST).
 
 **Критерий:** все 10 точек интегрированы; gate tool calls и tool selection — через Spring AI; model router, judge, RAG — через основную LLM; queue prioritization и reflection check — правила; при недоступности модели — ERROR без fallback.
 
@@ -481,7 +479,7 @@
 | 0. Скелет + spike внешних зависимостей | — | всё (при успехе spike) |
 | 1. Диалог | 0 | 2, 3 |
 | 2. Суммаризация | 1 | 3, 4 |
-| 3. Темы + greeting-router + GLiNER | 1, 2 | 4, 5, 19 |
+| 3. Темы + guardrails + confidence | 1, 2 | 4, 5, 19 |
 | 4. Управление саммари + vector | 2, 3 | 5, 6 |
 | 5. Артефакты, знания, promotion + UI-редактор | 3, 4 | 6 |
 | 6. Pre-flight + очередь + конкурентность | 1, 2, 5 | 7, 9, 11 |
@@ -516,17 +514,17 @@
 - JavaFX-окно без браузера.
 - **Java 25, Spring Boot 4.x, OpenJDK 25**, Kotlin DSL, Version Catalog.
 - LLM: локальная (Ollama) по умолчанию; облачная — одной настройкой (D-A6).
-- **NLI, GLiNER2.5-Decide, Whisper, Voices — локальные.**
+- **NLI, Whisper, Voices — локальные.**
 - **Эмбеддинги всегда локальные** (`nomic-embed-text`, 768) (D-EMBEDDINGS-LOCAL-ONLY, I-14).
 - SQLite через Flyway (**все таблицы, включая `chat_memory`**, **и seed-строки `soul`/`user_profile`**); `initialize-schema=never`; версия Spring AI зафиксирована (D-CHAT-MEMORY-SCHEMA-LOCK).
 - Writer-pool max=1, read-pool 4–8, WAL, `busy_timeout=5000`, `foreign_keys=ON`.
 - **UI блокируется оверлеем только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23); во время рефлексии UI доступен.
 - `sqlite-vec` загружается; `vec0` не поддерживает ALTER; миграция — через DROP/CREATE/re-embed; **логический ключ `(scope, entity_id)` уникален** (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
-- Pre-flight: **LLM, модели, workspace, SQLite, `sqlite-vec`, GLiNER2.5-Decide — критичные; NLI критична при `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, I-24); внешние CLI — если whitelist не пуст.
+- Pre-flight: **LLM, модели, workspace, SQLite, `sqlite-vec` — критичные; NLI критична при `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, I-24); внешние CLI — если whitelist не пуст.
 - Очередь с retry (`attempts` с 1, `failed` после 4); не блокирует UI; **тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22).
 - **Диалог при сбое LLM — ERROR в UI, без очереди.**
 - Рефлексия: L1, **L2**, L3, reflect-user, reflect-soul, reflect-knowledge.
-- Fail-fast рефлексии: NLI/LLM/GLiNER2.5-Decide недоступны → падение, `failed_reason` (D-NO-FALLBACK-REFLECTION, I-21).
+- Fail-fast рефлексии: NLI/LLM недоступны → падение, `failed_reason` (D-NO-FALLBACK-REFLECTION, I-21).
 - Утренний бриф с `contradictions`, `reviews[]`, `self_stale[]`, `failed_reason`.
 - **`resolutions` обновляется через `UPDATE`** (D-RESOLUTIONS-UPDATE).
 - Календарь и напоминания, догоняющие; **валидация `end ≥ start`, `repeat_until ≥ start`** (D-CALENDAR-VALIDATION, I-7).
@@ -538,7 +536,7 @@
 - **Правка L3** — `revision++`, `content_hash`, `l3_history` (D-L3-REVISION-HISTORY, I-6, I-11).
 - Профиль обновляется; предложения по душе не применяются автоматически (I-32).
 - Внешние инструменты через whitelist; result-marker с проверкой path: **URL → `MediaFetcher`, локальный файл → `FileAccessValidator`** (D-LOCAL-PATH-VALIDATOR, D-SSRF-SPRING-AI, I-29, I-30).
-- Изображения, PlantUML (ELK) + JFreeChart (SVG через JFreeSVG; без Docker), голос, decision-слой (GLiNER2.5-Decide + Spring AI + правила + LLM), natural language access.
+- Изображения, PlantUML (ELK) + JFreeChart (SVG через JFreeSVG; без Docker), голос, decision-слой (Spring AI advisors + правила + LLM-судья), natural language access.
 - **Мультиязычность:** ru + en.
 - **Всё в SQLite**, кроме архивов, промптов, generated, логов.
 - Приложение не требует Python, Node.js, uvx, Docker, браузера.

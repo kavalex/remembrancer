@@ -26,11 +26,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class OllamaTagsClient {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
 
     private final HttpClient httpClient;
     private final OllamaConnectionProperties ollamaConnectionProperties;
+    private final ObjectMapper objectMapper;
 
     public OllamaTags fetch() {
         try {
@@ -43,7 +43,7 @@ public class OllamaTagsClient {
             if (response.statusCode() != 200) {
                 return new OllamaTags(false, "HTTP " + response.statusCode(), List.of());
             }
-            JsonNode root = OBJECT_MAPPER.readTree(response.body());
+            JsonNode root = objectMapper.readTree(response.body());
             List<String> models = new ArrayList<>();
             for (JsonNode node : root.path("models")) {
                 String name = node.path("name").asText(null);

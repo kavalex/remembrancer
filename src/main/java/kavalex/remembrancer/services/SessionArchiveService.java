@@ -46,9 +46,8 @@ public class SessionArchiveService {
     private static final DateTimeFormatter DATE =
             DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneOffset.UTC);
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-
     private final WorkspaceInitializer workspaceInitializer;
+    private final ObjectMapper objectMapper;
 
     /**
      * Создаёт архив непустой сессии.
@@ -100,7 +99,7 @@ public class SessionArchiveService {
                 })
                 .toList();
         root.put("messages", rows);
-        return MAPPER.writeValueAsBytes(root);
+        return objectMapper.writeValueAsBytes(root);
     }
 
     private byte[] toMetadataJson(SessionRow session, int messageCount, String endReason,
@@ -114,7 +113,7 @@ public class SessionArchiveService {
         metadata.put("model", session.model());
         metadata.put("message_count", messageCount);
         metadata.put("end_reason", endReason);
-        return MAPPER.writeValueAsBytes(metadata);
+        return objectMapper.writeValueAsBytes(metadata);
     }
 
     private static void writeEntry(ZipOutputStream zipOut, String name, byte[] content)

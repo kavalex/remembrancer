@@ -258,7 +258,7 @@ CHECK (level != 'L3' OR session_id IS NULL)
 
 ### I-21. Рефлексия атомарна (fail-fast)
 
-**Формулировка:** при недоступности NLI, LLM или GLiNER2.5-Decide во время рефлексии — вся рефлексия завершается со `status = failed`, `failed_reason` заполнен. Никакие частичные результаты не сохраняются в `reflection_runs` как `completed`.
+**Формулировка:** при недоступности NLI или LLM во время рефлексии — вся рефлексия завершается со `status = failed`, `failed_reason` заполнен. Никакие частичные результаты не сохраняются в `reflection_runs` как `completed`.
 
 **Источник:** `D-NO-FALLBACK-REFLECTION`, `FR-R-08`.
 **Уровень:** E2, E3.
@@ -287,7 +287,7 @@ CHECK (level != 'L3' OR session_id IS NULL)
 
 **Формулировка:** если хотя бы одна критичная проверка pre-flight провалена, приложение переходит в `DiagnosticScreen` и не открывает `MainWindow`.
 
-**Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`, GLiNER2.5-Decide, NLI (при `remembrancer.reflection.enabled=true`).
+**Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`, NLI (при `remembrancer.reflection.enabled=true`).
 
 **Источник:** `D-NLI-CRITICAL-IF-REFLECTION`, `FR-PF-02`.
 **Уровень:** E2, E3.
@@ -308,11 +308,11 @@ CHECK (level != 'L3' OR session_id IS NULL)
 
 ### I-27. Идемпотентность WF-8
 
-**Формулировка:** повторный запуск WF-8 для сессии, у которой уже есть архив и саммари, не создаёт дубликатов.
+**Формулировка:** повторный запуск WF-8 для сессии, у которой уже есть архив и саммари, не создаёт дубликатов: повторная суммаризация того же содержимого возвращает существующее саммари (ключ идемпотентности — `content_hash`), а изменённое содержимое добавляет новое саммари рядом со старым (WF-8, шаг 4).
 
 **Источник:** `D-E11`.
 **Уровень:** E2, E3.
-**Реализация:** проверка `sessions.archive_path IS NOT NULL` перед архивацией; проверка наличия саммари по `session_id` перед суммаризацией.
+**Реализация:** проверка `sessions.archive_path IS NOT NULL` перед архивацией; проверка `summary_id` по `(session_id, content_hash)` c `superseded_by IS NULL` перед вставкой — `SummaryRepository.findBySessionAndHash`.
 
 ---
 
@@ -458,37 +458,36 @@ CHECK (level != 'L3' OR session_id IS NULL)
 
 ## 8. Инварианты Decision-слоя
 
-### I-44. Модель обязательна для закрытия фазы 03
+### I-44. Guardrails работают внутри цепочки `ChatClient`
 
-**Формулировка:** фаза 03 не закрывается без реального прогона модели. Контракт `DecisionService` проверяется
-интеграционными тестами `DecisionServiceIT` и `DecisionModelIT` при `-Dremembrancer.require-decision-model=true`;
-отсутствие `model_fp16.onnx` (+ `model_fp16.onnx_data`) или `tokenizer.json` — **провал**, а не пропуск.
+**Формулировка:** input guardrails реализованы Spring AI-советниками (`RulesGuardAdvisor`, `LlmJudgeGuardAdvisor`)
+и стоят **снаружи** `MessageChatMemoryAdvisor`. Отклонённый запрос не вызывает модель и не попадает в историю диалога.
 
-**Источник:** `DECISIONS D-GLINER-FP16-EXTERNAL-DATA`.
+**Источник:** `DECISIONS D-GUARDRAILS-IN-CHAIN`.
 **Уровень:** E2, E3.
 
-### I-45. Число маркеров = число логитов = число меток
+### I-45. Отклонённый запрос не сохраняется как ответ ассистента
 
-**Формулировка:** на один вопрос `DecisionService` передаёт ровно столько `marker_positions`, сколько меток,
-и получает ровно столько логитов. Любое расхождение — fail-fast.
+**Формулировка:** при `GuardrailDeniedException` `ChatStreamCoordinator` показывает `guard.deny`, не персистит
+реплику ассистента и не оставляет активной подписки. Синтетический ответ модели вместо исключения запрещён.
 
-**Источник:** `ARCHITECTURE §11.1`.
-**Уровень:** E3.
+**Источник:** `DECISIONS D-GUARDRAILS-IN-CHAIN`.
+**Уровень:** E2, E3.
 
-### I-46. Вероятности одного вопроса нормированы
+### I-46. Низкая уверенность не удаляет ответ
 
-**Формулировка:** вероятности меток **внутри одного вопроса** — результат softmax и в сумме дают 1 (допуск 1e-6).
-Межвопросной нормировки нет.
+**Формулировка:** при `ConfidenceService.isLowConfidence(вопрос, ответ) == true` показывается пометка
+`confidence.low`, ответ сохраняется. Сбой судьи логируется и **не** теряет ответ.
 
-**Источник:** `DECISIONS D-GLINER-PROMPT-CONTRACT`.
-**Уровень:** E3.
+**Источник:** `DECISIONS D-GUARDRAILS-IN-CHAIN`.
+**Уровень:** E2, E3.
 
-### I-47. Позиции маркеров — точные индексы токенов `[L]`
+### I-47. Судья не проходит через собственные guardrails
 
-**Формулировка:** `marker_positions` — индексы токенов `[L]` в последовательности **после** среза `[CLS]`/`[SEP]`,
-без числовых смещений. Порядок = порядок меток вопроса.
+**Формулировка:** `judgeChatClient` создаётся без advisors и без памяти; вызов судьи не может рекурсивно
+попасть в `RulesGuardAdvisor`/`LlmJudgeGuardAdvisor`.
 
-**Источник:** `DECISIONS D-GLINER-PROMPT-CONTRACT`.
+**Источник:** `DECISIONS D-GUARDRAILS-IN-CHAIN`.
 **Уровень:** E3.
 
 ---
@@ -591,10 +590,10 @@ CHECK (level != 'L3' OR session_id IS NULL)
 | I-41 | Размерность эмбеддингов согласована | D-EMBEDDINGS-LOCAL-ONLY | E4 |
 | I-42 | Форматы ID | GLOSSARY §6 | E2, E3 |
 | I-43 | Slug ≤ 50, kebab-case | GLOSSARY §6 | E2 |
-| I-44 | Модель обязательна для закрытия фазы 03 | D-GLINER-FP16-EXTERNAL-DATA | E2, E3 |
-| I-45 | Число маркеров = логитов = меток | ARCHITECTURE §11.1 | E3 |
-| I-46 | Вероятности вопроса в сумме дают 1 | D-GLINER-PROMPT-CONTRACT | E3 |
-| I-47 | Позиции маркеров — точные индексы `[L]` | D-GLINER-PROMPT-CONTRACT | E3 |
+| I-44 | Guardrails внутри цепочки `ChatClient` | D-GUARDRAILS-IN-CHAIN | E2, E3 |
+| I-45 | Отклонённый запрос не сохраняется как ответ | D-GUARDRAILS-IN-CHAIN | E2, E3 |
+| I-46 | Низкая уверенность не удаляет ответ | D-GUARDRAILS-IN-CHAIN | E2, E3 |
+| I-47 | Судья вне собственных guardrails | D-GUARDRAILS-IN-CHAIN | E3 |
 
 **Итого:** 47 инвариантов.
 - E1 (schema): 10.
@@ -618,6 +617,7 @@ CHECK (level != 'L3' OR session_id IS NULL)
 - `D-SOUL-EDIT-COMMAND` → I-40.
 - `D-LOCAL-PATH-VALIDATOR` → I-29.
 - `D-DIALOG-NO-QUEUE` → I-22.
+- `D-GUARDRAILS-IN-CHAIN` → I-44, I-45, I-46, I-47.
 - `D-COMMIT-HASH-NULLABLE` → I-8.
 - `D-CHAT-MEMORY-SCHEMA-LOCK` → I-15 (через тест).
 - `D-VEC-UNIQUE-LOGICAL-KEY` → I-13.

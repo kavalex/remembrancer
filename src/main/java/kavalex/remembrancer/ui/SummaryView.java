@@ -1,7 +1,11 @@
 package kavalex.remembrancer.ui;
 
+import javafx.application.Platform;
 import javafx.geometry.Insets;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextArea;
@@ -12,25 +16,33 @@ import javafx.scene.layout.VBox;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.SummaryDetail;
 import kavalex.remembrancer.services.SummaryRef;
+import kavalex.remembrancer.services.SummaryRegenerationService;
 import kavalex.remembrancer.services.SummaryService;
+import kavalex.remembrancer.services.TopicSummary;
+import kavalex.remembrancer.services.TopicUiService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
- * Read-only панель сохранённых L1-саммари (шаг 02-05, FR-M-02/03, NFR-U-01).
+ * Панель сохранённых L1-саммари с операциями удаления и перепривязки
+ * (шаги 02-05, 04-01; FR-M-02/03/05/08, NFR-U-01).
  *
  * <p>Слева — плоский список {@link SummaryRef}, отсортированный по {@code created DESC}
  * (LIMIT = {@link #RECENT_LIMIT} = 50). По клику — детальное содержимое {@link SummaryDetail}
- * в read-only {@code TextArea}. UI получает только DTO из {@code services}-слоя
- * (граница {@code ui ∤ storage}, ENGINEERING §1).
+ * в read-only {@code TextArea}. Под списком — кнопки «Удалить» и «Перепривязать»,
+ * доступные только при выбранном элементе.
+ *
+ * <p>Все обращения к сервисам выполняются на {@code chatExecutor}, обновление UI —
+ * через {@link Platform#runLater} (ENGINEERING §3.5). UI получает только DTO из
+ * {@code services}-слоя (граница {@code ui ∤ storage}, ENGINEERING §1).
  *
  * <p>Контролы создаются лениво в {@link #getRoot()} — Spring создаёт бин раньше,
  * чем инициализируется JavaFX toolkit (см. {@link ChatView}).
@@ -45,11 +57,19 @@ public class SummaryView {
 
     private final I18n i18n;
     private final SummaryService summaryService;
+    private final SummaryRegenerationService regenerationService;
+    private final TopicUiService topicUiService;
+    @Qualifier("chatExecutor")
+    private final TaskExecutor executor;
 
     private BorderPane root;
     private ListView<SummaryRef> list;
     private TextArea detailArea;
     private Label statusLabel;
+    private Button deleteButton;
+    private Button reassignButton;
+    private Button regenerateButton;
+    private String topicFilter;
     private boolean built;
 
     public BorderPane getRoot() {
@@ -60,18 +80,34 @@ public class SummaryView {
     /**
      * Перечитывает список саммари из БД.
      *
-     * <p>Вызывается из {@link MainWindow} по {@link MainWindowReadyEvent}
-     * и по кнопке «Обновить».
+     * <p>Вызывается из {@link MainWindow} по {@link MainWindowReadyEvent},
+     * по кнопке «Обновить» и после удаления/перепривязки.
      */
     public void refresh() {
         ensureBuilt();
-        java.util.List<SummaryRef> items = summaryService.recentSummaries(RECENT_LIMIT);
+        List<SummaryRef> items = topicFilter == null
+                ? summaryService.recentSummaries(RECENT_LIMIT)
+                : summaryService.recentByTopic(topicFilter, RECENT_LIMIT);
         list.getItems().setAll(items);
         if (items.isEmpty()) {
             statusLabel.setText(i18n.get("summary.list.empty"));
         } else {
             statusLabel.setText(items.size() + " " + i18n.get("summary.count.suffix"));
         }
+        updateActionButtons();
+    }
+
+    /**
+     * Показывает саммари выбранной темы (шаг 04-audit-fixup/04, FR-M-06).
+     *
+     * @param topicId идентификатор темы либо {@code null} — «все темы»
+     */
+    public void showTopic(String topicId) {
+        ensureBuilt();
+        this.topicFilter = topicId;
+        list.getSelectionModel().clearSelection();
+        detailArea.clear();
+        refresh();
     }
 
     private void ensureBuilt() {
@@ -90,20 +126,33 @@ public class SummaryView {
                 if (empty || item == null) {
                     setText(null);
                 } else {
-                    String formatted = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
-                            .format(LocalDateTime.ofInstant(item.created(), ZoneId.systemDefault()));
-                    setText(formatted + " — " + item.snippet());
+                    setText(formatDate(item.created()) + " — " + item.snippet());
                 }
             }
         });
-        list.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> showDetail(newV));
+        list.getSelectionModel().selectedItemProperty().addListener((obs, oldV, newV) -> {
+            showDetail(newV);
+            updateActionButtons();
+        });
 
         Button refreshButton = new Button(i18n.get("summary.refresh"));
         refreshButton.setOnAction(e -> refresh());
 
+        deleteButton = new Button(i18n.get("summary.delete"));
+        deleteButton.setOnAction(e -> onDelete());
+
+        reassignButton = new Button(i18n.get("summary.reassign"));
+        reassignButton.setOnAction(e -> onReassign());
+
+        regenerateButton = new Button(i18n.get("summary.regenerate"));
+        regenerateButton.setOnAction(e -> onRegenerate());
+
         HBox topBar = new HBox(title, refreshButton);
         topBar.setSpacing(8);
         HBox.setHgrow(title, Priority.ALWAYS);
+
+        HBox actions = new HBox(regenerateButton, deleteButton, reassignButton);
+        actions.setSpacing(8);
 
         detailArea = new TextArea();
         detailArea.setEditable(false);
@@ -113,7 +162,7 @@ public class SummaryView {
 
         statusLabel = new Label();
 
-        VBox left = new VBox(topBar, list, statusLabel);
+        VBox left = new VBox(topBar, list, actions, statusLabel);
         left.setSpacing(8);
         left.setPadding(new Insets(8));
 
@@ -123,6 +172,14 @@ public class SummaryView {
         BorderPane.setMargin(detailArea, new Insets(0, 8, 8, 8));
 
         built = true;
+        updateActionButtons();
+    }
+
+    private void updateActionButtons() {
+        boolean none = list == null || list.getSelectionModel().getSelectedItem() == null;
+        deleteButton.setDisable(none);
+        reassignButton.setDisable(none);
+        regenerateButton.setDisable(none);
     }
 
     private void showDetail(SummaryRef ref) {
@@ -140,8 +197,121 @@ public class SummaryView {
         detailArea.setText(header + d.content());
     }
 
+    /**
+     * Подтверждение и удаление выбранного саммари (FR-M-05, FR-M-08).
+     *
+     * <p>Сервис вызывается на {@code chatExecutor}; ошибка показывается через
+     * {@link Alert} в FX-потоке, без fallback (D-FAIL-FAST).
+     */
+    private void onDelete() {
+        SummaryRef selected = list.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                i18n.get("summary.delete.confirm"), ButtonType.OK, ButtonType.CANCEL);
+        confirm.setHeaderText(null);
+        Optional<ButtonType> answer = confirm.showAndWait();
+        if (answer.isEmpty() || answer.get() != ButtonType.OK) {
+            return;
+        }
+        String summaryId = selected.summaryId();
+        executor.execute(() -> {
+            try {
+                summaryService.deleteSummary(summaryId);
+                Platform.runLater(() -> {
+                    detailArea.clear();
+                    refresh();
+                });
+            } catch (RuntimeException e) {
+                log.error("Не удалось удалить саммари {}", summaryId, e);
+                Platform.runLater(() -> showError(i18n.get("summary.delete.error", e.getMessage())));
+            }
+        });
+    }
+
+    /**
+     * Выбор темы и перепривязка выбранного саммари (FR-M-08).
+     */
+    private void onReassign() {
+        SummaryRef selected = list.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        List<TopicSummary> topics = topicUiService.activeTopics();
+        if (topics.isEmpty()) {
+            showError(i18n.get("summary.reassign.error", i18n.get("topic.command.empty")));
+            return;
+        }
+
+        List<String> names = new ArrayList<>();
+        names.add(i18n.get("summary.reassign.none"));
+        topics.forEach(t -> names.add(t.displayName()));
+
+        ChoiceDialog<String> dialog = new ChoiceDialog<>(names.get(0), names);
+        dialog.setTitle(i18n.get("summary.reassign.title"));
+        dialog.setHeaderText(null);
+        dialog.setContentText(i18n.get("summary.reassign"));
+        Optional<String> choice = dialog.showAndWait();
+        if (choice.isEmpty()) {
+            return;
+        }
+
+        int index = names.indexOf(choice.get());
+        String topicId = index <= 0 ? null : topics.get(index - 1).topicId();
+        String summaryId = selected.summaryId();
+        executor.execute(() -> {
+            try {
+                summaryService.reassignSummary(summaryId, topicId);
+                Platform.runLater(this::refresh);
+            } catch (RuntimeException e) {
+                log.error("Не удалось перепривязать саммари {}", summaryId, e);
+                Platform.runLater(() -> showError(i18n.get("summary.reassign.error", e.getMessage())));
+            }
+        });
+    }
+
+    /**
+     * Перегенерация выбранного саммари новой ревизией (FR-M-05, FR-M-06).
+     *
+     * <p>LLM-вызов идёт на {@code chatExecutor}; старая ревизия помечается
+     * {@code superseded_by}, поэтому история сохраняется.
+     */
+    private void onRegenerate() {
+        SummaryRef selected = list.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                i18n.get("summary.regenerate.confirm"), ButtonType.OK, ButtonType.CANCEL);
+        confirm.setHeaderText(null);
+        Optional<ButtonType> answer = confirm.showAndWait();
+        if (answer.isEmpty() || answer.get() != ButtonType.OK) {
+            return;
+        }
+        String summaryId = selected.summaryId();
+        executor.execute(() -> {
+            try {
+                regenerationService.regenerate(summaryId);
+                Platform.runLater(() -> {
+                    detailArea.clear();
+                    list.getSelectionModel().clearSelection();
+                    refresh();
+                });
+            } catch (RuntimeException e) {
+                log.error("Не удалось перегенерировать саммари {}", summaryId, e);
+                Platform.runLater(() -> showError(i18n.get("summary.regenerate.error", e.getMessage())));
+            }
+        });
+    }
+
+    private void showError(String message) {
+        Alert alert = new Alert(Alert.AlertType.ERROR, message, ButtonType.OK);
+        alert.setHeaderText(null);
+        alert.showAndWait();
+    }
+
     private static String formatDate(Instant instant) {
-        return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
-                .format(LocalDateTime.ofInstant(instant, ZoneId.systemDefault()));
+        return UiFormats.formatDateTime(instant);
     }
 }

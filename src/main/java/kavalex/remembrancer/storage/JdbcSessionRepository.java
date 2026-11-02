@@ -1,6 +1,7 @@
 package kavalex.remembrancer.storage;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -10,8 +11,12 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * JDBC-реализация {@link SessionRepository} поверх {@link JdbcTemplate}
- * (единственный писатель — {@code @Primary} writer-pool).
+ * JDBC-реализация {@link SessionRepository} (шаг 04-00).
+ *
+ * <p>Запись и {@code findActive} — через {@code @Primary} writer-{@link JdbcTemplate}:
+ * {@code findActive} читается под {@code ConcurrencyGuard} непосредственно перед записью
+ * ({@code SessionEndService}, {@code SessionService}), поэтому должен видеть самый свежий
+ * снапшот. Остальные чтения — через read-шаблон (D-READ-POOL-JDBCTEMPLATE).
  *
  * <p>Согласованность {@code ended_at}/{@code end_reason} (I-1, I-2) обеспечивается
  * {@code CHECK}-констрейнтом схемы: репозиторий не может записать рассогласованную пару.
@@ -35,6 +40,8 @@ public class JdbcSessionRepository implements SessionRepository {
             rs.getInt("processed") == 1);
 
     private final JdbcTemplate jdbcTemplate;
+    @Qualifier("readJdbcTemplate")
+    private final JdbcTemplate readJdbcTemplate;
 
     @Override
     public void insert(SessionRow session) {
@@ -59,7 +66,8 @@ public class JdbcSessionRepository implements SessionRepository {
 
     @Override
     public Optional<SessionRow> findById(String sessionId) {
-        return queryOne("SELECT " + COLUMNS + " FROM sessions WHERE session_id = ?", sessionId);
+        return queryOne(readJdbcTemplate,
+                "SELECT " + COLUMNS + " FROM sessions WHERE session_id = ?", sessionId);
     }
 
     @Override
@@ -86,8 +94,27 @@ public class JdbcSessionRepository implements SessionRepository {
                 topicId, sessionId);
     }
 
+    @Override
+    public List<SessionRow> findRecent(int limit) {
+        return readJdbcTemplate.query(
+                "SELECT " + COLUMNS + " FROM sessions ORDER BY started_at DESC, session_id LIMIT ?",
+                MAPPER, limit);
+    }
+
+
+    @Override
+    public int countAll() {
+        Integer count = readJdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM sessions", Integer.class);
+        return count == null ? 0 : count;
+    }
+
     private Optional<SessionRow> queryOne(String sql, Object... args) {
-        List<SessionRow> rows = jdbcTemplate.query(sql, MAPPER, args);
+        return queryOne(jdbcTemplate, sql, args);
+    }
+
+    private Optional<SessionRow> queryOne(JdbcTemplate template, String sql, Object... args) {
+        List<SessionRow> rows = template.query(sql, MAPPER, args);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 

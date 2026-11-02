@@ -14,9 +14,9 @@
 |---|---|---|
 | 0. Скелет + spike внешних зависимостей | 8 | ✅ завершена (8/8) |
 | 1. Диалог и raw-persist | 5 | ✅ завершена (5/5) |
-| 2. Суммаризация | 6 | ⬜ не начата |
-| 3. Темы, greeting-router, GLiNER setup | 8 | 🟡 в работе (2/8) |
-| 4. Управление саммари + vector | 6 | ⬜ не начата |
+| 2. Суммаризация | 6 | ✅ завершена (6/6) |
+| 3. Темы, guardrails и confidence (rules + LLM judge) | 8 | ✅ завершена (переработана, D-GLINER-RETIRED) |
+| 4. Управление саммари + vector | 7 | ✅ завершена (7/7, с шагом 04-00) |
 | 5. Артефакты, знания, promotion, UI-редактор | 9 | ⬜ не начата |
 | 6. Pre-flight, очередь, конкурентность | 6 | ⬜ не начата |
 | 7. Рефлексия, профиль, душа | 10 | ⬜ не начата |
@@ -53,9 +53,9 @@
 | ✅ 00-05 | `step-05-concurrency.md` | Writer-pool (max=1) + read-pool (4–8); PRAGMA: WAL, busy_timeout, synchronous, **`foreign_keys=ON`**; `ConcurrencyGuard` (D-CONCURRENCY, I-20) | средняя | обязательный |
 | ✅ 00-06 | `step-06-splash-llm.md` | Splash screen с pre-flight; подключение к LLM через Spring AI; **i18n-закладка**: все UI-строки через `ResourceBundle` (ru + en) — полировка в Phase 14 (FR-I18N-01) | средняя | обязательный |
 | ✅ 00-07 | `step-07-chat-form.md` | Чат-форма с вызовом LLM | низкая | обязательный |
-| ✅ 00-08 | `step-08-spike-external-deps.md` | **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS): GLiNER2.5-Decide, **tokenizer (DJL vs собственная реализация — выбрать)**, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG (JFreeSVG), Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI. **Выполняется до начала Phase 1** (шаги `00-05`…`00-07` от spike не зависят) | средняя | обязательный |
+| ✅ 00-08 | `step-08-spike-external-deps.md` | **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS): `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG (JFreeSVG), Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI. **Выполняется до начала Phase 1** (шаги `00-05`…`00-07` от spike не зависят) | средняя | обязательный |
 
-**Критерий завершения:** приложение запускается как JavaFX-окно; splash показывает прогресс; SQLite + `sqlite-vec` работают; Flyway создаёт все таблицы **включая seed-строки `soul`/`user_profile`**; writer-pool/read-pool настроены; ввод → ответ модели; все UI-строки через `ResourceBundle` (ru + en). **Все spike-проверки пройдены** (включая **выбор tokenizer GLiNER**) или проблемы выявлены **до** начала Phase 1.
+**Критерий завершения:** приложение запускается как JavaFX-окно; splash показывает прогресс; SQLite + `sqlite-vec` работают; Flyway создаёт все таблицы **включая seed-строки `soul`/`user_profile`**; writer-pool/read-pool настроены; ввод → ответ модели; все UI-строки через `ResourceBundle` (ru + en). **Все spike-проверки пройдены** или проблемы выявлены **до** начала Phase 1.
 
 **При провале spike:** пересмотр соответствующей фазы (3, 7, 13, 17, 18) **до** её начала.
 
@@ -100,22 +100,24 @@
 
 ---
 
-## Фаза 3: Темы, greeting-router, GLiNER2.5-Decide setup
+## Фаза 3: Темы, guardrails и confidence (rules + LLM judge)
 
-**Цель:** диалоги привязываются к темам; greeting-router, guardrails и confidence gating работают на GLiNER2.5-Decide. Без fallback (D-LAYA-REPLACED).
+**Цель:** диалоги привязываются к темам; input guardrails работают внутри цепочки `ChatClient`; confidence gating готов; авто-определение темы — Phase 4 (эмбеддинги, D-GLINER-RETIRED). Без fallback (D-FAIL-FAST).
+
+> **Переработка (D-GLINER-RETIRED).** Шаги 03-01, 03-02, 03-03 и 03-05 (GLiNER2.5-Decide) **отменены** и заменены ручной фазой [`phase-03-refocus`](../phases/phase-03-refocus/README.md); шаг 03-06 переписан на Spring AI advisors + LLM-судью (D-GUARDRAILS-IN-CHAIN). Ниже — исходный план фазы с пометками о фактическом состоянии.
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ✅ 03-01 | `step-01-onnx-runtime.md` | ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память (~1.5 ГБ RAM) | высокая | обязательный |
-| ✅ 03-02 | `step-02-tokenizer.md` | **DeBERTa-v3 tokenizer — реализация выбрана по итогам spike `00-08`** (DJL или собственная; D-SPIKE-EXTERNAL-DEPS, D-GLINER-ONNX-SETUP) | средняя | обязательный |
-| ✅ 03-03 | `step-03-decision-service.md` | `DecisionService`: `choose`/`score`/`noul` — конвейер `GlinerPrompt` (маркеры `[L]` + `marker_positions`, формат по эталону `conversion/reference.json`) → `LogitConverters` (**softmax внутри вопроса**) → типизированные `Choice`/`double`/`Noul`. **Порогов в сервисе нет** (0.7/0.4 — зона 03-05/03-06), fail-fast без модели (FR-JEV-06) | средняя | обязательный |
+| ⊘ 03-01 | `step-01-onnx-runtime.md` | **Отменён** (D-GLINER-RETIRED): ONNX-модель `GLiNER2.5-Decide-ONNX` удалена. `onnxruntime` остаётся для NLI (Phase 7) | — | — |
+| ⊘ 03-02 | `step-02-tokenizer.md` | **Отменён**: DJL tokenizer удалён вместе с моделью | — | — |
+| ⊘ 03-03 | `step-03-decision-service.md` | **Отменён**: `DecisionService`/`GlinerPrompt`/`LogitConverters` удалены | — | — |
 | ✅ 03-04 | `step-04-topic-model.md` | **`TopicRepository`** подключается к **существующей таблице `topics`** (создана Flyway Phase 0); список тем по умолчанию | низкая | обязательный |
-| ✅ 03-05 | `step-05-greeting-router.md` | Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4). Модель недоступна → ERROR | средняя | обязательный |
-| ⬜ 03-06 | `step-06-guardrails-confidence.md` | **Input guardrails** (`Noul`) параллельно генерации (D-GLINER-PARALLEL-GUARDRAILS); **confidence gating** (`Score`) как пост-обработка | средняя | обязательный |
-| ⬜ 03-07 | `step-07-topic-ui.md` | Дерево тем в UI и заголовок чата | высокая | обязательный |
-| ⬜ 03-08 | `step-08-commands.md` | Команды `/topic`, `/topics`, `/new` | средняя | обязательный |
+| ⊘ 03-05 | `step-05-greeting-router.md` | **Переписан**: `TopicRouter` возвращает текущую тему либо список активных; авто-выбор по эмбеддингам — Phase 4 | — | — |
+| ✅ 03-06 | `step-06-guardrails-confidence.md` | **Переписан** (`phase-03-refocus`): input guardrails — `RulesGuardAdvisor` + `LlmJudgeGuardAdvisor` внутри цепочки `ChatClient` (D-GUARDRAILS-IN-CHAIN); confidence gating — `ConfidenceService` + LLM-судья, пост-обработка | средняя | обязательный |
+| ✅ 03-07 | `step-07-topic-ui.md` | Дерево тем в UI и заголовок чата | высокая | обязательный |
+| ✅ 03-08 | `step-08-commands.md` | Команды `/topic`, `/topics`, `/new` | средняя | обязательный |
 
-**Критерий завершения:** модель загружается (гейт `-Dremembrancer.require-decision-model=true`: `DecisionServiceIT` + `DecisionModelIT` без модели — **провал**, не пропуск); `DecisionPromptGoldenTest` совпадает с эталоном (`input_ids`, `marker_positions`, вероятности); tokenizer работает; `DecisionService` возвращает типизированные ответы; контрольный набор `DecisionServiceIT` — не ниже **7 из 8**; тема определяется через GLiNER2.5-Decide; guardrails выполняются параллельно; confidence gating работает; тема видна в UI; команды работают; `topic_id = NULL` допустим.
+**Критерий завершения:** тема в заголовке и в дереве; `/topic` переключает; отказ guardrail не вызывает модель и не сохраняет ответ (`guard.deny`); confidence gating добавляет пометку, ответ не удаляется; модель-судья недоступна → ERROR (D-FAIL-FAST); команды работают; `topic_id = NULL` допустим.
 
 **Что НЕ делается:** рефлексия, L3, календарь.
 
@@ -125,16 +127,25 @@
 
 **Цель:** управление саммари; RRF-поиск; сначала vector index, потом search.
 
+> **Задел: эмбеддинг-роутер тем.** Точка решения №1 (greeting-router) освободилась после
+> удаления GLiNER (`D-GLINER-RETIRED`). Её закрытие спланировано отдельно —
+> [`../phases/phase-04-embedding-router/README.md`](../phases/phase-04-embedding-router/README.md):
+> cosine по `topics.embedding`, короткий список, авто-выбор. Шаги этой итерации не входят
+> в нумерацию `04-01..04-06` ниже и выполняются вручную.
+
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 04-01 | `step-01-summary-actions.md` | Кнопки «Удалить» и «Перепривязать» (с очисткой `vec_embeddings` и ссылок). **Кнопки «В редактор» здесь нет** — редактор появится в Phase 5 (`05-09`, FR-M-04) | средняя | обязательный |
-| ⬜ 04-02 | `step-02-regenerate.md` | Перегенерация саммари (по умолчанию `superseded_by`) | средняя | обязательный |
-| ⬜ 04-03 | `step-03-session-list.md` | Экран списка сессий из таблицы `sessions` | высокая | обязательный |
-| ⬜ 04-04 | `step-04-vector-index-summaries.md` | Векторный индекс: `vec_embeddings` (`+scope='summary'`, `+entity_id`, `+model`, `+updated_at`, **размерность 768**); индексация через **`upsert`** (D-VEC-UNIQUE-LOGICAL-KEY, I-13) | средняя | обязательный |
-| ⬜ 04-05 | `step-05-search.md` | `/search` — RRF (FTS5 + vector); **приоритет knowledge > summary > artifact** (I-19); **`@Tool searchMemory`, `@Tool searchTopicMemory`** регистрируются в `dialogChatClient` | средняя | обязательный |
-| ⬜ 04-06 | `step-06-reindex.md` | `/reindex`: агрегаты UI + FTS5 + `vec_embeddings` (для саммари) | низкая | обязательный |
+| ✅ 04-00 | `step-00-read-pool.md` | Read-pool: второй `JdbcTemplate` (`readJdbcTemplate`), репозитории читают через него; схема `vec_embeddings` — `scope`/`entity_id` становятся metadata columns (D-READ-POOL-JDBCTEMPLATE, D-VEC-SCOPE-METADATA) | средняя | обязательный |
+| ✅ 04-01 | `step-01-summary-actions.md` | Кнопки «Удалить» и «Перепривязать» (с очисткой `vec_embeddings` и ссылок). **Кнопки «В редактор» здесь нет** — редактор появится в Phase 5 (`05-09`, FR-M-04) | средняя | обязательный |
+| ✅ 04-02 | `step-02-regenerate.md` | Перегенерация саммари (по умолчанию `superseded_by`) | средняя | обязательный |
+| ✅ 04-03 | `step-03-session-list.md` | Экран списка сессий из таблицы `sessions` + экран обработки архива (создание/перегенерация/удаление саммари) | высокая | обязательный |
+| ✅ 04-04 | `step-04-vector-index-summaries.md` | Векторный индекс: `vec_embeddings` (`scope='summary'` — metadata column, `+model`, `+updated_at`, **размерность 768**); индексация через **`upsert`** (D-VEC-UNIQUE-LOGICAL-KEY, I-13) | средняя | обязательный |
+| ✅ 04-05 | `step-05-search.md` | `/search` — RRF (FTS5 + vector); **приоритет knowledge > summary > artifact** (I-19); **`@Tool searchMemory`, `@Tool searchTopicMemory`** регистрируются в `dialogChatClient` | средняя | обязательный |
+| ✅ 04-06 | `step-06-reindex.md` | `/reindex`: агрегаты UI + FTS5 + `vec_embeddings` (для саммари) | низкая | обязательный |
 
-**Критерий завершения:** операции с саммари работают; `vec_embeddings` очищаются при удалении; `/search` использует RRF; `/reindex` пересобирает; после двойной индексации — одна запись на `(scope, entity_id)`.
+**Критерий завершения:** операции с саммари работают; `vec_embeddings` очищаются при удалении; клик на теме — список саммари (`04-04` audit-fixup); повторная суммаризация того же содержимого не создаёт дубль (`I-27`); `/search` использует RRF; `/reindex` пересобирает; после двойной индексации — одна запись на `(scope, entity_id)`.
+
+> **Доработки после валидации.** Недочёты реализации вынесены в ручную итерацию [`../phases/phase-04-audit-fixup/README.md`](../phases/phase-04-audit-fixup/README.md) (6 шагов: порядок запуска бэкфилла, кнопки саммари, идемпотентность `createSummary`, клик по теме, мёртвый код и константы, синхронизация документации).
 
 **Что НЕ делается:** артефакты, знания, рефлексия, L3, календарь, **UI-редактор** (см. Phase 5).
 
@@ -168,14 +179,14 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 06-01 | `step-01-startup-checker.md` | Pre-flight: **GLiNER2.5-Decide — критичная**; **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); `sqlite-vec` — критичная; **seed-строки `soul`/`user_profile` — проверить наличие; восстановить при внешнем удалении (fallback D-F6), штатно не создавать**; crash-сессии. **Версия схемы — таблица `schema_version`** (не `db_schema_version`) | средняя | обязательный |
+| ⬜ 06-01 | `step-01-startup-checker.md` | Pre-flight: **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); `sqlite-vec` — критичная; **seed-строки `soul`/`user_profile` — проверить наличие; восстановить при внешнем удалении (fallback D-F6), штатно не создавать**; crash-сессии. **Версия схемы — таблица `schema_version`** (не `db_schema_version`) | средняя | обязательный |
 | ⬜ 06-02 | `step-02-diagnostic-screen.md` | Экран диагностики с инструкциями | средняя | обязательный |
 | ⬜ 06-03 | `step-03-pending-service.md` | `PendingOperationsService`: `attempts = 1` (I-25), backoff 1/5/15/60 мин (I-26). **Тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22) | средняя | обязательный |
 | ⬜ 06-04 | `step-04-auto-retry.md` | Auto-retry; `ResourceMonitor`; retry по событию | высокая | обязательный |
 | ⬜ 06-05 | `step-05-pending-ui.md` | UI очереди; команды `/pending`, `/retry`, `/retry all`, `/cancel` | средняя | обязательный |
 | ⬜ 06-06 | `step-06-overlay-blocker.md` | `OverlayBlocker` — блокировка UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-CONCURRENCY, D-REFLECTION-NON-BLOCKING-UI, I-23). Шаги `reflect-*` **не блокируют UI** | средняя | обязательный |
 
-**Критерий завершения:** pre-flight работает (GLiNER2.5-Decide блокирует запуск; NLI проверяется при включённой рефлексии); **seed-строки `soul`/`user_profile` присутствуют и восстанавливаются при внешнем удалении**; `attempts` с 1; `failed` после 4; команды очереди работают; **UI блокируется только на `archive/summarize/persist`**; `dialog` не попадает в очередь.
+**Критерий завершения:** pre-flight работает (NLI блокирует запуск при включённой рефлексии); **seed-строки `soul`/`user_profile` присутствуют и восстанавливаются при внешнем удалении**; `attempts` с 1; `failed` после 4; команды очереди работают; **UI блокируется только на `archive/summarize/persist`**; `dialog` не попадает в очередь.
 
 **Что НЕ делается:** рефлексия, L3, календарь.
 
@@ -198,7 +209,7 @@
 | ⬜ 07-09 | `step-09-reflect-soul.md` | `reflect-soul`: INSERT в `soul_proposals`; `/soul apply`, `/soul reject` (D-G1). **`/soul edit` не вводится** | средняя | обязательный |
 | ⬜ 07-10 | `step-10-ui-editor-soul.md` | UI-редактор для души и профиля (`MarkdownEditorDialog` + `EditService`, WF-23) | средняя | обязательный |
 
-**Критерий завершения:** L1 находит противоречия; бриф содержит все разделы; конфликт удаляет вытесненное; `resolutions` заполняется через `UPDATE`; профиль обновляется; душа меняется по подтверждению или через UI-редактор; при сбое NLI/LLM/GLiNER2.5-Decide — вся рефлексия падает (D-NO-FALLBACK-REFLECTION, I-21); **UI не блокируется во время рефлексии**.
+**Критерий завершения:** L1 находит противоречия; бриф содержит все разделы; конфликт удаляет вытесненное; `resolutions` заполняется через `UPDATE`; профиль обновляется; душа меняется по подтверждению или через UI-редактор; при сбое NLI/LLM — вся рефлексия падает (D-NO-FALLBACK-REFLECTION, I-21); **UI не блокируется во время рефлексии**.
 
 **Что НЕ делается:** **L2 (Phase 10)**, L3, календарь, внешние инструменты.
 
@@ -285,7 +296,7 @@
 | ⬜ 13-01 | `step-01-jpackage-linux.md` | `.deb` (Linux); JRE включён; не требует установки JVM (D-A2) | средняя | обязательный |
 | ⬜ 13-02 | `step-02-jpackage-macos.md` | `.dmg` (macOS) | средняя | обязательный |
 | ⬜ 13-03 | `step-03-jpackage-windows.md` | `.exe` (Windows) | средняя | обязательный |
-| ⬜ 13-04 | `step-04-native-libs.md` | Native-библиотеки в `app/native/`: `sqlite-vec`, Whisper (`System.load()`), ONNX Runtime; модели (NLI, GLiNER, Whisper, Voices); PlantUML+ELK, JFreeChart (**SVG через JFreeSVG**, D-MERMAID-REPLACED-ADDENDUM) | высокая | обязательный |
+| ⬜ 13-04 | `step-04-native-libs.md` | Native-библиотеки в `app/native/`: `sqlite-vec`, Whisper (`System.load()`), ONNX Runtime; модели (NLI, Whisper, Voices); PlantUML+ELK, JFreeChart (**SVG через JFreeSVG**, D-MERMAID-REPLACED-ADDENDUM) | высокая | обязательный |
 | ⬜ **13-05** | `step-05-jpackage-whisper.md` | **Smoke-тест Whisper в упакованном образе**: проверка загрузки Whisper native lib (`System.load()`) и работоспособности STT в собранном jpackage-образе. Ранее был в Phase 18 (`18-07`); перенесён сюда, т.к. упаковка — часть Phase 13 (D-WHISPER-JPACKAGE) | средняя | обязательный |
 
 **Критерий завершения:** приложение упаковано для трёх платформ; запуск без JVM; native-библиотеки загружаются; `sqlite-vec` работает в упакованном приложении; **Whisper native lib загружается и STT работает в упакованном образе**.
@@ -371,14 +382,14 @@
 
 ## Фаза 19: Decision-слой (остальные 7 точек)
 
-**Цель:** интеграция оставшихся точек decision-слоя. GLiNER setup — в Phase 3.
+**Цель:** интеграция оставшихся точек decision-слоя. Guardrails и confidence — в Phase 3; greeting-router на эмбеддингах — Phase 4.
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
 | ⬜ 19-01 | `step-01-spring-ai-advisors.md` | Spring AI: `ToolSearchToolCallingAdvisor` (tool selection), `ToolCallingAdvisor` + `ToolExecutionEligibilityChecker` (gate tool calls) | средняя | обязательный |
 | ⬜ 19-02 | `step-02-main-llm-decisions.md` | Основная LLM: model router (`@Tool selectModel`), judge, RAG post-processor (+ RRF/cosine) | средняя | обязательный |
 | ⬜ 19-03 | `step-03-rules.md` | Правила: queue prioritization, reflection check (без ML) | низкая | обязательный |
-| ⬜ 19-04 | `step-04-integration.md` | Интеграция всех 10 точек; регрессия. Fallback не используется (D-LAYA-REPLACED) | средняя | обязательный |
+| ⬜ 19-04 | `step-04-integration.md` | Интеграция всех 10 точек; регрессия. Fallback не используется (D-FAIL-FAST) | средняя | обязательный |
 
 **Критерий завершения:** все 10 точек интегрированы; gate tool calls и tool selection через Spring AI; model router, judge, RAG через LLM; queue prioritization и reflection check — правила; при недоступности модели — ERROR.
 
@@ -440,7 +451,7 @@
 | 0. Скелет + spike внешних зависимостей | — | всё (при успехе spike) |
 | 1. Диалог | 0 | 2, 3 |
 | 2. Суммаризация | 1 | 3, 4 |
-| 3. Темы + greeting-router + GLiNER | 1, 2 | 4, 5, 19 |
+| 3. Темы + guardrails + confidence | 1, 2 | 4, 5, 19 |
 | 4. Управление саммари + vector | 2, 3 | 5, 6 |
 | 5. Артефакты, знания, UI-редактор | 3, 4 | 6 |
 | 6. Pre-flight + очередь + конкурентность | 1, 2, 5 | 7, 9, 11 |

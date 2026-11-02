@@ -1,0 +1,185 @@
+package kavalex.remembrancer.ui;
+
+import javafx.application.Platform;
+import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.llm.GuardrailDeniedException;
+import kavalex.remembrancer.services.ConfidenceService;
+import kavalex.remembrancer.services.RawPersistService;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ChatClient.ChatClientRequestSpec;
+import org.springframework.ai.chat.client.ChatClient.StreamResponseSpec;
+import org.springframework.core.task.TaskExecutor;
+import reactor.core.publisher.Flux;
+
+import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Тесты {@link ChatStreamCoordinator} (шаг 03-refocus/08).
+ *
+ * <p>Здесь зафиксирован регресс P0 из аудита фазы 03: в прежней схеме input guardrail
+ * выполнялся <b>до</b> подписки на стрим и не мог его прервать, а на самой первой
+ * реплике падал с {@code NullPointerException}. Теперь отказ приходит из advisor-цепочки
+ * как {@link GuardrailDeniedException}, и координатор лишь показывает сообщение — без
+ * сохранения реплики и без второй попытки генерации.
+ */
+@ExtendWith(MockitoExtension.class)
+class ChatStreamCoordinatorTest {
+
+    private static final AtomicBoolean TOOLKIT_STARTED = new AtomicBoolean(false);
+
+    @BeforeAll
+    static void initToolkit() {
+        if (TOOLKIT_STARTED.compareAndSet(false, true)) {
+            try {
+                CountDownLatch latch = new CountDownLatch(1);
+                Platform.startup(latch::countDown);
+                latch.await(5, TimeUnit.SECONDS);
+            } catch (IllegalStateException already) {
+                // Toolkit уже поднят другим тестом — ок.
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @Mock
+    private ChatView chatView;
+
+    @Mock
+    private StatusBar statusBar;
+
+    @Mock
+    private RawPersistService rawPersistService;
+
+    @Mock
+    private ConfidenceService confidenceService;
+
+    @Mock
+    private I18n i18n;
+
+    @Mock
+    private TaskExecutor executor;
+
+    private ChatClientRequestSpec requestSpec;
+    private StreamResponseSpec streamSpec;
+    private ChatStreamCoordinator coordinator;
+
+    @BeforeEach
+    void setUp() {
+        ChatClient chatClient = mock(ChatClient.class);
+        requestSpec = mock(ChatClientRequestSpec.class);
+        streamSpec = mock(StreamResponseSpec.class);
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        when(requestSpec.advisors(any(Consumer.class))).thenReturn(requestSpec);
+        when(requestSpec.stream()).thenReturn(streamSpec);
+        // Исполнитель в тесте выполняет задачи синхронно: confidence gating не должен ждать пула.
+        lenient().doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(0)).run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
+
+        coordinator = new ChatStreamCoordinator(
+                chatClient, chatView, statusBar, rawPersistService, confidenceService, i18n, executor);
+    }
+
+    private void givenStreamContent(Flux<String> content) {
+        when(streamSpec.content()).thenReturn(content);
+    }
+
+    @Test
+    void guardrailDenied_showsNoticeWithoutPersistingOrStreaming() {
+        when(i18n.get("guard.deny")).thenReturn("Запрос отклонён");
+        givenStreamContent(Flux.error(
+                new GuardrailDeniedException(GuardrailDeniedException.Reason.JUDGE, "недопустимо")));
+
+        coordinator.startStream("s1", "плохой запрос", new StringBuffer());
+
+        verify(chatView, timeout(5_000)).showInfo(eq("Запрос отклонён"));
+        verify(chatView, timeout(5_000)).setBusy(false);
+        verify(rawPersistService, never()).persistAssistant(anyString(), anyString(), any(Instant.class));
+        verify(chatView, never()).showError(anyString());
+    }
+
+    @Test
+    void guardrailDeniedOnFirstEverSend_doesNotThrow() {
+        when(i18n.get("guard.deny")).thenReturn("Запрос отклонён");
+        givenStreamContent(Flux.error(
+                new GuardrailDeniedException(GuardrailDeniedException.Reason.RULE, "пустой запрос")));
+
+        coordinator.startStream("first", " ", new StringBuffer());
+
+        verify(chatView, timeout(5_000)).showInfo(anyString());
+    }
+
+    @Test
+    void successfulStream_persistsAnswerOnceAndRunsConfidenceCheck() {
+        givenStreamContent(Flux.just("При", "вет"));
+        when(confidenceService.isLowConfidence("привет", "Привет")).thenReturn(false);
+
+        coordinator.startStream("s1", "привет", new StringBuffer());
+
+        verify(rawPersistService, timeout(5_000))
+                .persistAssistant(eq("s1"), eq("Привет"), any(Instant.class));
+        verify(confidenceService, timeout(5_000)).isLowConfidence("привет", "Привет");
+        verify(statusBar, timeout(5_000)).setLlmOk();
+    }
+
+    @Test
+    void lowConfidence_showsNoticeButKeepsAnswer() {
+        givenStreamContent(Flux.just("Сомнительный ответ"));
+        when(confidenceService.isLowConfidence("вопрос", "Сомнительный ответ")).thenReturn(true);
+        when(i18n.get("confidence.low")).thenReturn("Низкая уверенность");
+
+        coordinator.startStream("s1", "вопрос", new StringBuffer());
+
+        verify(chatView, timeout(5_000)).showInfo(eq("Низкая уверенность"));
+        verify(rawPersistService, timeout(5_000))
+                .persistAssistant(eq("s1"), eq("Сомнительный ответ"), any(Instant.class));
+    }
+
+    @Test
+    void confidenceFailure_doesNotBreakStream() {
+        givenStreamContent(Flux.just("Ответ"));
+        when(confidenceService.isLowConfidence("вопрос", "Ответ"))
+                .thenThrow(new IllegalStateException("судья недоступен"));
+
+        coordinator.startStream("s1", "вопрос", new StringBuffer());
+
+        verify(confidenceService, timeout(5_000)).isLowConfidence("вопрос", "Ответ");
+        verify(rawPersistService, timeout(5_000))
+                .persistAssistant(eq("s1"), eq("Ответ"), any(Instant.class));
+        verify(chatView, never()).showError(anyString());
+    }
+
+    @Test
+    void abortAndPersistPartial_savesAccumulatedText() {
+        givenStreamContent(Flux.never());
+        coordinator.startStream("s1", "вопрос", new StringBuffer("частичный"));
+
+        coordinator.abortAndPersistPartial();
+
+        verify(rawPersistService).persistAssistant(eq("s1"), eq("частичный"), any(Instant.class));
+    }
+}

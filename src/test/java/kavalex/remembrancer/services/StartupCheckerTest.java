@@ -35,25 +35,29 @@ class StartupCheckerTest {
     @Mock
     private WorkspaceInitializer workspaceInitializer;
 
-    @Mock
     private RemembrancerProperties properties;
-
-    @Mock
-    private RemembrancerProperties.Preflight preflight;
-
-    @Mock
-    private RemembrancerProperties.Preflight.Checks checks;
-
-    @Mock
-    private RemembrancerProperties.Llm llm;
 
     @Mock
     private OllamaTagsClient ollamaTagsClient;
 
     private StartupChecker checker;
 
+    /**
+     * Снимок конфигурации с включёнными pre-flight проверками; {@code llm=models=true}.
+     * Записи неизменяемы, поэтому тестам не нужны моки на секции конфигурации.
+     */
+    private static RemembrancerProperties preflightOn() {
+        return new RemembrancerProperties(
+                "build/test-workspace",
+                null, null, null, null, null, null, null, null, null,
+                new RemembrancerProperties.Preflight(new RemembrancerProperties.Preflight.Checks(true, true)),
+                null, null, null, null, null);
+    }
+
     @BeforeEach
     void setUp() throws Exception {
+        properties = preflightOn();
+
         OllamaConnectionProperties connectionProperties = new OllamaConnectionProperties();
         connectionProperties.setBaseUrl("http://localhost:11434");
         OllamaChatProperties chatProperties = new OllamaChatProperties();
@@ -86,11 +90,6 @@ class StartupCheckerTest {
         Path tempDir = Files.createTempDirectory("remembrancer-test");
         Files.delete(tempDir);
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
-        lenient().when(properties.getPreflight()).thenReturn(preflight);
-        lenient().when(preflight.getChecks()).thenReturn(checks);
-        lenient().when(checks.isLlm()).thenReturn(true);
-        lenient().when(properties.getLlm()).thenReturn(llm);
-        lenient().when(llm.getProvider()).thenReturn("ollama");
         lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(false, "Connection refused", List.of()));
 
         CheckResult result = checker.check();
@@ -103,11 +102,6 @@ class StartupCheckerTest {
     void check_ollamaNotRunning_returnsFail() throws Exception {
         Path tempDir = Files.createTempDirectory("remembrancer-test");
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
-        lenient().when(properties.getPreflight()).thenReturn(preflight);
-        lenient().when(preflight.getChecks()).thenReturn(checks);
-        lenient().when(checks.isLlm()).thenReturn(true);
-        lenient().when(properties.getLlm()).thenReturn(llm);
-        lenient().when(llm.getProvider()).thenReturn("ollama");
         lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(false, "Connection refused", List.of()));
 
         CheckResult result = checker.check();
@@ -120,12 +114,6 @@ class StartupCheckerTest {
     void check_allValid_returnsOk() throws Exception {
         Path tempDir = Files.createTempDirectory("remembrancer-test");
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
-        lenient().when(properties.getPreflight()).thenReturn(preflight);
-        lenient().when(preflight.getChecks()).thenReturn(checks);
-        lenient().when(checks.isLlm()).thenReturn(true);
-        lenient().when(checks.isModels()).thenReturn(true);
-        lenient().when(properties.getLlm()).thenReturn(llm);
-        lenient().when(llm.getProvider()).thenReturn("ollama");
         lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(true, null, List.of("qwen2.5:14b-instruct")));
 
         CheckResult result = checker.check();

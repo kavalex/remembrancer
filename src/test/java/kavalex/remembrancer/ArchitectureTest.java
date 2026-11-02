@@ -76,17 +76,6 @@ class ArchitectureTest {
     }
 
     /**
-     * FX-04: {@code ui} не видит {@code decision} — доступ только через фасад в {@code services}.
-     */
-    @Test
-    void uiDoesNotDependOnDecision() {
-        rule(noClasses()
-                        .that().resideInAPackage(BASE + ".ui..")
-                        .should().dependOnClassesThat().resideInAPackage(BASE + ".decision.."),
-                "ui must not depend on decision (ENGINEERING §1)");
-    }
-
-    /**
      * FX-04: инвариант, который вынудил перенос {@code TopicRouter} — {@code services} не видит {@code core}.
      */
     @Test
@@ -98,7 +87,7 @@ class ArchitectureTest {
     }
 
     /**
-     * FX-04: слой {@code storage} зависит только от JDBC-драйверов, {@code config} и внешних библиотек.
+     * Слой {@code storage} зависит только от JDBC-драйверов, {@code config} и внешних библиотек.
      */
     @Test
     void storageDependsOnlyOnConfigAndJdbc() {
@@ -106,7 +95,7 @@ class ArchitectureTest {
                         .that().resideInAPackage(BASE + ".storage..")
                         .should().dependOnClassesThat().resideInAnyPackage(
                                 BASE + ".ui..", BASE + ".services..", BASE + ".core..",
-                                BASE + ".decision..", BASE + ".llm..", BASE + ".nli..",
+                                BASE + ".llm..", BASE + ".nli..",
                                 BASE + ".tasks..", BASE + ".media..", BASE + ".voice..",
                                 BASE + ".web..", BASE + ".external.."),
                 "storage must not depend on upper layers (ENGINEERING §1)");

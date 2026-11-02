@@ -24,7 +24,7 @@ import java.util.function.Consumer;
  * Базовый pre-flight (шаг 00-06, WORKFLOWS §3 WF-1 / WF-12).
  *
  * <p>Проверки: workspace, SQLite, {@code vec0}, доступность Ollama, наличие модели,
- * свободное место на диске. Полный pre-flight (GLiNER2.5-Decide, NLI, внешние CLI,
+ * свободное место на диске. Полный pre-flight (NLI, внешние CLI,
  * {@code schema_version}, восстановительные действия) появится в Phase 6.
  *
  * <p>Метод {@link #check()} синхронный и не бросает исключений: сбой возвращается
@@ -144,20 +144,20 @@ public class StartupChecker {
     }
 
     private CheckItem checkLlm(OllamaTags tags) {
-        if (!properties.getPreflight().getChecks().isLlm()) {
+        if (!properties.preflight().checks().llm()) {
             return new CheckItem(LLM, CheckCategory.INFO, CheckStatus.OK,
                     "llm: проверка отключена настройкой remembrancer.preflight.checks.llm");
         }
         if (tags.reachable()) {
             return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.OK,
-                    "llm: OK (" + properties.getLlm().getProvider() + " @ " + baseUrl() + ")");
+                    "llm: OK (" + properties.llm().provider() + " @ " + baseUrl() + ")");
         }
         return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.FAIL,
                 "llm: Ollama недоступна (" + baseUrl() + "). Запустите `ollama serve`.");
     }
 
     private CheckItem checkModel(OllamaTags tags) {
-        if (!properties.getPreflight().getChecks().isModels()) {
+        if (!properties.preflight().checks().models()) {
             return new CheckItem(MODEL, CheckCategory.INFO, CheckStatus.OK,
                     "model " + model() + ": проверка отключена");
         }

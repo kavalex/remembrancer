@@ -2,6 +2,9 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.ReindexService;
+import kavalex.remembrancer.services.SearchService;
+import kavalex.remembrancer.services.SearchService.SearchHit;
 import kavalex.remembrancer.services.SessionService;
 import kavalex.remembrancer.services.TopicSummary;
 import kavalex.remembrancer.services.TopicUiService;
@@ -14,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.task.TaskExecutor;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -30,8 +34,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Тесты команд {@link ChatCommandHandler} (шаг 03-08, закрыто в FX-11): {@code /end},
- * {@code /topic <id>}, {@code /topic}, {@code /topics}, {@code /new}, неизвестная.
+ * Тесты команд {@link ChatCommandHandler} (шаг 03-08, закрыто в FX-11; {@code /search} — 04-05):
+ * {@code /end}, {@code /topic <id>}, {@code /topic}, {@code /topics}, {@code /new},
+ * {@code /search <query>}, {@code /reindex}, неизвестная.
  *
  * <p>Проверяются: маршрутизация на кооператоры, неперсист команд (I-22), неизвестная
  * команда — ошибка ввода (не {@code statusBar.setLlmError}), парсинг аргументов.
@@ -60,6 +65,12 @@ class ChatCommandHandlerTest {
     private SessionService sessionService;
 
     @Mock
+    private SearchService searchService;
+
+    @Mock
+    private ReindexService reindexService;
+
+    @Mock
     private TopicUiService topicUiService;
 
     @Mock
@@ -82,8 +93,8 @@ class ChatCommandHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new ChatCommandHandler(
-                sessionService, topicUiService, sessionLifecycle,
-                topicPresenter, chatView, i18n, executor);
+                sessionService, searchService, reindexService, topicUiService,
+                sessionLifecycle, topicPresenter, chatView, i18n, executor);
     }
 
     /** Выполняет задачу executor синхронно и дожидается завершения runLater-обновлений. */
@@ -236,5 +247,103 @@ class ChatCommandHandlerTest {
         org.junit.jupiter.api.Assertions.assertFalse(handler.handleCommand("привет"));
         org.junit.jupiter.api.Assertions.assertFalse(handler.handleCommand("   "));
         org.junit.jupiter.api.Assertions.assertFalse(handler.handleCommand((String) null));
+    }
+
+    @Test
+    void searchCommand_withoutQuery_showsUsageError() {
+        when(i18n.get("search.empty")).thenReturn("usage");
+
+        assertTrue(handler.handleCommand("/search"));
+
+        verify(chatView).showError("usage");
+        verify(executor, never()).execute(any(Runnable.class));
+        verify(searchService, never()).search(anyString(), any(Integer.class));
+    }
+
+    @Test
+    void searchCommand_blankQuery_showsUsageError() {
+        when(i18n.get("search.empty")).thenReturn("usage");
+
+        assertTrue(handler.handleCommand("/search    "));
+
+        verify(chatView).showError("usage");
+    }
+
+    @Test
+    void searchCommand_withQuery_rendersHitsOnFxThread() throws InterruptedException {
+        when(i18n.get("search.title")).thenReturn("Результаты");
+        when(searchService.search("командировка", 10)).thenReturn(List.of(
+                new SearchHit("summary", "sum-1", "Заголовок", "про командировку",
+                        Instant.parse("2026-03-04T10:15:00Z"), 0.5)));
+        executeInlineAndAwaitJfx();
+
+        assertTrue(handler.handleCommand("/search командировка"));
+
+        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        verify(chatView).showInfo(captor.capture());
+        String shown = captor.getValue();
+        assertTrue(shown.startsWith("Результаты"), shown);
+        assertTrue(shown.contains("📝"), shown);
+        assertTrue(shown.contains("про командировку"), shown);
+        assertTrue(shown.contains("2026-03-04"), shown);
+    }
+
+    @Test
+    void searchCommand_noHits_showsNothingFound() throws InterruptedException {
+        when(i18n.get("search.nothing")).thenReturn("nothing");
+        when(searchService.search(anyString(), any(Integer.class))).thenReturn(List.of());
+        executeInlineAndAwaitJfx();
+
+        assertTrue(handler.handleCommand("/search пусто"));
+
+        verify(chatView).showInfo("nothing");
+    }
+
+    @Test
+    void searchCommand_failure_showsError() throws InterruptedException {
+        when(i18n.get("search.error", "boom")).thenReturn("failed");
+        when(searchService.search(anyString(), any(Integer.class)))
+                .thenThrow(new IllegalStateException("boom"));
+        executeInlineAndAwaitJfx();
+
+        assertTrue(handler.handleCommand("/search q"));
+
+        verify(chatView).showError("failed");
+    }
+
+    @Test
+    void searchCommand_multiWordQuery_isPassedWhole() throws InterruptedException {
+        when(i18n.get("search.nothing")).thenReturn("nothing");
+        when(searchService.search("две недели отпуск", 10)).thenReturn(List.of());
+        executeInlineAndAwaitJfx();
+
+        assertTrue(handler.handleCommand("/search две недели отпуск"));
+
+        verify(searchService).search("две недели отпуск", 10);
+    }
+    @Test
+    void reindexCommand_reportsCounts() throws InterruptedException {
+        when(i18n.get("reindex.done", 12, 3)).thenReturn("done 12/3");
+        when(reindexService.reindex()).thenReturn(new ReindexService.ReindexReport(12, 3));
+        executeInlineAndAwaitJfx();
+
+        assertTrue(handler.handleCommand("/reindex"));
+
+        verify(chatView).setBusy(true);
+        verify(chatView).setBusy(false);
+        verify(chatView).showInfo("done 12/3");
+    }
+
+    @Test
+    void reindexCommand_failure_showsError() throws InterruptedException {
+        when(i18n.get("reindex.error", "boom")).thenReturn("failed");
+        when(reindexService.reindex()).thenThrow(new IllegalStateException("boom"));
+        executeInlineAndAwaitJfx();
+
+        assertTrue(handler.handleCommand("/reindex"));
+
+        verify(chatView).showError("failed");
+        verify(chatView, never()).showInfo(anyString());
+        verify(chatView).setBusy(false);
     }
 }

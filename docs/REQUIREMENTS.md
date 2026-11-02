@@ -28,7 +28,7 @@
 **FR-D-10.** Профиль пользователя и душа используются в ответах.
 **FR-D-11.** При конфликте знаний и саммари приоритет — у знаний; LLM указывает на противоречие.
 **FR-D-12.** Каждая слэш-команда имеет естественно-языковой аналог через `@Tool`. Полная таблица соответствия — в `ROADMAP.md Phase 20` и `DECISIONS.md` (D-FULL-NL-MAPPING).
-**FR-D-13.** Input guardrails выполняются **параллельно** с началом генерации ответа LLM (D-GLINER-PARALLEL-GUARDRAILS). Если guardrail вернул `deny` — генерация прерывается.
+**FR-D-13.** Input guardrails выполняются **внутри цепочки `ChatClient` до вызова модели** (D-GUARDRAILS-IN-CHAIN). При `deny` модель не вызывается, исключение `GuardrailDeniedException` доходит до UI, ответ ассистента не сохраняется.
 **FR-D-14.** UI блокируется оверлеем «Идёт обработка…» **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Во время рефлексии UI остаётся доступным; статус отображается в статус-баре.
 **FR-D-15.** При сбое LLM во время диалога — ERROR в UI, без отложенного повтора. Реплика пользователя сохраняется в `messages`; ответ не ставится в `pending_operations` (D-DIALOG-NO-QUEUE, I-22).
 
@@ -57,12 +57,12 @@
 ### 2.4 Приветствие и выбор темы (greeting-router)
 
 **FR-G-01.** При старте: если есть необработанный бриф (`deferred=0`) — показывается бриф; иначе — приветствие с итогом.
-**FR-G-02.** Определение темы — через GLiNER2.5-Decide `Choice`. Порог авто-выбора — 0.7; порог показа списка — 0.4. Конфигурируемо.
+**FR-G-02.** Определение темы — список активных тем для выбора. Авто-выбор по эмбеддингам (`nomic-embed-text`, cosine) — Phase 4 (D-GLINER-RETIRED).
 **FR-G-03.** При неуверенности — кнопки с темами + «Создать новую».
 **FR-G-04.** Явное задание темы через `/topic`.
 **FR-G-05.** Возможность начать чат без темы (`topic_id = NULL`).
 **FR-G-06.** Список тем по умолчанию — в конфигурации.
-**FR-G-07.** GLiNER2.5-Decide недоступна → операция падает с ERROR. Fallback не используется (D-LAYA-REPLACED).
+**FR-G-07.** Сбой определения темы (Phase 4: недоступность эмбеддингов) → операция падает с ERROR. Fallback не используется (D-FAIL-FAST).
 
 ### 2.5 Поиск (search)
 
@@ -83,7 +83,7 @@
 **FR-R-05.** Саммари без противоречий → `saved`; с противоречиями → `on_clarification`.
 **FR-R-06.** Результаты — в таблицах `reflection_runs` и `pending_briefs` в SQLite.
 **FR-R-07.** Рефлексия отображается в статус-баре и **не блокирует UI** (D-REFLECTION-NON-BLOCKING-UI, I-23). Оверлей `OverlayBlocker` применяется только при `processing.step ∈ {archive, summarize, persist}`.
-**FR-R-08.** **Fail-fast:** при недоступности NLI, LLM или GLiNER2.5-Decide — вся рефлексия падает. Бриф содержит `failed_reason`. Не «продолжаем без NLI/L3/user/soul». Пользователь исправляет причину и запускает `/reflect` вручную (D-NO-FALLBACK-REFLECTION, I-21).
+**FR-R-08.** **Fail-fast:** при недоступности NLI или LLM — вся рефлексия падает. Бриф содержит `failed_reason`. Не «продолжаем без NLI/L3/user/soul». Пользователь исправляет причину и запускает `/reflect` вручную (D-NO-FALLBACK-REFLECTION, I-21).
 **FR-R-09.** `reflect-knowledge` формирует два списка в брифе: `reviews[]` (откладываемо) и `self_stale[]` (неоткладываемо).
 **FR-R-10.** L3 обновляется через `UPDATE summaries` (`level='L3'`). При изменении содержимого инкрементируется `revision`, обновляется `content_hash`, запись добавляется в `l3_history` (формат `{topic_id, revision, updated_at, content_hash}`, D-L3-REVISION-HISTORY, D-L3-HISTORY-LOCATION, I-6, I-11).
 
@@ -140,7 +140,7 @@
 
 ### 2.11 Векторный индекс
 
-**FR-IDX-01.** Эмбеддинги хранятся в единой виртуальной таблице `vec_embeddings` (`vec0`, `sqlite-vec`) с metadata columns `+scope` (`summary` | `knowledge` | `artifact`), `+entity_id`, `+model`, `+updated_at`. Размерность вектора — 768 (D-EMBEDDINGS-LOCAL-ONLY, I-14).
+**FR-IDX-01.** Эмбеддинги хранятся в единой виртуальной таблице `vec_embeddings` (`vec0`, `sqlite-vec`) с metadata-колонками `scope` (`summary` | `knowledge` | `artifact`) и `entity_id` (доступны в `WHERE` KNN-запроса), а также auxiliary-колонками `+model`, `+updated_at` (D-VEC-SCOPE-METADATA). Размерность вектора — 768 (D-EMBEDDINGS-LOCAL-ONLY, I-14).
 **FR-IDX-02.** Индексация при создании/изменении сущности — в одной транзакции с основной записью; пересборка через `/reindex`.
 **FR-IDX-03.** `vec0` не поддерживает `ALTER`. Изменение схемы — только через `DROP`/`CREATE`/re-embed (D-VEC0-ALTER-DESTRUCTIVE).
 **FR-IDX-04.** Загрузка расширения `sqlite-vec` — через `enableLoadExtension(true)` + `load_extension("vec0")` (D-SQLITE-VEC-EXTENSION).
@@ -208,7 +208,6 @@
 
 **Критичные проверки:**
 - LLM, модели, workspace, SQLite, `sqlite-vec`;
-- **GLiNER2.5-Decide** — критичная;
 - **NLI** — критичная, если `remembrancer.reflection.enabled=true` (default). Заменяет D-NLI-NOT-CRITICAL (D-NLI-CRITICAL-IF-REFLECTION).
 
 **Условные проверки:** внешние CLI — если whitelist не пуст.
@@ -264,15 +263,17 @@
 **FR-JEV-01.** Децентрализованный decision-слой. Заменяет Laya/Jev. Распределение 10 точек по четырём механизмам.
 **FR-JEV-02.** 10 точек: greeting-router, gate tool calls, model router, tool selection, judge, queue prioritization, reflection check, RAG post-processor, input guardrails, confidence gating.
 **FR-JEV-03.** Распределение:
-- **GLiNER2.5-Decide (ONNX):** greeting-router, input guardrails, confidence gating.
+- **Эмбеддинги (`nomic-embed-text`):** greeting-router (Phase 4).
+- **Spring AI advisors + правила:** input guardrails (`RulesGuardAdvisor` + `LlmJudgeGuardAdvisor`, D-GUARDRAILS-IN-CHAIN).
+- **LLM-судья:** confidence gating (`ConfidenceService`, `judgeChatClient`).
 - **Spring AI встроенные:** gate tool calls (`ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`), tool selection (`ToolSearchToolCallingAdvisor`).
 - **Основная LLM:** judge, RAG post-processor, model router.
 - **Правила:** queue prioritization, reflection check.
-**FR-JEV-04.** GLiNER2.5-Decide — 340M параметров, Apache-2.0, ONNX Runtime Java API, DeBERTa-v3-large энкодер. Загружается один раз при старте. Latency ~385 мс на CPU (D-GLINER-ONNX-SETUP).
-**FR-JEV-05.** Типизированные решения: `Choice`, `Score`, `Noul`.
-**FR-JEV-06.** **Fail-fast:** GLiNER2.5-Decide недоступна → операция падает. Pre-flight проверяет модель как критичную (FR-PF-01).
-**FR-JEV-07.** Пороги greeting-router конфигурируемы.
-**FR-JEV-08.** Input guardrails выполняются параллельно с генерацией ответа LLM (D-GLINER-PARALLEL-GUARDRAILS).
+**FR-JEV-04.** Input guardrails — детерминированные правила (пусто, длина, `denylist`) плюс LLM-судья на `qwen2.5:7b-instruct` (temperature 0.0). Задержка судьи — один LLM-вызов до генерации (D-GUARDRAILS-IN-CHAIN).
+**FR-JEV-05.** Типизированные решения: `JudgeVerdict` (allowed/reason), `ConfidenceVerdict` (score/reason). Нарушение — `GuardrailDeniedException` с причиной `RULE` или `JUDGE`.
+**FR-JEV-06.** **Fail-fast:** сбой LLM-судьи (недоступность модели, невалидный JSON) → операция падает без fallback (D-FAIL-FAST).
+**FR-JEV-07.** Порог confidence gating конфигурируем (`remembrancer.confidence.threshold`).
+**FR-JEV-08.** Input guardrails выполняются внутри цепочки `ChatClient` — до вызова модели: отклонённый запрос не тратит токены, не попадает в историю диалога и не сохраняется как ответ ассистента (D-GUARDRAILS-IN-CHAIN, I-44, I-45).
 
 ### 2.24 UI-редактор
 
@@ -300,7 +301,7 @@
 
 **NFR-L-01.** По умолчанию — без облаков. Облачные LLM, Web Search — опционально.
 **NFR-L-02.** Смена LLM-провайдера — одной конфигурационной настройкой, без смены стартера.
-**NFR-L-03.** NLI, GLiNER2.5-Decide, Whisper, Voices — всегда локальные.
+**NFR-L-03.** NLI, Whisper, Voices — всегда локальные.
 **NFR-L-04.** Эмбеддинги всегда локальные: модель `nomic-embed-text`, размерность 768 (D-EMBEDDINGS-LOCAL-ONLY, I-14). Облачные LLM используются только для генерации текста и не влияют на векторный индекс.
 **NFR-L-05.** Данные — в SQLite (`remembrancer.db`).
 
@@ -318,7 +319,7 @@
 ### Производительность
 
 **NFR-PF-01.** Первый токен ответа < 3 сек (локальная LLM).
-**NFR-PF-02.** Определение темы < 1 сек (GLiNER2.5-Decide, ~385 мс).
+**NFR-PF-02.** Guardrails (правила + LLM-судья) добавляют не более одного LLM-вызова до генерации.
 **NFR-PF-03.** Суммаризация сессии ≤ 5 мин.
 **NFR-PF-04.** Поиск по саммари (RRF) < 150 мс при 5000 записях.
 **NFR-PF-05.** Pre-flight < 10 сек.
@@ -378,15 +379,15 @@
 
 **AC-1. Завершение сессии.** Архив создан, саммари в `summaries` со статусом `on_clarification`, индексы FTS5 и `vec_embeddings` обновлены, `chat_memory` очищен, показан бриф (или приветствие). Сессия имеет заполненные `ended_at` и `end_reason` (I-1).
 
-**AC-2. Определение темы.** GLiNER2.5-Decide `Choice` — порог 0.7 для авто, 0.4 для показа списка.
+**AC-2. Определение темы.** Первое сообщение сессии без темы → показывается список активных тем с кнопками «Создать новую» и «Без темы»; диалог не блокируется (WF-6).
 
-**AC-3. Ночная рефлексия.** L1/L2/L3, `contradicts` записан, `saved`/`on_clarification` обновлены, `reviews[]` и `self_stale[]` в брифе. При сбое NLI, LLM или GLiNER2.5-Decide — `failed_reason` (I-21). UI не блокируется; статус в статус-баре (I-23).
+**AC-3. Ночная рефлексия.** L1/L2/L3, `contradicts` записан, `saved`/`on_clarification` обновлены, `reviews[]` и `self_stale[]` в брифе. При сбое NLI или LLM — `failed_reason` (I-21). UI не блокируется; статус в статус-баре (I-23).
 
 **AC-4. Утренний бриф.** Показывается вместо приветствия. Кнопки: конфликты, `reviews[]`, `self_stale[]`, `soul_proposals[]`.
 
 **AC-5. Разрешение конфликта.** «Принять новое» → старое удаляется. «Оставить старое» → новое удаляется. Решение обновляется в `reflection_runs.resolutions` через `UPDATE` (D-RESOLUTIONS-UPDATE).
 
-**AC-6. Pre-flight check.** Критичные ошибки → экран диагностики (I-24). GLiNER2.5-Decide — критичная. **NLI — критичная при `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION).
+**AC-6. Pre-flight check.** Критичные ошибки → экран диагностики (I-24). **NLI — критичная при `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION).
 
 **AC-7. Отложенная операция.** `attempts = 1` (I-25), backoff (I-26), `failed` после 4 попыток (I-4). Не блокирует UI. Тип `dialog` не используется (I-22).
 
@@ -423,7 +424,7 @@
 | 0. Скелет + spike внешних зависимостей | FR-PF-01..03 (частично), NFR-P-01..08, FR-CONC-01 (инфраструктура), FR-IDX-04; spike — `D-SPIKE-EXTERNAL-DEPS` |
 | 1. Диалог и raw-persist | FR-D-01..04, FR-D-15, FR-RP-01..08, FR-D-09 |
 | 2. Суммаризация | FR-S-01..08, FR-M-01..03, FR-M-08 |
-| 3. Темы + greeting-router + GLiNER setup | FR-G-01..07, FR-D-06..07, FR-D-13, FR-JEV-04..08 |
+| 3. Темы + guardrails + confidence | FR-G-01..07, FR-D-06..07, FR-D-13, FR-JEV-04..08 |
 | 4. Управление саммари + vector | FR-M-04..07, FR-SR-01..06, FR-IDX-01..03, FR-IDX-05 |
 | 5. Артефакты, знания, promotion + vector + UI-редактор | FR-A-01..09, FR-K-01..16, FR-EDIT-01..08 |
 | 6. Pre-flight + очередь + конкурентность | FR-PF-01..07, FR-Q-01..10, FR-D-08, FR-D-14, FR-CONC-02..04 |

@@ -26,6 +26,9 @@ public class EmbeddingService {
 
     private static final int EXPECTED_VECTOR_SIZE = 768;
 
+    /** Единственная точка объявления scope эмбеддингов саммари (D-VEC-EMBEDDINGS-ONE-TABLE). */
+    public static final String SUMMARY_SCOPE = "summary";
+
     // Имя модели берётся из биндинга Spring AI Ollama starter'а
     // (spring.ai.ollama.embedding.model, application.yml — единственный источник),
     // без @Value и без дубля дефолта «класс/yml» (ENGINEERING §3.3, §8; FX-05).
@@ -67,7 +70,36 @@ public class EmbeddingService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void indexSummary(String summaryId, String content) {
-        embeddingRepository.upsert("summary", summaryId,
+        embeddingRepository.upsert(SUMMARY_SCOPE, summaryId,
                 ollamaEmbeddingProperties.getModel(), embed(content));
+    }
+
+    /**
+     * Удаляет эмбеддинг саммари из {@code vec_embeddings} (шаг 04-01, FR-M-05, I-13).
+     *
+     * <p>Единственная точка удаления: `services` не обращается к
+     * {@link EmbeddingRepository} напрямую.
+     *
+     * @param summaryId идентификатор саммари
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void deleteSummaryEmbedding(String summaryId) {
+        embeddingRepository.delete(SUMMARY_SCOPE, summaryId);
+    }
+
+    /**
+     * Записывает готовый вектор саммари в {@code vec_embeddings} (шаг 04-04, бэкфилл).
+     *
+     * <p>Отдельный метод от {@link #indexSummary(String, String)}, чтобы вызов модели
+     * (дорогой, внешний) не выполнялся внутри транзакции и под {@code ConcurrencyGuard}:
+     * бэкфилл сначала считает вектор, затем открывает короткую транзакцию записи.
+     *
+     * @param summaryId идентификатор саммари
+     * @param vector    вектор размерности 768
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void storeSummaryEmbedding(String summaryId, float[] vector) {
+        embeddingRepository.upsert(SUMMARY_SCOPE, summaryId,
+                ollamaEmbeddingProperties.getModel(), vector);
     }
 }

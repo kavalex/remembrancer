@@ -1,0 +1,165 @@
+package kavalex.remembrancer.services;
+
+import kavalex.remembrancer.storage.SummaryRepository;
+import kavalex.remembrancer.storage.SummaryRow;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Гибридный поиск по памяти: FTS5 + вектор через Reciprocal Rank Fusion
+ * (шаг 04-05, FR-SR-01..06, WF-9, I-19).
+ *
+ * <p>RRF не требует нормировки скоров каналов: bm25 неограничен сверху, cosine — в
+ * {@code [-1, 1]}. Итоговый score — сумма {@code 1 / (k + rank)} по каналам, где
+ * {@code k = 60} (Cormack et al.).
+ *
+ * <p>Каналы вызываются независимо; ошибка любого из них пробрасывается
+ * (D-FAIL-FAST, без тихого {@code LIKE}-фолбэка).
+ */
+@Service
+@Slf4j
+@RequiredArgsConstructor
+public class SearchService {
+
+    /** Постоянная сглаживания RRF (Cormack et al.). */
+    static final int RRF_K = 60;
+
+    /** Глубина каждого канала: сколько кандидатов берём до слияния. */
+    static final int RRF_DEPTH = 50;
+
+    /** Область саммари — единственный канал в Phase 4 (знания/артефакты — Phase 5). */
+    static final String KIND_SUMMARY = "summary";
+
+    /** Приоритет видов при равном score (I-19). */
+    private static final List<String> KIND_PRIORITY = List.of("knowledge", "summary", "artifact");
+
+    /** Длина заголовка результата. */
+    private static final int TITLE_LENGTH = 80;
+
+    private final SummaryRepository summaryRepository;
+    private final VectorSearchService vectorSearchService;
+
+    /**
+     * Поиск по всей памяти.
+     *
+     * @param query текст запроса
+     * @param limit число результатов
+     */
+    public List<SearchHit> search(String query, int limit) {
+        List<String> ftsIds = summaryRepository.searchIds(query, RRF_DEPTH);
+        List<VectorSearchService.ScoredEmbedding> vectorHits =
+                vectorSearchService.nearestSummaries(query, RRF_DEPTH);
+        return rank(ftsIds, vectorHits, null, limit);
+    }
+
+    /**
+     * Поиск в рамках одной темы (FR-SR-02: scope «в теме»).
+     *
+     * @param topicId идентификатор темы
+     * @param query   текст запроса
+     * @param limit   число результатов
+     */
+    public List<SearchHit> searchInTopic(String topicId, String query, int limit) {
+        Set<String> topicIds = new LinkedHashSet<>();
+        summaryRepository.findByTopic(topicId, RRF_DEPTH)
+                .forEach(row -> topicIds.add(row.summaryId()));
+        List<String> ftsIds = summaryRepository.searchIds(query, RRF_DEPTH);
+        List<VectorSearchService.ScoredEmbedding> vectorHits =
+                vectorSearchService.nearestSummaries(query, RRF_DEPTH);
+        return rank(ftsIds, vectorHits, topicIds, limit);
+    }
+
+    private List<SearchHit> rank(List<String> ftsIds,
+                                 List<VectorSearchService.ScoredEmbedding> vectorHits,
+                                 Set<String> allowedIds,
+                                 int limit) {
+        Map<String, Double> scores = new HashMap<>();
+        for (int i = 0; i < ftsIds.size(); i++) {
+            scores.merge(ftsIds.get(i), 1.0 / (RRF_K + i + 1), Double::sum);
+        }
+        for (int i = 0; i < vectorHits.size(); i++) {
+            scores.merge(vectorHits.get(i).entityId(), 1.0 / (RRF_K + i + 1), Double::sum);
+        }
+
+        List<SearchHit> hits = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : scores.entrySet()) {
+            String summaryId = entry.getKey();
+            if (allowedIds != null && !allowedIds.contains(summaryId)) {
+                continue;
+            }
+            SummaryRow row = summaryRepository.findById(summaryId).orElse(null);
+            if (row == null || row.supersededBy() != null) {
+                continue;
+            }
+            hits.add(new SearchHit(
+                    KIND_SUMMARY,
+                    summaryId,
+                    title(row),
+                    SummarySnippets.snippet(row.content()),
+                    row.created(),
+                    entry.getValue()));
+        }
+
+        hits.sort(Comparator
+                .comparingDouble(SearchHit::score).reversed()
+                .thenComparingInt(hit -> KIND_PRIORITY.indexOf(hit.kind()))
+                .thenComparing(SearchHit::entityId));
+
+        if (hits.size() > limit) {
+            hits = new ArrayList<>(hits.subList(0, limit));
+        }
+        log.debug("Поиск: fts={}, vector={}, выдано {}",
+                ftsIds.size(), vectorHits.size(), hits.size());
+        return hits;
+    }
+
+    private static String title(SummaryRow row) {
+        String content = row.content() == null ? "" : row.content().strip();
+        if (content.isEmpty()) {
+            return row.created().toString();
+        }
+        int end = Math.min(content.length(), TITLE_LENGTH);
+        return content.substring(0, end).replace('\n', ' ');
+    }
+
+    /**
+     * Результат поиска.
+     *
+     * @param kind     вид сущности: {@code summary} (Phase 4), позже {@code knowledge}/{@code artifact}
+     * @param entityId идентификатор сущности
+     * @param title    короткий заголовок
+     * @param snippet  фрагмент содержимого
+     * @param created  момент создания сущности (для форматирования строки результата)
+     * @param score    RRF-score (больше — релевантнее)
+     */
+    public record SearchHit(
+            String kind,
+            String entityId,
+            String title,
+            String snippet,
+            Instant created,
+            double score
+    ) {
+
+        /**
+         * Маркер вида для UI и LLM (WF-9): 📚 knowledge, 📄 artifact, 📝 summary.
+         */
+        public String marker() {
+            return switch (kind) {
+                case "knowledge" -> "📚";
+                case "artifact" -> "📄";
+                default -> "📝";
+            };
+        }
+    }
+}

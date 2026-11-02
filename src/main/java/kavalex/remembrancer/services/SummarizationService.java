@@ -50,7 +50,7 @@ public class SummarizationService {
         }
 
         String transcript = renderTranscript(messages,
-                properties.getTasks().getSummarize().getTranscriptMaxChars());
+                properties.tasks().summarize().transcriptMaxChars());
         log.info("Запрос суммаризации (реплик={}, длина транскрипта={})",
                 messages.size(), transcript.length());
 

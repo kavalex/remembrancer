@@ -47,7 +47,7 @@ class TopicPresenterTest {
     void keepExisting_nullTopic_setsHeaderNone() {
         when(sessionService.currentTopicId()).thenReturn(null);
 
-        presenter().applyTopicDecision("s1", new TopicDecision.KeepExisting(null));
+        presenter().applyTopicDecision(new TopicDecision.KeepExisting(null));
 
         verify(chatView).setTopicHeader(null);
     }
@@ -58,29 +58,18 @@ class TopicPresenterTest {
         when(topicUiService.findById("payments"))
                 .thenReturn(Optional.of(new TopicSummary("payments", "Оплата счетов")));
 
-        presenter().applyTopicDecision("s1", new TopicDecision.KeepExisting("payments"));
+        presenter().applyTopicDecision(new TopicDecision.KeepExisting("payments"));
 
         verify(chatView).setTopicHeader("Оплата счетов");
-    }
-
-    @Test
-    void autoAssign_assignsSetsHeaderAndRefreshesTree() {
-        presenter().applyTopicDecision("s1",
-                new TopicDecision.AutoAssign("payments", "Оплата счетов", 0.9));
-
-        verify(sessionService).assignTopic("s1", "payments");
-        verify(chatView).hideTopicChoice();
-        verify(chatView).setTopicHeader("Оплата счетов");
-        verify(topicTreeView).refresh();
     }
 
     @Test
     void needsSelection_showsMappedOptions() {
         TopicDecision decision = new TopicDecision.NeedsSelection(List.of(
-                new TopicChoice("payments", "Оплата счетов", 0.6),
-                new TopicChoice("hr", "Сотрудники", 0.5)));
+                new TopicChoice("payments", "Оплата счетов"),
+                new TopicChoice("hr", "Сотрудники")));
 
-        presenter().applyTopicDecision("s1", decision);
+        presenter().applyTopicDecision(decision);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<TopicOption>> captor = ArgumentCaptor.forClass(List.class);

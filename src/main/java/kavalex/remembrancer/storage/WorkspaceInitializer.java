@@ -13,7 +13,7 @@ import java.nio.file.Path;
 /**
  * Создаёт корень workspace и поддиректории при старте (шаг 00-03).
  *
- * <p>Корень берётся из {@link RemembrancerProperties#getWorkspace()} — единственный
+ * <p>Корень берётся из {@link RemembrancerProperties#workspace()} — единственный
  * источник дефолта ({@code application.yml}, ENGINEERING §3.3), по умолчанию
  * {@code ~/.remembrancer} (ralph/PROMPT.md, D-ALL-IN-SQLITE).
  *
@@ -75,7 +75,7 @@ public class WorkspaceInitializer {
     }
 
     public Path getWorkspaceRoot() {
-        return Path.of(properties.getWorkspace()).toAbsolutePath().normalize();
+        return Path.of(properties.workspace()).toAbsolutePath().normalize();
     }
 
     /**

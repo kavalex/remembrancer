@@ -1,6 +1,6 @@
 package kavalex.remembrancer.services;
 
-import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.properties.TestProperties;
 import kavalex.remembrancer.storage.MessageRow;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
@@ -158,7 +158,7 @@ class SummarizationServiceTest {
     void summarize_emptyLlmResponse_throwsRuntimeException() {
         ChatClient client = mockWithNullEntity();
 
-        SummarizationService service = new SummarizationService(client, new RemembrancerProperties());
+        SummarizationService service = new SummarizationService(client, TestProperties.defaults());
         Instant ts = Instant.parse("2026-10-15T10:00:00Z");
         List<MessageRow> messages = List.of(
                 new MessageRow(1, "s1", "user", "Привет", ts),
@@ -172,7 +172,7 @@ class SummarizationServiceTest {
     @Test
     void summarize_emptyMessages_throwsIllegalArgumentException() {
         ChatClient client = mock(ChatClient.class);
-        SummarizationService service = new SummarizationService(client, new RemembrancerProperties());
+        SummarizationService service = new SummarizationService(client, TestProperties.defaults());
 
         assertThatThrownBy(() -> service.summarize(List.of()))
                 .isInstanceOf(IllegalArgumentException.class);

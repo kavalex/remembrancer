@@ -181,11 +181,11 @@ public class SessionEndService {
             if (sessionRepository.findActive().isEmpty()) {
                 return;
             }
-            Duration timeout = Duration.ofMinutes(properties.getSession().getTimeoutMinutes());
+            Duration timeout = Duration.ofMinutes(properties.session().timeoutMinutes());
             Instant last = sessionService.lastActivityAt();
             if (Instant.now().isAfter(last.plus(timeout))) {
                 log.info("Таймаут неактивности ({} мин) — завершение сессии",
-                        properties.getSession().getTimeoutMinutes());
+                        properties.session().timeoutMinutes());
                 endActiveSession("timeout");
             }
         } catch (RuntimeException ex) {

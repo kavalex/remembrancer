@@ -1,6 +1,7 @@
 package kavalex.remembrancer.storage;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -11,8 +12,11 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * JDBC-реализация {@link SummaryRepository} поверх {@link JdbcTemplate}
- * (единственный писатель — {@code @Primary} writer-pool; чтение — через read-pool).
+ * JDBC-реализация {@link SummaryRepository} (шаг 04-00).
+ *
+ * <p>Запись — через {@code @Primary} writer-{@link JdbcTemplate} (единственный писатель,
+ * D-CONCURRENCY). Самостоятельные чтения — через read-шаблон, чтобы список саммари не
+ * вставал в очередь за записью (D-READ-POOL-JDBCTEMPLATE).
  *
  * <p>FTS5-синхронизация ({@code summaries_fts}) выполняется триггерами
  * {@code summaries_ai}/{@code summaries_ad}/{@code summaries_au} (I-18).
@@ -29,6 +33,8 @@ public class JdbcSummaryRepository implements SummaryRepository {
     private static final String SELECT_PREFIX = "SELECT " + COLUMNS + " FROM summaries";
 
     private final JdbcTemplate jdbcTemplate;
+    @Qualifier("readJdbcTemplate")
+    private final JdbcTemplate readJdbcTemplate;
 
     @Override
     public void insert(SummaryRow summary) {
@@ -54,7 +60,7 @@ public class JdbcSummaryRepository implements SummaryRepository {
 
     @Override
     public Optional<SummaryRow> findById(String summaryId) {
-        List<SummaryRow> rows = jdbcTemplate.query(
+        List<SummaryRow> rows = readJdbcTemplate.query(
                 SELECT_PREFIX + " WHERE summary_id = ?",
                 SUMMARY_ROW_MAPPER,
                 summaryId);
@@ -63,10 +69,107 @@ public class JdbcSummaryRepository implements SummaryRepository {
 
     @Override
     public List<SummaryRow> findRecent(int limit) {
-        return jdbcTemplate.query(
+        return readJdbcTemplate.query(
                 SELECT_PREFIX + " WHERE level = 'L1' ORDER BY created DESC, summary_id LIMIT ?",
                 SUMMARY_ROW_MAPPER,
                 limit);
+    }
+
+    @Override
+    public int deleteById(String summaryId) {
+        return jdbcTemplate.update("DELETE FROM summaries WHERE summary_id = ?", summaryId);
+    }
+
+    @Override
+    public int updateTopicId(String summaryId, String topicId) {
+        return jdbcTemplate.update(
+                "UPDATE summaries SET topic_id = ? WHERE summary_id = ?",
+                topicId, summaryId);
+    }
+
+    @Override
+    public List<SummaryRow> findByTopic(String topicId, int limit) {
+        return readJdbcTemplate.query(
+                SELECT_PREFIX + " WHERE topic_id = ? ORDER BY created DESC, summary_id LIMIT ?",
+                SUMMARY_ROW_MAPPER,
+                topicId, limit);
+    }
+
+    @Override
+    public int markSuperseded(String oldSummaryId, String newSummaryId) {
+        return jdbcTemplate.update(
+                "UPDATE summaries SET superseded_by = ? WHERE summary_id = ?",
+                newSummaryId, oldSummaryId);
+    }
+
+    @Override
+    public List<SummaryRow> findBySession(String sessionId) {
+        return readJdbcTemplate.query(
+                SELECT_PREFIX + " WHERE session_id = ? ORDER BY created, summary_id",
+                SUMMARY_ROW_MAPPER,
+                sessionId);
+    }
+
+    @Override
+    public Optional<SummaryRow> findBySessionAndHash(String sessionId, String contentHash) {
+        List<SummaryRow> rows = readJdbcTemplate.query(
+                SELECT_PREFIX
+                        + " WHERE session_id = ? AND content_hash = ? AND superseded_by IS NULL"
+                        + " ORDER BY created DESC, summary_id LIMIT 1",
+                SUMMARY_ROW_MAPPER,
+                sessionId,
+                contentHash);
+        return rows.stream().findFirst();
+    }
+
+    @Override
+    public List<SummaryRow> findRecentByTopic(String topicId, int limit) {
+        return readJdbcTemplate.query(
+                SELECT_PREFIX
+                        + " WHERE topic_id = ? AND level = 'L1' AND superseded_by IS NULL"
+                        + " ORDER BY created DESC, summary_id LIMIT ?",
+                SUMMARY_ROW_MAPPER,
+                topicId,
+                limit);
+    }
+
+    @Override
+    public long countByLevels(List<String> levels) {
+        if (levels == null || levels.isEmpty()) {
+            return 0L;
+        }
+        String placeholders = String.join(", ", java.util.Collections.nCopies(levels.size(), "?"));
+        Long count = readJdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM summaries WHERE level IN (" + placeholders + ")",
+                Long.class,
+                levels.toArray());
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public List<SummaryRow> findWithoutEmbedding() {
+        return readJdbcTemplate.query(
+                SELECT_PREFIX + " WHERE level IN ('L1','L2') AND NOT EXISTS ("
+                        + "SELECT 1 FROM vec_embeddings v "
+                        + "WHERE v.scope = 'summary' AND v.entity_id = summaries.summary_id) "
+                        + "ORDER BY created, summary_id",
+                SUMMARY_ROW_MAPPER);
+    }
+
+    @Override
+    public List<String> searchIds(String query, int limit) {
+        return readJdbcTemplate.queryForList(
+                "SELECT summary_id FROM summaries_fts WHERE summaries_fts MATCH ? "
+                        + "ORDER BY bm25(summaries_fts), summary_id LIMIT ?",
+                String.class,
+                query, limit);
+    }
+
+    @Override
+    public int rebuildSearchIndex() {
+        jdbcTemplate.update("INSERT INTO summaries_fts(summaries_fts) VALUES('rebuild')");
+        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM summaries", Long.class);
+        return count == null ? 0 : count.intValue();
     }
 
     /**

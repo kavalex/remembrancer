@@ -1,6 +1,7 @@
 package kavalex.remembrancer.storage;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -60,4 +61,18 @@ public interface SessionRepository {
      */
     void closeSession(String sessionId, Instant endedAt, String endReason,
                       String archivePath, int messageCount);
+
+    /**
+     * Последние сессии, упорядоченные по {@code started_at DESC} (шаг 04-03, FR-M-06).
+     *
+     * <p>Включает и открытые сессии: экран истории показывает текущую тоже.
+     *
+     * @param limit максимальное число записей (должно быть &gt; 0)
+     */
+    List<SessionRow> findRecent(int limit);
+
+    /**
+     * Общее число сессий (шаг 04-03, диагностика).
+     */
+    int countAll();
 }

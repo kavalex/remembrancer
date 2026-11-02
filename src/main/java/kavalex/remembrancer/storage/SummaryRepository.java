@@ -34,4 +34,115 @@ public interface SummaryRepository {
      * @param limit максимальное число записей (должно быть > 0)
      */
     List<SummaryRow> findRecent(int limit);
+
+    /**
+     * Удаляет саммари по идентификатору (шаг 04-01, FR-M-05).
+     *
+     * <p>FTS5 чистится триггером {@code summaries_ad} (I-18). Эмбеддинг удаляется
+     * отдельно — через {@code EmbeddingService}, в той же транзакции.
+     *
+     * @param summaryId идентификатор саммари
+     * @return число удалённых строк
+     */
+    int deleteById(String summaryId);
+
+    /**
+     * Меняет привязку саммари к теме (шаг 04-01, FR-M-08).
+     *
+     * @param summaryId идентификатор саммари
+     * @param topicId   новый {@code topic_id}; {@code null} — «без темы»
+     * @return число изменённых строк ({@code 0} — записи нет)
+     */
+    int updateTopicId(String summaryId, String topicId);
+
+    /**
+     * Возвращает саммари темы, упорядоченные по {@code created DESC} (шаг 04-03).
+     *
+     * @param topicId идентификатор темы
+     * @param limit   максимальное число записей (должно быть &gt; 0)
+     */
+    List<SummaryRow> findByTopic(String topicId, int limit);
+
+    /**
+     * Помечает саммари устаревшим, указывая на новую ревизию (шаг 04-02, FR-M-05).
+     *
+     * <p>{@code revision} не меняется (I-6) — проставляется только {@code superseded_by}.
+     *
+     * @param oldSummaryId идентификатор устаревшей ревизии
+     * @param newSummaryId идентификатор новой ревизии
+     * @return число изменённых строк
+     */
+    int markSuperseded(String oldSummaryId, String newSummaryId);
+
+    /**
+     * Саммари сессии, упорядоченные по {@code created, summary_id} (шаг 04-03, FR-M-06).
+     */
+    List<SummaryRow> findBySession(String sessionId);
+
+    /**
+     * Актуальное (не устаревшее) саммари сессии с указанным хешем содержимого
+     * (шаг 04-audit-fixup/03, I-27, D-E11).
+     *
+     * <p>Служит ключом идемпотентности ручного создания саммари: повторный клик с тем же
+     * содержимым возвращает существующую запись, а не создаёт дубликат. Устаревшие ревизии
+     * ({@code superseded_by IS NOT NULL}) не учитываются — вернуть их идентификатор значило бы
+     * сослаться на уже заменённую запись.
+     *
+     * @param sessionId   идентификатор сессии
+     * @param contentHash SHA-256 от Markdown-представления
+     */
+    Optional<SummaryRow> findBySessionAndHash(String sessionId, String contentHash);
+
+    /**
+     * Последние актуальные L1-саммари темы, упорядоченные по {@code created DESC}
+     * (шаг 04-audit-fixup/04, FR-M-06, ROADMAP §7).
+     *
+     * <p>Отличается от {@link #findByTopic(String, int)}: только {@code level='L1'} и только
+     * не заменённые ревизии — это контракт списка для UI. {@code findByTopic} используется
+     * поиском, где нужны все уровни.
+     *
+     * @param topicId идентификатор темы
+     * @param limit   максимальное число записей (должно быть &gt; 0)
+     */
+    List<SummaryRow> findRecentByTopic(String topicId, int limit);
+
+    /**
+     * Число саммари указанных уровней (шаг 04-04, диагностика покрытия индекса, I-16).
+     *
+     * @param levels уровни, например {@code ["L1", "L2"]}
+     */
+    long countByLevels(List<String> levels);
+
+    /**
+     * L1/L2-саммари без строки в {@code vec_embeddings} (шаг 04-04, бэкфилл).
+     *
+     * <p>Определяется через {@code NOT EXISTS} по {@code vec_embeddings}
+     * ({@code scope='summary'}, {@code entity_id = summary_id}).
+     */
+    List<SummaryRow> findWithoutEmbedding();
+
+    /**
+     * FTS5-поиск по содержимому саммари (шаг 04-05, FR-SR-01).
+     *
+     * <p>Запрос передаётся как значение параметра {@code MATCH ?} — конкатенации нет,
+     * инъекция невозможна. Невалидное FTS-выражение даёт {@code SQLITE_ERROR};
+     * он пробрасывается наружу (D-FAIL-FAST, без {@code LIKE}-фолбэка).
+     *
+     * @param query поисковое выражение FTS5
+     * @param limit максимальное число id
+     * @return идентификаторы саммари по убыванию релевантности ({@code bm25} по возрастанию)
+     */
+    List<String> searchIds(String query, int limit);
+
+    /**
+     * Пересобирает FTS5-индекс {@code summaries_fts} из таблицы {@code summaries}
+     * (шаг 04-06, FR-IDX-02, I-18).
+     *
+     * <p>Для external-content таблиц единственный поддерживаемый способ — служебная
+     * команда {@code 'rebuild'}; ручной {@code INSERT} несовместим с режимом внешнего
+     * контента. Выполняется на writer-пуле.
+     *
+     * @return число строк {@code summaries} после пересборки
+     */
+    int rebuildSearchIndex();
 }

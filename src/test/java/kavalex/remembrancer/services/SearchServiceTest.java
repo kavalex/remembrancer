@@ -1,0 +1,168 @@
+package kavalex.remembrancer.services;
+
+import kavalex.remembrancer.storage.SummaryRepository;
+import kavalex.remembrancer.storage.SummaryRow;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class SearchServiceTest {
+
+    private static final Instant NOW = Instant.parse("2026-10-06T12:00:00Z");
+
+    @Mock
+    private SummaryRepository summaryRepository;
+
+    @Mock
+    private VectorSearchService vectorSearchService;
+
+    @InjectMocks
+    private SearchService service;
+
+    @Test
+    void search_documentInBothChannels_getsSummedRrfScore() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-1"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("sum-1", 0.9)));
+        when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
+
+        List<SearchService.SearchHit> hits = service.search("q", 10);
+
+        assertThat(hits).hasSize(1);
+        assertThat(hits.get(0).score())
+                .isEqualTo(2.0 / (SearchService.RRF_K + 1), org.assertj.core.data.Offset.offset(1e-12));
+    }
+
+    @Test
+    void search_ftsOnlyHitIsPresent() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-fts"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of());
+        when(summaryRepository.findById("sum-fts")).thenReturn(Optional.of(row("sum-fts", null)));
+
+        List<SearchService.SearchHit> hits = service.search("q", 10);
+
+        assertThat(hits).extracting(SearchService.SearchHit::entityId).containsExactly("sum-fts");
+        assertThat(hits.get(0).score())
+                .isEqualTo(1.0 / (SearchService.RRF_K + 1), org.assertj.core.data.Offset.offset(1e-12));
+    }
+
+    @Test
+    void search_vectorOnlyHitIsPresent() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("sum-vec", 0.5)));
+        when(summaryRepository.findById("sum-vec")).thenReturn(Optional.of(row("sum-vec", null)));
+
+        assertThat(service.search("q", 10))
+                .extracting(SearchService.SearchHit::entityId).containsExactly("sum-vec");
+    }
+
+    @Test
+    void search_supersededRevisionIsExcluded() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-old", "sum-new"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(summaryRepository.findById("sum-old")).thenReturn(Optional.of(row("sum-old", "sum-new")));
+        when(summaryRepository.findById("sum-new")).thenReturn(Optional.of(row("sum-new", null)));
+
+        assertThat(service.search("q", 10))
+                .extracting(SearchService.SearchHit::entityId).containsExactly("sum-new");
+    }
+
+    @Test
+    void search_respectsLimit() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("a", "b", "c"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(summaryRepository.findById(anyString()))
+                .thenAnswer(inv -> Optional.of(row(inv.getArgument(0), null)));
+
+        assertThat(service.search("q", 2)).hasSize(2);
+    }
+
+    @Test
+    void search_emptyChannels_returnsEmptyList() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+
+        assertThat(service.search("q", 10)).isEmpty();
+    }
+
+    @Test
+    void search_ftsFailure_propagates() {
+        when(summaryRepository.searchIds(anyString(), anyInt()))
+                .thenThrow(new IllegalStateException("fts syntax error"));
+
+        assertThat(catchThrowable(() -> service.search("q", 10)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("fts syntax error");
+    }
+
+    @Test
+    void searchInTopic_excludesOtherTopics() {
+        when(summaryRepository.findByTopic("payments", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(row("sum-in", null)));
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-in", "sum-out"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        lenient().when(summaryRepository.findById("sum-in")).thenReturn(Optional.of(row("sum-in", null)));
+
+        List<SearchService.SearchHit> hits = service.searchInTopic("payments", "q", 10);
+
+        assertThat(hits).extracting(SearchService.SearchHit::entityId).containsExactly("sum-in");
+        verify(summaryRepository, never()).findById("sum-out");
+    }
+
+    @Test
+    void searchInTopic_noTopicRows_returnsEmpty() {
+        when(summaryRepository.findByTopic("empty", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-1"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+
+        assertThat(service.searchInTopic("empty", "q", 10)).isEmpty();
+    }
+
+    @Test
+    void search_hitCarriesSummaryMetadataAndMarker() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-1"));
+        when(vectorSearchService.nearestSummaries(eq("q"), anyInt())).thenReturn(List.of());
+        when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
+
+        SearchService.SearchHit hit = service.search("q", 10).get(0);
+
+        assertThat(hit.kind()).isEqualTo("summary");
+        assertThat(hit.created()).isEqualTo(NOW);
+        assertThat(hit.marker()).isEqualTo("📝");
+        assertThat(hit.snippet()).isNotBlank();
+        assertThat(hit.title()).isNotBlank();
+    }
+
+    private static SummaryRow row(String summaryId, String supersededBy) {
+        return new SummaryRow(summaryId, "s-1", null, "L1", "saved", 1,
+                "hash-" + summaryId, NOW, "qwen2.5:7b-instruct",
+                "Очень длинное содержимое саммари " + summaryId,
+                null, null, supersededBy, null, null, null);
+    }
+}

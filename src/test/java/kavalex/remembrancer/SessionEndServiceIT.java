@@ -293,7 +293,7 @@ class SessionEndServiceIT {
                 processingRepository, new kavalex.remembrancer.services.ConcurrencyGuard(),
                 new org.springframework.transaction.support.TransactionTemplate(
                         new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource)),
-                new kavalex.remembrancer.properties.RemembrancerProperties(),
+                kavalex.remembrancer.properties.TestProperties.defaults(),
                 mock(SummarizationService.class),
                 mock(SummaryService.class),
                 providerWithNoControl(),

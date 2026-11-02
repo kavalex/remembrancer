@@ -95,8 +95,23 @@
 - **При обновлении Spring AI:** обязательная проверка миграций `chat_memory` до мёржа.
 
 ### D-VEC-EMBEDDINGS-ONE-TABLE. Одна таблица vec_embeddings
-- `vec0` с metadata columns `+scope`, `+entity_id`, `+model`, `+updated_at`.
+- Единая виртуальная таблица `vec0` для всех эмбеддингов: `scope`, `entity_id`, `model`, `updated_at`.
 - `scope`: `summary` | `knowledge` | `artifact`.
+- Раскладка колонок — см. D-VEC-SCOPE-METADATA.
+
+### D-VEC-SCOPE-METADATA. scope/entity_id — metadata columns, model/updated_at — auxiliary
+- **Причина:** в `vec0` auxiliary-колонки (`+`) **недопустимы в `WHERE`** KNN-запроса, поэтому фильтрация по `scope` внутри `MATCH ... AND k = ?` с прежней схемой падала.
+- **Правило:** `scope TEXT` и `entity_id TEXT` объявляются как metadata columns без `+`; `+model TEXT` и `+updated_at TEXT` остаются auxiliary (по ним не фильтруем).
+- **Ограничения metadata columns:** не более 16, без `NOT NULL`/`UNIQUE`. Логический ключ по-прежнему обеспечивается `DELETE`+`INSERT` (D-VEC-UNIQUE-LOGICAL-KEY).
+- **Миграция:** `V2__vec_embeddings_scope_metadata.sql` — `CREATE ... _new` → `INSERT ... SELECT` → `DROP` → `CREATE` → копирование обратно (нет `ALTER`, D-VEC0-ALTER-DESTRUCTIVE). Векторы копируются, не пересчитываются.
+- **Проверка:** `Vec0QuerySyntaxIT` (фильтр по `scope` в KNN, `k`, запрет auxiliary в `WHERE`, отсутствие `UNIQUE`).
+
+### D-READ-POOL-JDBCTEMPLATE. Два JdbcTemplate: writer и read
+- **Причина:** read-pool (`maximumPoolSize=4..8`) существовал, но все репозитории инжектили unqualified `JdbcTemplate` (`@Primary` = writer, `maximumPoolSize=1`), поэтому конкурентные чтения сериализовались с записями (D-CONCURRENCY не выполнялся).
+- **Правило:** `storage/JdbcTemplateConfig` объявляет оба бина явно — `@Bean @Primary JdbcTemplate jdbcTemplate(@Qualifier("writerDataSource"))` и `@Bean("readJdbcTemplate") JdbcTemplate readJdbcTemplate(@Qualifier("readDataSource"))`. Оба обязательны: `@ConditionalOnMissingBean(JdbcOperations.class)` отключает авто-конфигурацию при появлении второго бина.
+- **Выбор пула:** запись и любое чтение внутри транзакции/`ConcurrencyGuard` → writer; самостоятельное (вне транзакции) чтение → `readJdbcTemplate`.
+- **Транзакции:** `JdbcTransactionManager` остаётся привязанным к `@Primary` (writer) — read-only транзакции не планируются.
+- **Проверка:** `Vec0QuerySyntaxIT.twoJdbcTemplatesBoundToDifferentPools` (имена пулов `WriterPool`/`ReadPool`).
 
 ### D-VEC-UNIQUE-LOGICAL-KEY. Логический ключ vec_embeddings
 - **Причина:** `vec0` не поддерживает `UNIQUE` и `ALTER`. Без явного правила возможны дубликаты при повторной индексации.
@@ -240,7 +255,7 @@
 - Заменён на `session-a1b2c3` / `session-d4e5f6`.
 
 ### D-C3. Термины в GLOSSARY
-- Включены: `System One`, `Noul`, `Choice`, `Score`, `Whisper`, `Voices`, `STT`, `TTS`, `Push-to-talk`, `Result-marker`, `ImageMessage`, `SSRF`, `Promotion артефакта`, `Web Search`, `URL Fetch`, `Ralph loop`, `opencode`, `pi`, `Greeting-router`, `Reminder`.
+- Включены: `System One`, `Guardrails (input guardrails)`, `ConfidenceService`, `JudgeService`, `Whisper`, `Voices`, `STT`, `TTS`, `Push-to-talk`, `Result-marker`, `ImageMessage`, `SSRF`, `Promotion артефакта`, `Web Search`, `URL Fetch`, `Ralph loop`, `opencode`, `pi`, `Greeting-router`, `Reminder`.
 - Не включать: `Jev`, `Laya`, `GraalJS`, `Mermaid`, `Batik`, `pandoc`.
 - **Дополнение:** термины `FileAccessValidator`, `INVARIANTS`, `l3_history`, `revision` включены в GLOSSARY (см. текущую версию).
 
@@ -321,7 +336,7 @@
 - WARN — только для ресурсов (RAM, диск).
 
 ### D-NO-FALLBACK-REFLECTION. Рефлексия падает явно
-- NLI, LLM или GLiNER2.5-Decide недоступны → вся рефлексия падает.
+- NLI или LLM недоступны → вся рефлексия падает.
 - Бриф содержит `failed_reason`. Пользователь исправляет и запускает `/reflect` вручную.
 
 ### D-NLI-NOT-CRITICAL. NLI — условная проверка
@@ -333,7 +348,7 @@
 - **Правило:**
   - Если `remembrancer.reflection.enabled=true` (default) — NLI критична в pre-flight, проверяется обязательно.
   - Если `remembrancer.reflection.enabled=false` — NLI не проверяется.
-- **Критичные проверки pre-flight:** LLM, модели, workspace, SQLite, `sqlite-vec`, GLiNER2.5-Decide, **NLI (при reflection.enabled=true)**.
+- **Критичные проверки pre-flight:** LLM, модели, workspace, SQLite, `sqlite-vec`, **NLI (при reflection.enabled=true)**.
 - **Заменяет:** D-NLI-NOT-CRITICAL.
 
 ### D-NO-TMP. Убрать .jsonl.tmp
@@ -365,35 +380,27 @@
 - Class/component — с пометкой о возможных артефактах.
 - **Spike:** проверить факт встроенности ELK в выбранной версии до Phase 17.
 
-### D-LAYA-REPLACED. Laya/Jev → GLiNER2.5-Decide + Spring AI + LLM + правила
-- Удалены: `laya-java`, Jev, TAMEV, IntentGuard.
-- 10 точек: GLiNER2.5-Decide (3), Spring AI advisors (2), основная LLM (3), правила (2).
+### D-GLINER-RETIRED. GLiNER2.5-Decide удалён из проекта
+- **Отменяет:** `D-LAYA-REPLACED`, `D-GLINER-ONNX-SETUP`, `D-GLINER-FP16-EXTERNAL-DATA`, `D-GLINER-PROMPT-CONTRACT`, `D-GLINER-PARALLEL-GUARDRAILS` (все перечисленные решения утратили силу).
+- **Причина.** Локальная классификационная ONNX-модель стоила 872 МБ артефакта (граф + внешние веса), ~2.7 ГБ RSS, требовала `onnxruntime` и DJL-токенизатор, обучалась на английском операционном тексте — при русскоязычном продукте (`remembrancer.locale=ru`), имела лимит 512 токенов с усечением с конца (молчаливая деградация) и обслуживала всего 3 из 10 decision-точек. Цена не оправдана.
+- **Замена по точкам** (см. `D-DECISION-SCOPE`): greeting-router → эмбеддинги (Phase 4, `nomic-embed-text` уже в стеке, `topics.embedding` уже спроектирован); input guardrails → детерминированные правила + LLM-судья (`D-GUARDRAILS-IN-CHAIN`); confidence gating → LLM-судья.
+- **Удалено:** пакет `decision/`, `config/Decision*`, `DecisionService`, `GuardrailService`, ресурсы `models/decision/`, Gradle-задача `downloadDecisionModel`, зависимость `ai.djl.huggingface:tokenizers`. `onnxruntime` **оставлен** — нужен NLI (Phase 7).
+- **Инварианты I-44/I-45/I-46** (контракт промпта и логитов GLiNER) отменены.
 
-### D-GLINER-ONNX-SETUP. GLiNER2.5-Decide setup
-- ONNX Runtime Java API; ONNX-модель `onnx-community/GLiNER2.5-Decide-ONNX` (fp16-граф + внешние веса, см. `D-GLINER-FP16-EXTERNAL-DATA`).
-- Tokenizer: DeBERTa-v3, реализация `ai.djl.huggingface:tokenizers` `0.38.0` (D-SPIKE-EXTERNAL-DEPS).
-- `DecisionService`: `choose`, `score`, `noul`. Загрузка при старте (~1.5 ГБ RAM).
-- Latency ~385 мс на CPU (p50, 64 токена; spike `00-08`).
-- **Spike (Phase 0/3):** подтвердить наличие модели, лицензию Apache-2.0, работоспособность DeBERTa-v3 tokenizer на Java, реальную latency.
-
-### D-GLINER-FP16-EXTERNAL-DATA. fp16-модель как граф + внешние веса
-- Используется **fp16**-вариант: граф `model_fp16.onnx` (288 706 Б, sha256 `5daddfd5d3af5d5c29c8380f1f14522167f45e5a49cd001d0221259e1addf871`) и внешние веса `model_fp16.onnx_data` (872 044 544 Б, sha256 `5a3250320f27f77a07f341432b91db5b185fe2305ed3727bb6d6306904c3f07b`).
-- Оба файла **обязательны**, лежат рядом в `<workspace>/models/decision/` и **не переименовываются**: граф ссылается на веса по имени `model_fp16.onnx_data`.
-- fp32 `model.onnx` (1.62 GB inline weights) не используется.
-- Скачивание и проверка целостности — Gradle-задачей `downloadDecisionModel` (sha256, пропуск при совпадении хеша); `.gitignore` покрывает `*.onnx`, `*.onnx_data`, каталог модели.
-
-### D-GLINER-PROMPT-CONTRACT. Контракт промпта и нормализации вероятностей
-- Формат промпта — по эталону `conversion/reference.json`: `([P] <task> ([L] label1[L] label2 ) )`, блоки разделяются `[SEP_STRUCT]`, перед текстом — `[SEP_TEXT]`.
-- Текст **нормализуется**: нижний регистр, разбиение на слова/пунктуацию (GLiNER `WhitespaceTokenSplitter`), завершающая `.` при отсутствии `.`/`!`/`?`.
-- Входы модели: `input_ids`, `attention_mask`, `marker_positions` (INT64); выход — `logits` (`[batch, markers]`). `[CLS]`/`[SEP]` от токенизатора **срезаются** до инференса.
-- `marker_positions` — **точные индексы токенов `[L]`** в срезанной последовательности, без числового смещения; порядок = порядок меток вопроса.
-- Вероятности — **softmax внутри одного вопроса** (сумма = 1), межвопросной нормировки нет.
-
-### D-GLINER-PARALLEL-GUARDRAILS. Guardrails параллельно генерации
-- Input guardrails — параллельно с генерацией ответа LLM. `deny` прерывает генерацию.
+### D-GUARDRAILS-IN-CHAIN. Input guardrails — Spring AI advisors внутри цепочки
+- Два советника `ChatClient`: `RulesGuardAdvisor` (порядок `HIGHEST_PRECEDENCE + 100`; пустой ввод, `remembrancer.guardrails.max-length`, `remembrancer.guardrails.denylist`) и `LlmJudgeGuardAdvisor` (`HIGHEST_PRECEDENCE + 150`; LLM-судья `judgeChatClient`, отключается `remembrancer.judge.input-guard-enabled=false`).
+- Оба **снаружи** `MessageChatMemoryAdvisor` (`HIGHEST_PRECEDENCE + 200`): отклонённая реплика не попадает в историю диалога и не уходит в модель.
+- Реализованы **напрямую** как `CallAdvisor` + `StreamAdvisor`, а не через `BaseAdvisor`: `BaseAdvisor` не умеет прерывать цепочку, а исключение в стриме оборачивает в `IllegalStateException`.
+- Отказ — `GuardrailDeniedException` (enum `Reason`: `RULE`, `JUDGE`) **без вызова** `chain.nextCall()`/`chain.nextStream()`. Синтетический ответ (как в `SafeGuardAdvisor`) не используется: он был бы сохранён как реплика ассистента.
+- `ChatStreamCoordinator.onStreamError` распознаёт `GuardrailDeniedException`, показывает `guard.deny` и **не** персистит ответ.
+- **Почему не параллельно с генерацией:** параллелизм существовал только чтобы скрыть 385 мс инференса GLiNER; с правилами и судьёй он давал бы гонки и сжигал бы токены на заведомо отклонённых запросах.
+- **Confidence gating** — пост-обработка (`ConfidenceService.isLowConfidence(вопрос, ответ)` на `chatExecutor` против `remembrancer.confidence.threshold`): при низкой оценке показывается `confidence.low`, ответ **сохраняется**; сбой судьи логируется, ответ не теряется.
+- Судья — отдельный бин `judgeChatClient` (`qwen2.5:7b-instruct`, температура 0.0), без advisors и без памяти, чтобы вызов судьи не проходил через собственные guardrails.
 
 ### D-DECISION-SCOPE. Распределение decision-точек
-- **GLiNER2.5-Decide:** greeting-router, input guardrails, confidence gating.
+- **Spring AI advisors + правила:** input guardrails (`D-GUARDRAILS-IN-CHAIN`).
+- **LLM-судья:** confidence gating (`D-GUARDRAILS-IN-CHAIN`).
+- **Эмбеддинги (Phase 4):** greeting-router.
 - **Spring AI встроенные:** gate tool calls, tool selection.
 - **Основная LLM:** judge, RAG post-processor, model router.
 - **Правила:** queue prioritization, reflection check.
@@ -417,7 +424,7 @@
 - Достаточно OpenJDK 25.
 
 ### D-MERMAID-REPLACED-ADDENDUM. Стек после замен
-- **Добавлено:** PlantUML, JFreeChart (+ JFreeSVG для SVG), GLiNER2.5-Decide (ONNX).
+- **Добавлено:** PlantUML, JFreeChart (+ JFreeSVG для SVG).
 - **Удалено:** GraalJS, `mermaid.min.js`, Batik, DOM-полифил, `laya-java`, Jev API, TAMEV, IntentGuard.
 - **В Spring AI:** `ToolSearchToolCallingAdvisor`, `ToolCallingAdvisor`, `ToolExecutionEligibilityChecker`, `MediaFetcher`.
 
@@ -453,7 +460,7 @@
 ### D-PHASE-RESTRUCTURE. Реструктуризация фаз
 - Phase 10 разделена на: L2, Web Search + URL Fetch, Миграции, jpackage, UI-полировка.
 - Крупные шаги разбиты (03-02, 05-04, 05-07, 07-03, 07-06, 07-08, 10-03, 10-04, 14-01, 16-01).
-- GLiNER guardrails перенесены в Phase 3 (из Phase 15).
+- Input guardrails перенесены в Phase 3 (из Phase 15).
 - Порядок 04-04 и 04-06 изменён (vector index → search).
 - Удалены: `02-01-frontmatter.md`, `01-06-retrieval-tools.md`.
 - Итог: Phase 0–20, 108 шагов.
@@ -469,7 +476,7 @@
 ### D-SPIKE-EXTERNAL-DEPS. Spike внешних зависимостей в Phase 0
 - **Причина:** несколько критичных для архитектуры зависимостей имеют неподтверждённую работоспособность в заявленном стеке. Ошибка обнаружения в поздних фазах дорого стоит.
 - **Правило:** до начала Phase 1 выполнить короткие spike-проверки:
-  - GLiNER2.5-Decide: ONNX-модель, **tokenizer (DJL vs собственная реализация)**, latency на CPU, RAM.
+  - NLI (ONNX): **tokenizer (собственная реализация BertWordPiece)**, latency на CPU, RAM.
   - `sqlite-vec` в jpackage-сборке.
   - NLI ONNX: конвертация, tokenizer.
   - PlantUML ELK — факт встроенности.

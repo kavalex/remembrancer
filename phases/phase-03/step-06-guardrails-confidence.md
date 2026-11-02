@@ -1,5 +1,10 @@
 # Шаг 03-06: Input guardrails (`Noul`) параллельно генерации + confidence gating (`Score`)
 
+> **Переписан (D-GLINER-RETIRED).** Input guardrails переведены на правила + LLM-судью внутри цепочки `ChatClient` (D-GUARDRAILS-IN-CHAIN), confidence gating — на LLM-судью. Параллельный запуск отменён (D-GLINER-PARALLEL-GUARDRAILS).
+>
+> Актуальная замена: [`phases/phase-03-refocus/`](../phase-03-refocus/README.md).
+> Текст ниже сохранён как исторический и не является действующим заданием.
+
 ## Мета
 
 | Поле | Значение |

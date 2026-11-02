@@ -494,15 +494,17 @@ Spring AI `JdbcChatMemoryRepository`. Схема создаётся Flyway (`ini
 
 ### 3.18 vec_embeddings
 
-Единая виртуальная таблица (`vec0` из `sqlite-vec`) с metadata columns (D-VEC-EMBEDDINGS-ONE-TABLE). Metadata columns объявляются с префиксом `+`.
+Единая виртуальная таблица (`vec0` из `sqlite-vec`) с metadata columns (D-VEC-EMBEDDINGS-ONE-TABLE, D-VEC-SCOPE-METADATA).
+
+**Терминология `vec0`.** Колонки без префикса — *metadata columns*: по ним можно фильтровать **внутри** KNN-запроса (`=`/`!=`/`<`/`<=`/`>`/`>=`); ограничения — не более 16, без `NOT NULL` и `UNIQUE`. Колонки с префиксом `+` — *auxiliary columns*: только хранение, **в `WHERE` KNN-запроса недопустимы**. Поэтому `scope`/`entity_id` — metadata, а `model`/`updated_at` — auxiliary.
 
 ```sql
 CREATE VIRTUAL TABLE vec_embeddings USING vec0(
   vector float[768] distance_metric=cosine,
-  +scope TEXT NOT NULL,
-  +entity_id TEXT NOT NULL,
-  +model TEXT NOT NULL,
-  +updated_at TEXT NOT NULL
+  scope TEXT,
+  entity_id TEXT,
+  +model TEXT,
+  +updated_at TEXT
 );
 ```
 
@@ -510,6 +512,19 @@ CREATE VIRTUAL TABLE vec_embeddings USING vec0(
 - `entity_id`: `summary_id` / `knowledge_id` / `artifact_id`.
 - Модель: `nomic-embed-text` (**всегда локальная**, D-EMBEDDINGS-LOCAL-ONLY).
 - Размерность: **768** (I-14).
+
+**KNN-запрос** (`k` — рядом с `MATCH`, metadata — обычным предикатом):
+
+```sql
+SELECT entity_id, distance
+FROM vec_embeddings
+WHERE vector MATCH ? AND k = ? AND scope = ?
+ORDER BY distance;
+```
+
+`vec_distance_cosine` возвращает **расстояние** `1 - cosine_similarity`, поэтому `score = 1 - distance` (приложение, `VectorSearchService`).
+
+**Схема менялась** (Phase 4, `V2__vec_embeddings_scope_metadata.sql`): ранее `scope`/`entity_id` были auxiliary (`+`) и не могли фильтроваться в KNN. `vec0` не поддерживает `ALTER` (D-VEC0-ALTER-DESTRUCTIVE), поэтому миграция пересоздаёт таблицу с копированием векторов — без re-embed, окно нарушения I-16 отсутствует.
 
 **Логический ключ** (D-VEC-UNIQUE-LOGICAL-KEY, I-13): `(scope, entity_id)` — уникален. `vec0` не поддерживает `UNIQUE`. Правило обеспечивается `EmbeddingRepository.upsert()`:
 ```sql
@@ -571,10 +586,10 @@ session-a1b2c3.zip
 
 При первом запуске создаются дефолтные промпты. Правятся пользователем без пересборки приложения (D-A3).
 
-**Список LLM-задач:** `dialog`, `summarize`, `reflection-l1`, `reflection-l2`, `l3-generation`, `user-reflection`, `soul-reflection`, `artifact-save`, `diagram`, `chart`.
+**Список LLM-задач:** `dialog`, `summarize`, `guard`, `confidence`, `reflection-l1`, `reflection-l2`, `l3-generation`, `user-reflection`, `soul-reflection`, `artifact-save`, `diagram`, `chart`.
 
 **Не являются LLM-задачами** (промпты не создаются):
-- `greeting-router` — GLiNER2.5-Decide `Choice`.
+- `greeting-router` — без LLM: список активных тем (Phase 4 добавит авто-выбор по эмбеддингам).
 - `knowledge-check` — детерминированная проверка без LLM.
 
 ---
@@ -629,7 +644,9 @@ session-a1b2c3.zip
 | `remembrancer.session` | Таймаут сессии |
 | `remembrancer.reflection` | Расписание, ограничения, knowledge-check, `enabled` (влияет на критичность NLI, D-NLI-CRITICAL-IF-REFLECTION) |
 | `remembrancer.knowledge` | Review intervals, self-check |
-| `remembrancer.decision` | GLiNER2.5-Decide, пороги greeting-router |
+| `remembrancer.guardrails` | `max-length`, `denylist` входного фильтра |
+| `remembrancer.judge` | Модель/температура LLM-судьи, `input-guard-enabled` |
+| `remembrancer.confidence` | Порог пометки низкой уверенности |
 | `remembrancer.calendar` | Напоминания, окно догоняющих |
 | `remembrancer.pending` | Backoff, max attempts |
 | `remembrancer.preflight` | Проверки при старте |

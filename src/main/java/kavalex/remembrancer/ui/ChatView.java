@@ -79,13 +79,6 @@ public class ChatView {
         return root;
     }
 
-    public void requestTopicHeaderRefresh() {
-        ensureBuilt();
-        if (topicClearRequest != null) {
-            // placeholder hook not used
-        }
-    }
-
     /**
      * Читает и очищает поле ввода. Пустой/пробельный ввод не изменяет историю —
      * вызывающий код должен проверить результат.
@@ -103,14 +96,6 @@ public class ChatView {
     public void appendUser(String text) {
         ensureBuilt();
         historyArea.appendText(i18n.get("chat.user.prefix") + " " + text + "\n");
-    }
-
-    /**
-     * Used by Phase 2 — on-demand summarization.
-     */
-    public void appendAssistant(String text) {
-        ensureBuilt();
-        historyArea.appendText(i18n.get("chat.assistant.prefix") + " " + text + "\n");
     }
 
     /**

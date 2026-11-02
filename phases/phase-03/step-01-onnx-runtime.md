@@ -1,5 +1,10 @@
 # Шаг 03-01: ONNX Runtime Java API — загрузка GLiNER2.5-Decide-ONNX
 
+> **Отменён (D-GLINER-RETIRED).** Шаг описан для загрузки GLiNER2.5-Decide через ONNX Runtime. Модель удалена из проекта (D-GLINER-RETIRED); `onnxruntime` остаётся только для NLI (Phase 7).
+>
+> Актуальная замена: [`phases/phase-03-refocus/`](../phase-03-refocus/README.md).
+> Текст ниже сохранён как исторический и не является действующим заданием.
+
 ## Мета
 
 | Поле | Значение |

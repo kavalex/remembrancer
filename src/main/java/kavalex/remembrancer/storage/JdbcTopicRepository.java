@@ -1,6 +1,7 @@
 package kavalex.remembrancer.storage;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -11,8 +12,12 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * JDBC-реализация {@link TopicRepository} поверх {@link JdbcTemplate}
- * (единственный писатель — {@code @Primary} writer-pool).
+ * JDBC-реализация {@link TopicRepository} (шаг 04-00).
+ *
+ * <p>Запись — через {@code @Primary} writer-{@link JdbcTemplate}. Чтения
+ * ({@code findActive}, {@code findById}, {@code findEmbedding}) — через read-шаблон;
+ * {@code countAll} остаётся на writer, потому что вызывается внутри транзакции
+ * {@code TopicSeedService} (D-READ-POOL-JDBCTEMPLATE).
  *
  * <p>Колонка {@code embedding} (BLOB) не входит в {@link #COLUMNS}: это кэш, а не доменное
  * поле темы, поэтому читается и пишется отдельными запросами.
@@ -24,10 +29,12 @@ public class JdbcTopicRepository implements TopicRepository {
     private static final String COLUMNS = "topic_id, display_name, description, created, status";
 
     private final JdbcTemplate jdbcTemplate;
+    @Qualifier("readJdbcTemplate")
+    private final JdbcTemplate readJdbcTemplate;
 
     @Override
     public List<TopicRow> findActive() {
-        return jdbcTemplate.query(
+        return readJdbcTemplate.query(
                 "SELECT " + COLUMNS + " FROM topics WHERE status = ? ORDER BY display_name",
                 TOPIC_ROW_MAPPER,
                 TopicRow.STATUS_ACTIVE);
@@ -35,7 +42,7 @@ public class JdbcTopicRepository implements TopicRepository {
 
     @Override
     public Optional<TopicRow> findById(String topicId) {
-        List<TopicRow> rows = jdbcTemplate.query(
+        List<TopicRow> rows = readJdbcTemplate.query(
                 "SELECT " + COLUMNS + " FROM topics WHERE topic_id = ?",
                 TOPIC_ROW_MAPPER,
                 topicId);
@@ -79,7 +86,7 @@ public class JdbcTopicRepository implements TopicRepository {
 
     @Override
     public Optional<byte[]> findEmbedding(String topicId) {
-        List<byte[]> rows = jdbcTemplate.query(
+        List<byte[]> rows = readJdbcTemplate.query(
                 "SELECT embedding FROM topics WHERE topic_id = ?",
                 (rs, rowNum) -> rs.getBytes("embedding"),
                 topicId);

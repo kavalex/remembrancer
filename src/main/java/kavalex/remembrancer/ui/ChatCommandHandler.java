@@ -2,6 +2,9 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.ReindexService;
+import kavalex.remembrancer.services.SearchService;
+import kavalex.remembrancer.services.SearchService.SearchHit;
 import kavalex.remembrancer.services.SessionService;
 import kavalex.remembrancer.services.TopicUiService;
 import lombok.RequiredArgsConstructor;
@@ -13,9 +16,10 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 /**
- * Разбор и исполнение команд чата (шаг 03-08, выделено из {@code ChatController}, FX-10):
- * {@code /end}, {@code /topic <id>}, {@code /topic}, {@code /topics}, {@code /new},
- * а также реакция на неизвестную команду.
+ * Разбор и исполнение команд чата (шаг 03-08, выделено из {@code ChatController}, FX-10;
+ * {@code /search} — шаг 04-05; {@code /reindex} — шаг 04-06): {@code /end},
+ * {@code /topic <id>}, {@code /topic}, {@code /topics}, {@code /new},
+ * {@code /search <query>}, {@code /reindex}, а также реакция на неизвестную команду.
  *
  * <p>Команды <b>не</b> персистятся (I-22): ни реплика пользователя, ни ответ ассистента
  * для строки-команды не записываются. Неизвестная команда — ошибка ввода пользователя,
@@ -35,8 +39,16 @@ public class ChatCommandHandler {
     private static final String TOPIC_COMMAND = "/topic";
     private static final String TOPICS_COMMAND = "/topics";
     private static final String NEW_COMMAND = "/new";
+    private static final String SEARCH_COMMAND = "/search";
+    private static final String REINDEX_COMMAND = "/reindex";
+
+    /** Сколько результатов выводит команда {@code /search}. */
+    private static final int SEARCH_LIMIT = 10;
+
 
     private final SessionService sessionService;
+    private final SearchService searchService;
+    private final ReindexService reindexService;
     private final TopicUiService topicUiService;
     private final SessionLifecycleCoordinator sessionLifecycle;
     private final TopicPresenter topicPresenter;
@@ -72,6 +84,14 @@ public class ChatCommandHandler {
         }
         if (TOPICS_COMMAND.equals(cmd)) {
             handleTopicsCommand();
+            return true;
+        }
+        if (SEARCH_COMMAND.equals(cmd)) {
+            handleSearchCommand(trimmed.substring(SEARCH_COMMAND.length()).trim());
+            return true;
+        }
+        if (REINDEX_COMMAND.equals(cmd)) {
+            handleReindexCommand();
             return true;
         }
         if (NEW_COMMAND.equals(cmd)) {
@@ -133,6 +153,60 @@ public class ChatCommandHandler {
                     return;
                 }
                 chatView.showInfo(String.join("\n", names));
+            });
+        });
+    }
+
+    private void handleReindexCommand() {
+        chatView.setBusy(true);
+        executor.execute(() -> {
+            ReindexService.ReindexReport report;
+            try {
+                report = reindexService.reindex();
+            } catch (RuntimeException e) {
+                log.error("Переиндексация не удалась", e);
+                Platform.runLater(() -> {
+                    chatView.setBusy(false);
+                    chatView.showError(i18n.get("reindex.error", e.getMessage()));
+                });
+                return;
+            }
+            Platform.runLater(() -> {
+                chatView.setBusy(false);
+                chatView.showInfo(i18n.get("reindex.done",
+                        report.ftsRebuilt(), report.embeddingsBackfilled()));
+            });
+        });
+    }
+
+    private void handleSearchCommand(String query) {
+        if (query.isEmpty()) {
+            chatView.showError(i18n.get("search.empty"));
+            return;
+        }
+        executor.execute(() -> {
+            List<SearchHit> hits;
+            try {
+                hits = searchService.search(query, SEARCH_LIMIT);
+            } catch (RuntimeException e) {
+                log.error("Поиск не удался: «{}»", query, e);
+                Platform.runLater(() -> chatView.showError(i18n.get("search.error", e.getMessage())));
+                return;
+            }
+            Platform.runLater(() -> {
+                if (hits.isEmpty()) {
+                    chatView.showInfo(i18n.get("search.nothing"));
+                    return;
+                }
+                StringBuilder sb = new StringBuilder(i18n.get("search.title"))
+                        .append('\n');
+                for (SearchHit hit : hits) {
+                    sb.append(hit.marker()).append(' ')
+                            .append(UiFormats.formatDateTime(hit.created()))
+                            .append(" — ").append(hit.snippet())
+                            .append('\n');
+                }
+                chatView.showInfo(sb.toString().strip());
             });
         });
     }

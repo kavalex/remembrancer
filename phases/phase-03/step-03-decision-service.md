@@ -1,5 +1,10 @@
 # Шаг 03-03: DecisionService — типизированные методы `choose`, `score`, `noul`
 
+> **Отменён (D-GLINER-RETIRED).** Шаг описан для `DecisionService` (`choose`/`score`/`noul`) поверх GLiNER2.5-Decide. Сервис и весь пакет `decision/` удалены (D-GLINER-RETIRED).
+>
+> Актуальная замена: [`phases/phase-03-refocus/`](../phase-03-refocus/README.md).
+> Текст ниже сохранён как исторический и не является действующим заданием.
+
 ## Мета
 
 | Поле | Значение |

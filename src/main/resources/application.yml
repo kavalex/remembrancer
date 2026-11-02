@@ -51,8 +51,9 @@ remembrancer:
     schedule: "0 0 2 * * *"
   knowledge:
     default-review-interval: 3m
-  # Пороги greeting-router заданы один раз в RemembrancerProperties.Decision.GreetingRouter
-  # (0.7 / 0.4), в yml не дублируются (ENGINEERING §3.3, §8; FX-05).
+  # Пороги и дефолты guardrails/judge/confidence заданы один раз в RemembrancerProperties
+  # (remembrancer.guardrails.*, remembrancer.judge.*, remembrancer.confidence.*),
+  # в yml не дублируются (ENGINEERING §3.3, §8).
   # Список тем по умолчанию (FR-G-06) — единственный источник значений.
   # Применяется один раз, при первом запуске в пустую таблицу topics;
   # темы, созданные пользователем, не затрагиваются (шаг 03-04).

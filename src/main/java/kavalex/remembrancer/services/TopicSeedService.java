@@ -37,7 +37,7 @@ public class TopicSeedService {
      * @return число вставленных тем ({@code 0}, если seeding не потребовался)
      */
     public int seedDefaultsIfEmpty() {
-        List<RemembrancerProperties.Topics.DefaultTopic> defaults = properties.getTopics().getDefaults();
+        List<RemembrancerProperties.Topics.DefaultTopic> defaults = properties.topics().defaults();
         if (defaults.isEmpty()) {
             log.warn("Список дефолтных тем пуст — таблица topics останется пустой");
             return 0;
@@ -49,7 +49,7 @@ public class TopicSeedService {
             }
             for (RemembrancerProperties.Topics.DefaultTopic topic : defaults) {
                 topicRepository.insert(TopicRow.active(
-                        topic.getTopicId(), topic.getDisplayName(), topic.getDescription()));
+                        topic.topicId(), topic.displayName(), topic.description()));
             }
             return defaults.size();
         }));

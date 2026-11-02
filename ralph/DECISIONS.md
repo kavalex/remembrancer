@@ -797,3 +797,304 @@ fail-fast. Отклонены.
 вынесены за рамки fixup. Отклонены/отложены.
 **Проверка:** `./gradlew build` — SUCCESS; **219 тестов**, 0 провалов (9 пропущены: IT на
 реальной `model.onnx`). ArchUnit: `ui↛decision` и `core↛storage` — пусто. `ChatController` — 154 строки.
+
+## refocus/03 — удаление GLiNER2.5-Decide: guardrails на правилах + LLM-судье, confidence на судье
+
+**Дата:** 2026-10-30
+**Тип:** architectural
+**Причина:** аудит фазы 03 (запись `fixup/03`) доказал, что GLiNER2.5-Decide не окупается:
+1099 строк основного кода + 224 строки конфигурации + 1259 строк тестов, 872 МБ весов
+(`model_fp16.onnx_data`) и ~2.7 ГБ RSS, английские обучающие данные при `locale=ru`
+по умолчанию, жёсткий лимит 512 токенов с обрезкой **конца** состояния (тихая деградация:
+маркеры целы, классифицируемый текст урезан, проверка `markers == labels` этого не ловит).
+Модель закрывала 3 из 10 точек `D-DECISION-SCOPE`, причём только greeting-router
+действительно нуждается в классификаторе — и его дешевле и точнее решить эмбеддингами
+(`nomic-embed-text` уже в стеке, `topics.embedding` спроектирован).
+
+**Что изменено (код):**
+1. **Удалено полностью:** пакет `decision/` (9 классов), `config/DecisionModelConfig`,
+   `DecisionModelInitializer`, `DecisionTokenizerConfig`, `DecisionTokenizerInitializer`,
+   `services/GuardrailService`, 8 тестов `decision/*`, `GuardrailServiceTest`,
+   `resources/models/decision/README.md`, `test/resources/decision/`.
+   Зависимости `ai.djl.huggingface:tokenizers`, задача `downloadDecisionModel`,
+   свойства `remembrancer.test.decision-*`. `onnxruntime` сохранён — он нужен NLI (Phase 7).
+2. **Input guardrails — Spring AI advisors внутри цепочки** (`D-GUARDRAILS-IN-CHAIN`):
+   `llm/RulesGuardAdvisor` (`HIGHEST_PRECEDENCE + 100`; пусто / `max-length` / `denylist`) и
+   `llm/LlmJudgeGuardAdvisor` (`+150`; LLM-судья). Оба снаружи `MessageChatMemoryAdvisor`
+   (`+200`). Реализованы `CallAdvisor`/`StreamAdvisor` **напрямую** — `BaseAdvisor` не умеет
+   прерывать цепочку и оборачивает ошибки стрима в `IllegalStateException`. Отказ —
+   `GuardrailDeniedException(Reason.RULE|JUDGE)` без `chain.next*()`; синтетический ответ
+   (как в `SafeGuardAdvisor`) отклонён: он сохранился бы как реплика ассистента.
+3. **Confidence gating — пост-обработка LLM-судьёй:** `services/ConfidenceService`
+   (`isLowConfidence(вопрос, ответ)`) + `llm/JudgeService` (единая точка вызова судьи,
+   `JudgeVerdict`/`ConfidenceVerdict`). Порог — `remembrancer.confidence.threshold`.
+4. **Устранён дефект P0** из аудита: три последовательные задачи на однопоточном
+   `chatExecutor` (route → guardrail → stream) больше не нужны. `ChatController.send()`
+   отправляет две задачи (тема, стрим); guardrail работает в цепочке `ChatClient`.
+   Ушли гонка с подпиской, NPE на первом сообщении и ~770 мс задержки до генерации.
+5. **`TopicRouter` упрощён:** возвращает `KeepExisting` либо `NeedsSelection(все активные темы)`;
+   `AutoAssign`, `TopicChoice.probability`, пороги 0.7/0.4 удалены. Авто-выбор вернётся
+   в Phase 4 на эмбеддингах (`phases/phase-04-embedding-router`).
+6. **`PromptLoader`** — чтение `workspace/prompts/<task>.md` с фолбэком в код (D-A3);
+   добавлены шаблоны `prompts-templates/guard.md` и `confidence.md`.
+7. **`judgeChatClient`** — третий `ChatClient`-бин (`qwen2.5:7b-instruct`, temperature 0.0),
+   без advisors и без памяти: иначе вызов судьи рекурсивно проходил бы через свои guardrails.
+8. **Мёртвый код удалён:** `ChatView.requestTopicHeaderRefresh()` (пустая заглушка),
+   `ChatView.appendAssistant(String)` (ноль вызовов, javadoc врал про «Phase 2»).
+9. **ArchUnit:** правило `ui↛decision` удалено (пакета нет), `decision` убран из списка
+   пакетов в правиле `storage`.
+
+**Что изменено (cleanup, отдельные шаги фазы):**
+`ObjectMapper` инжектится (новый `config/JacksonConfig` — у JavaFX-приложения нет
+`spring-boot-starter-web`, поэтому Boot его не регистрирует); `storage/HikariPoolFactory`
+убирает дубль настройки пулов; `RetrievalService`/`RawPersistService` — INFO→DEBUG;
+неиспользуемая зависимость `spring-ai-starter-tool-search-advisor` убрана (вернуть в Phase 19);
+`RemembrancerProperties` → `record` с `@DefaultValue` на примитивах.
+
+**Альтернативы:** оставить GLiNER только для greeting-router — 872 МБ и английская модель
+ради одной точки при наличии эмбеддингов; заменить на NLI-модель — она про entailment, а не
+про классификацию по меткам; переводить вход на английский — двойная ошибка и потеря
+дешевизны; Python-sidecar — ломает «всё в JVM» и jpackage.
+
+**Проверка:** `./gradlew build` — SUCCESS; **164 теста**, 0 провалов, 0 пропущенных.
+Новые тесты: `RulesGuardAdvisorTest` (7), `LlmJudgeGuardAdvisorTest` (7),
+`ConfidenceServiceTest` (5), `ChatStreamCoordinatorTest` (6, регрессия P0),
+переписаны `TopicRouterTest` (7) и `TopicPresenterTest` (4).
+
+## cleanup/03 — INFO→DEBUG в `SummaryService.recentSummaries` / `findDetail`
+
+**Дата:** 2026-10-30
+**Тип:** additional-file (доработка шага 03-03 cleanup вне его исходного объёма)
+
+**Причина:** обнаружено при планировании шага `04-01`. `recentSummaries` вызывается на каждое
+обновление списка саммари в UI, `findDetail` — на каждый клик по элементу. Оба — рутинное чтение,
+которое по `docs/ENGINEERING.md` §3.6 и ARCHITECTURE §24 должно писаться в `DEBUG`; правило уже
+применялось в этом же шаге к `RetrievalService` и `RawPersistService`.
+
+**Что изменено:**
+1. `services/SummaryService.recentSummaries`: `log.info` → `log.debug`.
+2. `services/SummaryService.findDetail`: `log.info` → `log.debug`.
+3. Мутации (`persistSessionSummary`) логируются на `ERROR` (сбой) — не тронуты; `log.info`
+   для `deleteSummary`/`reassignSummary` появится вместе с методами в `04-01`.
+4. `phases/phase-03-cleanup/step-03-log-levels.md` — раздел «Что уже сделано» и критерий
+   завершения дополнены этими двумя местами.
+
+**Альтернативы:** отложить до отдельного шага — пришлось бы заводить шаг ради двух строк и
+оставлять в `SummaryService` несогласованность с уже принятым правилом; понижать весь класс до
+`ERROR`-only — потеря значимых событий мутаций.
+
+**Проверка:** `./gradlew build` — SUCCESS, 164 теста, 0 провалов.
+`grep -n "log.info" src/main/java/kavalex/remembrancer/services/SummaryService.java` — пусто
+(все чтения на `DEBUG`).
+
+## 04/00 — read-pool через второй `JdbcTemplate` и metadata-колонки в `vec_embeddings`
+
+**Дата:** 2026-11-02
+**Тип:** architectural
+
+**Причина:** два блокера перед векторным поиском.
+1. `readDataSource` (4 соединения) использовался только `PoolHealthCheck` — все `Jdbc*Repository`
+   инжектили безымянный `JdbcTemplate`, то есть `@Primary` writer-pool с `maximumPoolSize=1`.
+   Поиск и список сессий вставали бы в очередь за записью (D-CONCURRENCY, NFR-PF-04).
+2. `vec_embeddings` объявляла `+scope`/`+entity_id` — это **auxiliary**-колонки, а они не могут
+   участвовать в `WHERE` KNN-запроса (проверено документацией sqlite-vec и тестом
+   `Vec0QuerySyntaxIT.auxiliaryColumnInKnnWhereFails`). Фильтр по области был невозможен.
+
+**Что изменено:**
+1. `storage/JdbcTemplateConfig` объявляет **оба** шаблона: `@Bean @Primary jdbcTemplate` на
+   `writerDataSource` и `@Bean("readJdbcTemplate")` на `readDataSource`. Оба обязательны:
+   `JdbcTemplateConfiguration` в Boot помечен `@ConditionalOnMissingBean(JdbcOperations.class)`,
+   поэтому добавление одного второго бина отключило бы авто-конфигурируемый writer-шаблон.
+2. Правило выбора пула: запись и любое чтение внутри транзакции/`ConcurrencyGuard` → writer;
+   самостоятельное чтение → `readJdbcTemplate`. `JdbcTransactionManager` остаётся на `@Primary`.
+   Переведены `JdbcSummaryRepository` (`findById`, `findRecent`, `findByTopic`, `findBySession`,
+   `countByLevels`, `findWithoutEmbedding`, `searchIds`), `JdbcTopicRepository` (`findActive`,
+   `findById`, `findEmbedding`), `JdbcMessageRepository.findBySessionId`,
+   `JdbcSessionRepository.findById`/`findRecent`/`findByTopic`/`countAll`.
+3. Миграция `V2__vec_embeddings_scope_metadata.sql`: таблица пересобрана (у `vec0` нет `ALTER`,
+   D-VEC0-ALTER-DESTRUCTIVE) — `scope TEXT, entity_id TEXT` стали **metadata**-колонками,
+   `+model`/`+updated_at` остались auxiliary. Векторы переносятся `INSERT ... SELECT`, без
+   пересчёта — окна нарушения I-16 нет.
+4. `storage/Vec0QuerySyntaxIT` (7 тестов) фиксирует поведение: фильтр по `scope` в KNN работает,
+   по `+model` — падает, `UNIQUE` не поддерживается (логический ключ обеспечивает `upsert`),
+   `DROP TABLE` убирает shadow-таблицы.
+
+**Альтернативы:** пере-выборка кандидатов без фильтра и отсев в Java — не гарантирует `limit`
+при доминировании другой области; `scope` как `partition key` — избыточно для одной области
+(саммари) и дороже при редких областях.
+
+**Проверка:** `./gradlew build` — SUCCESS; `Vec0QuerySyntaxIT` 7/7, в т.ч.
+`twoJdbcTemplatesBoundToDifferentPools` (WriterPool/ReadPool).
+
+## 04/01–04/06 — операции с саммари, индекс, RRF-поиск, переиндексация
+
+**Дата:** 2026-11-02
+**Тип:** deferred
+
+**Причина:** уточнения по ходу реализации шагов 04-01…04-06.
+
+**Что изменено:**
+1. `04-01`: удаление и перепривязка саммари выполняются одной транзакцией под
+   `ConcurrencyGuard.withWriteLock`; эмбеддинг удаляется через `EmbeddingService` (единственная
+   точка записи индекса), а не через прямой `EmbeddingRepository` в `SummaryService`.
+2. `04-02`: регенерация читает транскрипт **только** из `messages` (`MessageRepository`).
+   `SessionArchiveService` умеет только писать ZIP — метода чтения нет, `messages` не удаляются
+   (ARCHITECTURE §17). Упоминание ZIP-фолбэка из плана убрано как несуществующая возможность.
+3. `04-02`/`04-03`: `pending_operations` в коде отсутствует (таблица есть в `V1__init.sql`,
+   логики нет) — отложено до Phase 6 (FR-S-08); шаги на неё больше не ссылаются.
+4. `04-04`: эмбеддинг считается **вне** транзакции и лока, затем пишется короткой транзакцией
+   (`EmbeddingService.storeSummaryEmbedding`) — LLM-вызов не держит writer-лок.
+   `EmbeddingBackfillRunner` в `config/` — тонкий делегат без SQL и логики (ENGINEERING §1).
+5. `04-05`: `/search` покрывает только саммари; знания и артефакты — Phase 5, приоритет I-19
+   заложен в сортировку заранее. Неиспользуемая зависимость `SummaryService` из `SearchService`
+   удалена.
+6. `04-06`: сборка FTS5 вынесена в порт `SummaryRepository.rebuildSearchIndex()` — SQL остаётся
+   в `storage`, `ReindexService` его не знает.
+7. `docs/INDEX.md` — шаг `04-00` добавлен в таблицу фазы, статус фазы 4 → завершена (7/7).
+
+**Альтернативы:** держать модель внутри транзакции — writer-лок на время LLM-вызова; отдавать
+`ReindexService` сырой SQL — протечка `storage` в `services` (ENGINEERING §1).
+
+**Проверка:** `./gradlew build` — SUCCESS, **268 тестов, 0 провалов, 0 пропущенных**.
+`grep -rn "summaries_fts" src/main/java/kavalex/remembrancer/` — только `storage`
+(порт + JDBC-реализация).
+
+## fixup/04 — аудит фазы 04: порядок бэкфилла, кнопки саммари, идемпотентность `createSummary`, клик по теме
+
+**Дата:** 2026-11-02
+**Тип:** architectural
+
+**Причина:** валидация реализации фазы 04 выявила восемь недочётов. Классификация: 4 ошибки,
+1 ложное срабатывание, 3 задела. Ошибки исправлены; заделы зафиксированы как решения, а не как
+долг.
+
+**Что изменено:**
+
+1. **Порядок запуска диагностики индекса.** `EmbeddingBackfillRunner` переведён с
+   `ApplicationRunner` на `@EventListener(ApplicationReadyEvent)` — как `storage/PoolHealthCheck`.
+   Вариант `@DependsOn("startupInitializer")` отвергнут: `@DependsOn` управляет порядком **создания
+   бинов**, а `SpringApplication.callRunners` сортирует уже созданные раннеры через
+   `OrderComparator` (Boot 4.1.1: `callRunners` → `getOrderComparator` → `sorted()`), и лишь затем
+   публикуется `ApplicationReadyEvent`. Эмпирическое подтверждение дефекта — в
+   `build/test-results/test/…SummarySearchIT.xml`: ERROR раннера (`16:47:58.668`) предшествует
+   `FlywayRunner` `Schema version: 2` (`16:47:58.671`); на чистом workspace это
+   `SQLITE_ERROR: no such table: summaries`. Асинхронный вариант на `preFlightExecutor` с
+   индикатором в splash отклонён по объёму (≈70–90 строк, риск однопоточного `preFlightExecutor`)
+   и отложен в Phase 6.
+2. **Кнопки саммари в `SessionListView`.** У `summaryList` не было `selection`-listener'а, поэтому
+   `updateButtons()` не вызывался после выбора саммари и «Перегенерировать»/«Удалить» оставались
+   disabled. Добавлен listener (эталон — `ui/SummaryView`); `onRegenerate`/`onDelete` теперь
+   захватывают `SummaryRef` и `SessionRef` на FX-потоке до передачи задачи в executor и
+   перезагружают список по захваченной сессии, а не по текущей селекции. Добавлен
+   `SessionListViewTest`.
+3. **Идемпотентность `createSummary` (I-27 против WF-8 шаг 4).** I-27 требует не создавать
+   дубликатов, WF-8 шаг 4 — «Добавить → новые саммари рядом со старыми»; D-E11 говорит «саммари
+   есть → пропустить». Проверка «есть ли хоть одно саммари» отняла бы у пользователя возможность
+   получить новую версию, поэтому ключ идемпотентности — **содержимое**: `content_hash`. Добавлен
+   `SummaryRepository.findBySessionAndHash(sessionId, contentHash)` (с `superseded_by IS NULL`:
+   возвращать заменённую ревизию нельзя); `ArchiveProcessingService.createSummary` считает хеш тем
+   же `SummaryService.sha256Hex(renderMarkdown(content))`, что использует `persistSessionSummary`,
+   и при совпадении возвращает существующий id. Формулировка I-27 уточнена.
+4. **Клик по теме.** `TopicTreeView` не имел обработчика выбора, хотя `docs/ROADMAP.md` §7 и
+   критерий фазы 4 требуют «клик на теме — список саммари». `TreeView<String>` →
+   `TreeView<TopicNode>` (`record TopicNode(String topicId, String label)`; наследовать record
+   нельзя), первый узел «Все темы» с `topicId = null`, `Consumer<String> topicSelectedHandler`.
+   Связывание — в `MainWindow` (`topicTreeView.setTopicSelectedHandler(summaryView::showTopic)`),
+   чтобы `services` не узнал о `ui`. Для списка добавлен отдельный запрос
+   `findRecentByTopic` (`level='L1' AND superseded_by IS NULL`): `findByTopic` обслуживает поиск и
+   должен видеть все уровни и ревизии.
+5. **Мёртвый код.** Удалены `EmbeddingRepository.indexedEntityIds` (0 вызовов в main),
+   `ReindexService.ReindexReport.total()`, ключи i18n `summary.delete.done`/`summary.reassign.done`,
+   `SessionListService.byTopic` + `SessionRepository.findByTopic` (UI-точки входа для списка
+   сессий по теме нет; фильтрация саммари по теме реализована в п. 4). `SessionRepositoryIT`
+   переименовал проверку read-pool в `readPoolSeesRowsWrittenByWriterPool` (через `findRecent`).
+6. **Константы и форматтеры.** `EmbeddingService.SUMMARY_SCOPE` — единая константа (было три
+   литерала `"summary"` и две локальные константы в других сервисах). Новый
+   `ui/UiFormats.formatDateTime(Instant)` + статический `DateTimeFormatter` вместо пересоздания
+   форматтера при каждом вызове в трёх местах.
+
+**Отвергнутые варианты (задел, не дефект):**
+- N+1 `findById` в `SearchService.rank()` (≤100 чтений read-pool на `/search`) — укладывается в
+  NFR-PF-04 (< 150 мс на 5000 саммари); batch `findByIds` — только по результатам профилирования.
+- `SearchHit.marker()` в сервисном record — чистая функция от `kind`, знание о представлении не
+  протекает.
+- Тонкий делегат в `config/` — логика остаётся в `EmbeddingIndexService` (ENGINEERING §2).
+- Эмбеддинг вне транзакции и вне write-lock — иначе бэкфилл занял бы единственный writer-коннект
+  (D-CONCURRENCY).
+- Ложное срабатывание снято: `onRegenerate`/`onDelete` читали селекцию внутри
+  `Platform.runLater`, то есть в FX-потоке — нарушения §3.5 не было.
+
+**Проверка:** `./gradlew build` — SUCCESS, **268 тестов, 0 провалов, 0 пропущенных**.
+`grep "+scope" docs/ROADMAP.md docs/REQUIREMENTS.md` — пусто.
+
+## plan/05 — правки спек фазы 05 по итогам валидации
+
+**Дата:** 2026-11-02
+**Тип:** architectural
+
+**Причина:** Валидация 9 спек `phases/phase-05/` выявила 16 замечаний; три требовали
+архитектурного решения (слияние каналов поиска, судьба `ProfileRepository.update*`,
+проверка знаний в `StartupChecker`), остальные — фактические ошибки в спеках.
+
+**Что изменено:**
+
+1. **`score` в `SearchHit` — всегда fused RRF-ранг для всех видов.** Cosine (и BM25) остаются
+   внутри своих каналов и дают только порядок. Причина: RRF-вклад лежит в `[1/101, 2/61]`
+   (`≈ 0.0099…0.0328`), cosine — в `[0.5, 0.9]`; если класть cosine в `score` напрямую, знание
+   или артефакт оказывались бы выше любого саммари всегда, и приоритет I-19 (равный score →
+   knowledge > summary > artifact) стал бы недостижим. Отвергнуты: группировка по видам
+   (приоритет вида вытесняет релевантность, противоречит WF-9 §3), min-max нормировка
+   (нестабильна между запросами), взвешенная сумма `w₁·rrf + w₂·cosine` (нужна эмпирическая
+   калибровка, eval-harness поиска нет). Синхронизировано: `phases/phase-04/step-05-search.md`
+   (§2 п. 3, §5), `docs/WORKFLOWS.md` WF-9 §2-3, `phases/phase-05/step-02` п. 6, `step-08` п. 7.
+   Побочный выигрыш: пакетная загрузка `findByIds(...)` по видам вместо N+1 `findById`.
+
+2. **`ProfileRepository.updateProfile`/`updateSoul` — не мёртвый код.** Объявлены в `05-05`,
+   используются в `05-09` (`ProfileService.updateProfile/updateSoul`). Одна фаза — один контракт,
+   переписывать интерфейс дважды незачем. В `05-05` добавлена javadoc-пометка.
+
+3. **Проверка знаний в `StartupChecker` — удалена из плана.** Pre-flight (I-24, WF-1) проверяет
+   ресурсы (workspace, SQLite, vec0, LLM, модель, диск), а не содержимое БД;
+   `D-ERROR-NOT-WARN` разрешает WARN только для ресурсов и устаревших знаний;
+   `KnowledgeInitializer.initializeIfEmpty()` уже выполняется в `StartupInitializer` до показа
+   окна; кейс «пользователь удалил всё» закрывается `/knowledge refresh all`. Цена была бы —
+   7-я строка прогресса в `SplashScreen` (`TOTAL_CHECKS = 6`) плюс ключ в трёх бандлах.
+
+4. **`EditService` — роутер, а не писатель.** Правка сущности уходит в сервис-владелец:
+   `ProfileService.updateSoul/updateProfile`, `ArtifactService.updateContent`,
+   `KnowledgeService.updateContent`, `SummaryService.applyEdit`. `EditService` валидирует
+   (`EditorValidator`), проверяет `isEditingBlocked()` и маршрутизирует; транзакция,
+   `withWriteLock` и пересчёт эмбеддинга остаются у владельца. Иначе инвариант знания
+   (I-17) нарушался бы вторым путём мимо `KnowledgeService`.
+
+5. **`@Tool` не возвращает `Optional`.** `readArtifact` → `ArtifactDetail` (`null` при отсутствии),
+   `readKnowledge` → `KnowledgeDetail` (`null`), `getProfile` → `String` (`null`) — как
+   существующий `readSummary`. Spring AI сериализует результат инструмента в JSON, и обёртка
+   даёт схему `{present, value}`, которую модель трактует непредсказуемо. `Optional` остаётся
+   во внутренних API сервисов/репозиториев.
+
+6. **`GitCommitReader` смотрит в каталог запуска.** `System.getProperty("user.dir")`, а не
+   `workspaceRoot`: `~/.remembrancer` не является git-репозиторием, и `commit_hash` был бы
+   `NULL` всегда, даже при работе из git-клона (FR-K-12 не выполнялся бы никогда).
+   Тестовый шов — `GitCommitReader(Path projectDir)`.
+
+7. **Парсер интервалов — ровно `1y|6m|3m|1m|1w`.** Суффиксы `y`(365д), `m`(30д), `w`(7д);
+   `h`/`d` не поддерживаются, неизвестный суффикс → `IllegalArgumentException` (D-FAIL-FAST).
+   Иначе `defaultReviewInterval` («3m») и `/knowledge postpone` жили бы по разным контрактам.
+
+8. **Мелкие исправления:** `@MockBean` → `@TestConfiguration` + `@Bean @Primary` (в Spring Boot 4
+   `@MockBean` не существует); `PromptInitializer` — в `storage/`, не в `config/`;
+   `initializeIfEmpty()` пишет через `knowledgeRepository.insert(...)` (без вложенного
+   `withWriteLock`); `/knowledge refresh all` трогает только `source='template'`
+   (иначе затирались бы правки пользователя); `/knowledge add` создаёт запись с `content=""`
+   (не суррогат `"(пусто)"`); `EntityIds` javadoc ссылается на `DATA_MODEL`, а не на
+   `SummaryService.generateSummaryId`; убраны незакрытые развилки (`WorkspaceLayout`,
+   `ArtifactUiService`) и ссылки на правку `docs/INDEX.md` (её делает ralph-цикл).
+
+**Альтернативы:** см. п. 1 (четыре варианта слияния), п. 3 (оставить WARN-проверку в
+`StartupChecker`), п. 4 (писать из `EditService` напрямую в репозитории).
+
+**Проверка:** `./gradlew build` — SUCCESS (268 тестов, 0 провалов); `grep` по `phases/phase-05/`
+на `MockBean`, `(пусто)`, `ProofInitializer`, `ArtifactUiService`, `WorkspaceLayout`,
+`Optional<…> read` — только пояснительные упоминания; изменения только в
+`phases/phase-05/*.md`, `phases/phase-04/step-05-search.md`, `docs/WORKFLOWS.md`.

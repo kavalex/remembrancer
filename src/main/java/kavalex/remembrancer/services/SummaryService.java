@@ -3,10 +3,14 @@ package kavalex.remembrancer.services;
 import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
+import kavalex.remembrancer.storage.TopicRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
@@ -38,6 +42,7 @@ public class SummaryService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final SummaryRepository summaryRepository;
+    private final TopicRepository topicRepository;
     private final ConcurrencyGuard concurrencyGuard;
     private final TransactionTemplate transactionTemplate;
     private final RemembrancerProperties properties;
@@ -54,7 +59,7 @@ public class SummaryService {
     public String persistSessionSummary(String sessionId, SummaryContent content) {
         String markdown = renderMarkdown(content);
         String hash = sha256Hex(markdown);
-        String model = properties.getTasks().getSummarize().getModel();
+        String model = properties.tasks().summarize().model();
 
         SummaryRow row = new SummaryRow(
                 generateSummaryId(),
@@ -90,7 +95,22 @@ public class SummaryService {
      */
     public List<SummaryRef> recentSummaries(int limit) {
         List<SummaryRow> rows = summaryRepository.findRecent(limit);
-        log.info("Загружено {} последних саммари (limit={})", rows.size(), limit);
+        log.debug("Загружено {} последних саммари (limit={})", rows.size(), limit);
+        return rows.stream().map(SummaryService::toRef).toList();
+    }
+
+    /**
+     * Возвращает последние актуальные L1-саммари темы (шаг 04-audit-fixup/04, FR-M-06).
+     *
+     * <p>Заменённые ревизии ({@code superseded_by IS NOT NULL}) не показываются — это список
+     * для UI, а не история правок.
+     *
+     * @param topicId идентификатор темы
+     * @param limit   максимальное число записей (должно быть &gt; 0)
+     */
+    public List<SummaryRef> recentByTopic(String topicId, int limit) {
+        List<SummaryRow> rows = summaryRepository.findRecentByTopic(topicId, limit);
+        log.debug("Загружено {} саммари темы {} (limit={})", rows.size(), topicId, limit);
         return rows.stream().map(SummaryService::toRef).toList();
     }
 
@@ -99,9 +119,110 @@ public class SummaryService {
      */
     public Optional<SummaryDetail> findDetail(String summaryId) {
         return summaryRepository.findById(summaryId).map(row -> {
-            log.info("Загружено саммари для детального просмотра: {}", row.summaryId());
+            log.debug("Загружено саммари для детального просмотра: {}", row.summaryId());
             return toDetail(row);
         });
+    }
+
+    /**
+     * Удаляет саммари и его эмбеддинг (шаг 04-01, FR-M-05, FR-M-08).
+     *
+     * <p>Обе записи удаляются в одной транзакции под writer-lock; порядок внутри
+     * транзакции не семантичен. FTS5 чистится триггером {@code summaries_ad} (I-18).
+     * Архив сессии не затрагивается (FR-M-08).
+     *
+     * @param summaryId идентификатор саммари
+     * @throws org.springframework.dao.EmptyResultDataAccessException если записи нет
+     */
+    public void deleteSummary(String summaryId) {
+        int deleted = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            embeddingService.deleteSummaryEmbedding(summaryId);
+            return summaryRepository.deleteById(summaryId);
+        }));
+        if (deleted == 0) {
+            throw new EmptyResultDataAccessException(
+                    "Саммари не найдено: " + summaryId, 1);
+        }
+        log.info("Саммари удалено: {}", summaryId);
+    }
+
+    /**
+     * Меняет привязку саммари к теме (шаг 04-01, FR-M-08).
+     *
+     * <p>Эмбеддинг не пересчитывается — содержимое саммари не изменилось.
+     *
+     * @param summaryId идентификатор саммари
+     * @param topicId   новая тема; {@code null} — «без темы»
+     * @throws IllegalArgumentException                              если темы не существует
+     * @throws org.springframework.dao.EmptyResultDataAccessException если саммари нет
+     */
+    public void reassignSummary(String summaryId, String topicId) {
+        if (topicId != null && topicRepository.findById(topicId).isEmpty()) {
+            throw new IllegalArgumentException("Тема не найдена: " + topicId);
+        }
+        int updated = concurrencyGuard.withWriteLock(() ->
+                transactionTemplate.execute(status -> summaryRepository.updateTopicId(summaryId, topicId)));
+        if (updated == 0) {
+            throw new EmptyResultDataAccessException(
+                    "Саммари не найдено: " + summaryId, 1);
+        }
+        log.info("Саммари перепривязано: summaryId={}, topicId={}", summaryId, topicId);
+    }
+
+    /**
+     * Вставляет новую ревизию существующего саммари (шаг 04-02, FR-M-05).
+     *
+     * <p>Открывать собственную транзакцию нельзя — вызывающий уже держит writer-lock и
+     * транзакцию ({@link #persistSessionSummary} вкладывать запрещено), поэтому метод
+     * помечен {@link Propagation#MANDATORY}.
+     *
+     * @param old     устаревающая ревизия
+     * @param content новое содержимое
+     * @return {@code summary_id} новой ревизии
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String persistRevision(SummaryRow old, SummaryContent content) {
+        String markdown = renderMarkdown(content);
+        SummaryRow row = new SummaryRow(
+                generateSummaryId(),
+                old.sessionId(),
+                old.topicId(),
+                old.level(),
+                old.status(),
+                old.revision() + 1,
+                sha256Hex(markdown),
+                Instant.now(),
+                properties.tasks().summarize().model(),
+                markdown,
+                old.contradicts(),
+                supersedesJson(old),
+                null,
+                old.sourceArchives(),
+                old.sourceSummaries(),
+                old.tags());
+
+        summaryRepository.insert(row);
+        embeddingService.indexSummary(row.summaryId(), row.content());
+        log.info("Создана ревизия саммари: old={}, new={}, revision={}",
+                old.summaryId(), row.summaryId(), row.revision());
+        return row.summaryId();
+    }
+
+    /**
+     * {@code supersedes} новой ревизии: массив из {@code old.supersedes} плюс идентификатор
+     * старой ревизии (JSON-строка, DATA_MODEL §3.3).
+     */
+    static String supersedesJson(SummaryRow old) {
+        String previous = old.supersedes();
+        String oldId = "\"" + old.summaryId() + "\"";
+        if (previous == null || previous.isBlank() || "[]".equals(previous.trim())) {
+            return "[" + oldId + "]";
+        }
+        String trimmed = previous.trim();
+        if (trimmed.endsWith("]")) {
+            return trimmed.substring(0, trimmed.length() - 1) + "," + oldId + "]";
+        }
+        return "[" + oldId + "]";
     }
 
     /**

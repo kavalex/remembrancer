@@ -2,6 +2,7 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import javafx.scene.control.Label;
+import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.scene.layout.BorderPane;
@@ -14,7 +15,18 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.function.Consumer;
 
+/**
+ * Левая панель с деревом тем (шаг 02-05; клик по теме — шаг 04-audit-fixup/04, FR-M-06).
+ *
+ * <p>Первый узел — «Все темы» (в обработчик уходит {@code null}); далее — активные темы.
+ * Выбор сообщается наружу через {@link #setTopicSelectedHandler}, чтобы {@link MainWindow}
+ * связал дерево с панелью саммари, не заводя зависимости {@code services → ui}.
+ *
+ * <p>Чтение тем идёт через {@link TopicUiService} (граница {@code ui ∤ storage}), обновление
+ * дерева — через {@link Platform#runLater} (ENGINEERING §3.5).
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -24,7 +36,8 @@ public class TopicTreeView {
     private final TopicUiService topicUiService;
 
     private BorderPane root;
-    private TreeView<String> treeView;
+    private TreeView<TopicNode> treeView;
+    private Consumer<String> topicSelectedHandler;
     private boolean built;
 
     public BorderPane getRoot() {
@@ -32,17 +45,25 @@ public class TopicTreeView {
         return root;
     }
 
+    /**
+     * Обработчик выбора темы: {@code null} — выбрано «Все темы».
+     */
+    public void setTopicSelectedHandler(Consumer<String> handler) {
+        this.topicSelectedHandler = handler;
+    }
+
     public void refresh() {
         ensureBuilt();
         List<TopicSummary> topics = topicUiService.activeTopics();
         Platform.runLater(() -> {
-            TreeItem<String> rootItem = new TreeItem<>(i18n.get("topic.tree.title"));
+            TreeItem<TopicNode> rootItem = new TreeItem<>(null);
             rootItem.setExpanded(true);
+            rootItem.getChildren().add(new TreeItem<>(new TopicNode(null, i18n.get("topic.tree.all"))));
             for (TopicSummary topic : topics) {
-                rootItem.getChildren().add(new TreeItem<>(topic.displayName()));
+                rootItem.getChildren().add(
+                        new TreeItem<>(new TopicNode(topic.topicId(), topic.displayName())));
             }
             treeView.setRoot(rootItem);
-            treeView.setShowRoot(true);
         });
     }
 
@@ -54,11 +75,33 @@ public class TopicTreeView {
         title.setStyle("-fx-font-weight: bold;");
         treeView = new TreeView<>();
         treeView.setShowRoot(false);
+        treeView.setCellFactory(v -> new TreeCell<>() {
+            @Override
+            protected void updateItem(TopicNode item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : item.label());
+            }
+        });
+        treeView.getSelectionModel().selectedItemProperty()
+                .addListener((obs, oldV, newV) -> notifySelection(newV));
         VBox box = new VBox(4, title, treeView);
         box.setStyle("-fx-padding: 8;");
         root = new BorderPane();
         root.setTop(box);
         built = true;
         refresh();
+    }
+
+    private void notifySelection(TreeItem<TopicNode> item) {
+        if (item == null || item.getValue() == null || topicSelectedHandler == null) {
+            return;
+        }
+        topicSelectedHandler.accept(item.getValue().topicId());
+    }
+
+    /**
+     * Узел дерева: тема либо псевдо-тема «Все темы» ({@code topicId == null}).
+     */
+    record TopicNode(String topicId, String label) {
     }
 }

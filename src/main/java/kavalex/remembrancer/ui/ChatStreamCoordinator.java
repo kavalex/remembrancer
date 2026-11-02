@@ -2,8 +2,9 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.llm.GuardrailDeniedException;
+import kavalex.remembrancer.services.ConfidenceService;
 import kavalex.remembrancer.services.DialogStreamControl;
-import kavalex.remembrancer.services.GuardrailService;
 import kavalex.remembrancer.services.RawPersistService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,13 +19,20 @@ import java.time.Instant;
 
 /**
  * Координация LLM-стрима и персиста реплик (выделено из {@code ChatController}, FX-10):
- * запуск потока ответа, параллельные input guardrails, confidence gating, обработка
- * терминальных событий (успех/ошибка), отмена и сохранение частичного ответа.
+ * запуск потока ответа, обработка отказа input guardrail, confidence gating,
+ * терминальные события (успех/ошибка), отмена и сохранение частичного ответа.
  *
  * <p>Реализует порт {@link DialogStreamControl} (объявлен в {@code services}, реализация
  * в {@code ui} — ENGINEERING §1): {@code SessionEndService} вызывает
  * {@link #abortAndPersistPartial()} до снапшота сообщений при любом триггере закрытия
  * сессии (FR-RP-03, шаг 01-04, риск 5).
+ *
+ * <p><b>Input guardrail.</b> Проверка ввода выполняется в цепочке советников
+ * {@code dialogChatClient} (<b>до</b> модели, D-GUARDRAILS-IN-CHAIN), поэтому здесь нет
+ * отдельного шага «guardrail параллельно генерации»: отказ приходит сюда как
+ * {@link GuardrailDeniedException} в терминальном callback'е подписки. Это исключает
+ * гонку «отменить ещё не созданную подписку» и лишние ~400 мс задержки перед первым
+ * токеном.
  *
  * <p>Обработка {@code Flux<String>} идёт в реактивных потоках; JavaFX обновляется только
  * через {@link Platform#runLater(Runnable)} — Application Thread не блокируется (FR-D-03).
@@ -41,7 +49,7 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     private final ChatView chatView;
     private final StatusBar statusBar;
     private final RawPersistService rawPersistService;
-    private final GuardrailService guardrailService;
+    private final ConfidenceService confidenceService;
     private final I18n i18n;
 
     @Qualifier("chatExecutor")
@@ -56,61 +64,13 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     private boolean assistantPersisted;
 
     /**
-     * Input guardrails (шаг 03-06, D-GLINER-PARALLEL-GUARDRAILS, FR-D-13).
-     * Вызывается параллельно с генерацией LLM на {@code chatExecutor}.
-     * При отказе guardrail ({@link GuardrailService#isAllowed} == {@code false}) отменяет
-     * активную подписку и показывает отказ — ответ не персистится как реплика ассистента.
-     * Исключение модельного слоя пробрасывается наружу (fail-fast, без fallback).
-     */
-    public void runInputGuardrail(String sessionId, String text, StringBuffer answer) {
-        try {
-            if (!guardrailService.isAllowed(text)) {
-                synchronized (streamLock) {
-                    if (!activeSessionId.equals(sessionId)) {
-                        return;
-                    }
-                    Disposable subscription = activeSubscription;
-                    if (subscription != null && !subscription.isDisposed()) {
-                        subscription.dispose();
-                        log.info("Генерация прервана input guardrail (Noul=DENY), sessionId={}", sessionId);
-                    }
-                    assistantPersisted = true;
-                }
-                Platform.runLater(() -> {
-                    chatView.endAssistant();
-                    chatView.showInfo(i18n.get("guard.deny"));
-                    chatView.setBusy(false);
-                });
-            }
-        } catch (RuntimeException ex) {
-            log.error("Ошибка input guardrail (Noul), sessionId={}: {}", sessionId, ex.getMessage(), ex);
-            synchronized (streamLock) {
-                if (!activeSessionId.equals(sessionId)) {
-                    throw ex;
-                }
-                Disposable subscription = activeSubscription;
-                if (subscription != null && !subscription.isDisposed()) {
-                    subscription.dispose();
-                }
-                assistantPersisted = true;
-            }
-            Platform.runLater(() -> {
-                chatView.endAssistant();
-                chatView.showError(String.valueOf(ex.getMessage()));
-                chatView.setBusy(false);
-            });
-            throw ex;
-        }
-    }
-
-    /**
      * Запускает поток ответа ({@code stream().content()}) и оформляет подписку.
      * Полный текст накапливается в {@code answer} реактивным потоком; реплика
      * ассистента записывается ровно один раз — в терминальном callback или в
      * {@link #abortAndPersistPartial()} (порт закрытия сессии).
      */
     public void startStream(String sessionId, String text, StringBuffer answer) {
-        log.info("Старт генерации ответа (sessionId={})", sessionId);
+        log.debug("Старт генерации ответа (sessionId={})", sessionId);
         try {
             synchronized (streamLock) {
                 activeSessionId = sessionId;
@@ -144,12 +104,12 @@ public class ChatStreamCoordinator implements DialogStreamControl {
                                         persistAssistantSafely(sessionId, full);
                                     }
                                 }
-                                Platform.runLater(() -> onStreamComplete(full, sessionId));
+                                Platform.runLater(() -> onStreamComplete(full, sessionId, text));
                             });
             synchronized (streamLock) {
                 activeSubscription = subscription;
             }
-        } catch (Exception ex) {
+        } catch (RuntimeException ex) {
             log.error("Ошибка запуска стриминга LLM: {}", ex.getMessage(), ex);
             Platform.runLater(() -> {
                 chatView.endAssistant();
@@ -174,7 +134,7 @@ public class ChatStreamCoordinator implements DialogStreamControl {
      * Отменяет активную подписку стриминга и сохраняет накопленный частичный
      * ответ (шаг 01-04, риск 5: cancel-then-end для любого триггера закрытия
      * сессии). Вызывается из {@code SessionEndService} до снапшота сообщений
-     * и при shutdown; писется на вызывающем потоке под writer-lock (реентерантно).
+     * и при shutdown; работает на вызывающем потоке под writer-lock (реентерантно).
      */
     @Override
     public void abortAndPersistPartial() {
@@ -190,7 +150,7 @@ public class ChatStreamCoordinator implements DialogStreamControl {
         }
     }
 
-    private void onStreamComplete(String full, String sessionId) {
+    private void onStreamComplete(String full, String sessionId, String question) {
         chatView.endAssistant();
         if (!full.isEmpty() && !assistantPersisted) {
             synchronized (streamLock) {
@@ -200,29 +160,36 @@ public class ChatStreamCoordinator implements DialogStreamControl {
             }
         }
         if (!full.isEmpty()) {
-            executor.execute(() -> applyConfidenceGating(full));
+            executor.execute(() -> applyConfidenceGating(question, full));
         }
         statusBar.setLlmOk();
         chatView.setBusy(false);
-        log.info("Генерация завершена (sessionId={}, длина={})", sessionId, full.length());
+        log.debug("Генерация завершена (sessionId={}, длина={})", sessionId, full.length());
     }
 
     /**
-     * Confidence gating (шаг 03-06, WF-21 точка №10). Пост-обработка: при
-     * {@code score < threshold} добавляет пометку в UI, ответ не блокируется и не
-     * удаляется. Ошибка инференса не разрушает UX — только логируется.
+     * Confidence gating (WF-21 точка №10). Пост-обработка: при оценке ниже порога
+     * добавляет пометку в UI, ответ не блокируется и не удаляется. Ошибка судьи не
+     * разрушает UX — только логируется (ответ уже показан и сохранён).
      */
-    private void applyConfidenceGating(String answer) {
+    private void applyConfidenceGating(String question, String answer) {
         try {
-            if (guardrailService.isLowConfidence(answer)) {
+            if (confidenceService.isLowConfidence(question, answer)) {
                 Platform.runLater(() -> chatView.showInfo(i18n.get("confidence.low")));
             }
         } catch (RuntimeException ex) {
-            log.error("Ошибка confidence gating (score): {}", ex.getMessage(), ex);
+            log.error("Ошибка confidence gating: {}", ex.getMessage(), ex);
         }
     }
 
     private void onStreamError(Throwable error, String partial, String sessionId) {
+        if (error instanceof GuardrailDeniedException denied) {
+            log.info("Запрос отклонён input guardrail ({}): {}", denied.reason(), denied.getMessage());
+            chatView.endAssistant();
+            chatView.showInfo(i18n.get("guard.deny"));
+            chatView.setBusy(false);
+            return;
+        }
         log.error("Ошибка стриминга LLM (sessionId={}): {}", sessionId, error.getMessage(), error);
         if (!partial.isEmpty() && !assistantPersisted) {
             synchronized (streamLock) {

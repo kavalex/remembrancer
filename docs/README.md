@@ -95,7 +95,7 @@ ollama pull nomic-embed-text
 ## Быстрый старт
 
 1. Запустите приложение.
-2. Начните писать в чат — тема определится автоматически (GLiNER2.5-Decide) или спросит.
+2. Начните писать в чат — приложение предложит выбрать тему (авто-определение по эмбеддингам — Phase 4).
 3. Обсуждайте что угодно: архитектуру, требования, идеи.
 4. Сохраняйте заметки как артефакты: «сохрани это как заметку».
 5. Пополняйте базу знаний: `/knowledge add tool opencode`.
@@ -123,7 +123,7 @@ ollama pull nomic-embed-text
 | `/retry all` | Повторить все отложенные операции |
 | `/cancel <id>` | Отменить отложенную операцию |
 | `/reindex` | Пересобрать агрегаты, FTS5 + vector |
-| `/search <query>` | Поиск по саммари, артефактам и знаниям (RRF) |
+| `/search <query>` | Поиск по саммари (RRF: FTS5 + vector); артефакты и знания — Phase 5 |
 | `/profile` | Показать профиль пользователя |
 | `/soul` | Показать душу секретаря |
 | `/soul proposals` | Показать предложения по правкам души |
@@ -177,7 +177,7 @@ ollama pull nomic-embed-text
 
 Приложение работает локально с Ollama по умолчанию. Если нужны облачные модели (OpenAI, Anthropic), они подключаются **одной конфигурационной настройкой** (`remembrancer.llm.provider: openai`), без перекомпиляции и без смены стартера.
 
-**Важно:** NLI-модель, GLiNER2.5-Decide, Whisper (STT), Voices (TTS) остаются локальными в обоих случаях.
+**Важно:** NLI-модель, Whisper (STT), Voices (TTS) остаются локальными в обоих случаях.
 
 ---
 
@@ -222,7 +222,7 @@ ollama pull nomic-embed-text
 - **Spring AI** — оркестрация LLM; `ToolSearchToolCallingAdvisor`, `ToolCallingAdvisor`, `ToolExecutionEligibilityChecker`, `MediaFetcher`.
 - **Ollama** — локальные модели по умолчанию.
 - **Облачные LLM** (OpenAI, Anthropic) — опционально, одной настройкой.
-- **ONNX Runtime** — NLI, GLiNER2.5-Decide.
+- **ONNX Runtime** — NLI.
 - **Whisper JNI** — STT (native-библиотеки в `app/native/`).
 - **Voices** (ONNX) — TTS.
 - **PlantUML** — диаграммы и схемы (SVG headless, ELK встроен; Graphviz не требуется).
@@ -241,7 +241,7 @@ ollama pull nomic-embed-text
 
 **Редактирование через UI.** Душа, профиль, знания и артефакты редактируются через встроенный Markdown-редактор. Экспорт в markdown — опционально, по команде.
 
-**Локальность.** По умолчанию — никаких облаков. Модели, NLI, GLiNER2.5-Decide, Whisper, Voices — всё на вашей машине.
+**Локальность.** По умолчанию — никаких облаков. Модели, NLI, Whisper, Voices — всё на вашей машине.
 
 **Автономность.** Приложение не требует установки Python, Node.js, uvx, Docker или браузера.
 
@@ -276,7 +276,6 @@ remembrancer/
 │   │   ├── storage/      # репозитории, DataSource/пулы, инфраструктура доступа к данным
 │   │   ├── llm/          # LLM-клиент (ChatClient, ChatClientConfig)
 │   │   ├── nli/          # ONNX Runtime (NLI)
-│   │   ├── decision/     # GLiNER2.5-Decide (ONNX Runtime)
 │   │   ├── media/        # PlantUML, JFreeChart, Images
 │   │   ├── voice/        # Whisper, Voices
 │   │   ├── web/          # Web Search, URL Fetch, MediaFetcher
@@ -289,7 +288,6 @@ remembrancer/
 │       ├── db/migration/         # Flyway-миграции (все таблицы)
 │       ├── knowledge-templates/  # шаблоны для категории self
 │       ├── models/nli/           # ONNX NLI
-│       ├── models/decision/      # ONNX GLiNER2.5-Decide
 │       ├── messages_ru.properties
 │       ├── messages_en.properties
 │       └── icons/
@@ -320,7 +318,9 @@ remembrancer/
 - `remembrancer.reflection.knowledge-check.enabled` — проверка знаний по `review_after` и git-check категории `self`.
 - `remembrancer.knowledge.default-review-interval` — период по умолчанию (3 месяца).
 - `remembrancer.knowledge.self-check.enabled` — git-check для категории `self`.
-- `remembrancer.decision` — GLiNER2.5-Decide, пороги greeting-router.
+- `remembrancer.guardrails` — `max-length`, `denylist` (детерминированный input guardrail).
+- `remembrancer.judge` — модель и температура LLM-судьи, `input-guard-enabled`.
+- `remembrancer.confidence` — порог пометки «низкая уверенность».
 - `remembrancer.soul.enabled` — включить рефлексию души.
 - `remembrancer.user-profile.enabled` — включить рефлексию пользователя.
 - `remembrancer.tasks.<task>.model` — модель для каждой задачи.

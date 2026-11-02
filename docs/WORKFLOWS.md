@@ -77,7 +77,7 @@
 - контекст сессии — из `chat_memory` (только реплики);
 - системный промпт — из таблицы `soul` и сжатой версии `user_profile` (**обе seed-строки `id=1` созданы Flyway Phase 0**, см. WF-12);
 - lazy-контекст — L3 темы, список названий саммари, оглавление знаний;
-- input guardrails (`Noul`) запускаются **параллельно** с генерацией ответа (D-GLINER-PARALLEL-GUARDRAILS);
+- input guardrails (`RulesGuardAdvisor` + `LlmJudgeGuardAdvisor`) выполняются **внутри цепочки `ChatClient` до вызова модели** (D-GUARDRAILS-IN-CHAIN);
 - вызов LLM через `dialogChatClient`;
 - LLM по необходимости вызывает `@Tool` (полный набор — `ARCHITECTURE §4`);
 - стриминг через `Platform.runLater`.
@@ -95,7 +95,7 @@
 - Есть `pending` → WF-11.
 - Есть необработанный бриф → WF-4.
 - Guardrail вернул `deny` → генерация прерывается, пользователь видит отказ.
-- Confidence gating (`Score`) ниже порога → пометка «Низкая уверенность, проверьте» в UI (пост-обработка).
+- Confidence gating (`ConfidenceService`, LLM-судья) ниже порога → пометка «Низкая уверенность, проверьте» в UI (пост-обработка).
 
 ### 3.3 Обработка ошибок
 
@@ -185,7 +185,7 @@
 ### 5.2 Предусловия
 
 - `processing` не активна.
-- Доступны NLI, LLM, GLiNER2.5-Decide.
+- Доступны NLI, LLM.
 - Git доступен (если проект в git-репозитории). Если проект не в git — не сбой (D-COMMIT-HASH-NULLABLE, I-8).
 - Если `remembrancer.reflection.enabled=false` — рефлексия не запускается.
 
@@ -234,7 +234,6 @@
 |---|---|---|
 | NLI | «NLI недоступна» | Операция `reflect` в `pending_operations`, запись в `reflection_runs` со `status=failed`, бриф с `failed_reason` |
 | LLM | «LLM недоступна» | То же |
-| GLiNER2.5-Decide | «GLiNER2.5-Decide недоступна» | То же |
 | Git (проект в git) | «git недоступен» | То же |
 | Git (проект не в git) | — | `self_stale[]` пустой, **не сбой** (D-COMMIT-HASH-NULLABLE) |
 | Дольше N часов | — | Прервать, `status=partial`, бриф с пометкой |
@@ -248,7 +247,7 @@
 - Запись в `summaries`/`knowledge`/`soul`/`user_profile` во время рефлексии сериализуется через writer-pool.
 - Идемпотентна (I-27).
 - Содержимое знаний не меняется.
-- Guardrails (WF-21) выполняются параллельно, но не влияют на рефлексию.
+- Guardrails (WF-21) выполняются внутри цепочки `ChatClient` и не влияют на рефлексию.
 - Рефлексия **не запускается** при `remembrancer.reflection.enabled=false`.
 - **L2 реализуется в отдельной Phase 10** (D-F8), не в Phase 7.
 
@@ -308,16 +307,11 @@
 
 **1.** Список тем из таблицы `topics` (`topic_id`, `display_name`, `description`).
 
-**2.** GLiNER2.5-Decide `Choice` с контекстом: первое сообщение + список тем.
+**2.** Показ списка активных тем: кнопки + «Создать новую» + «Без темы».
 
-**3.** Распределение вероятностей.
+**3.** Авто-выбор темы по эмбеддингам (`nomic-embed-text`, cosine) — **Phase 4** (D-GLINER-RETIRED). До этой фазы тема выбирается только вручную.
 
-**4.** Решение:
-- top-1 > 0.7 → автоматическая привязка;
-- 0.4 ≤ top-1 ≤ 0.7 → кнопки топ-3 + «Создать новую»;
-- top-1 < 0.4 → все темы + «Создать новую» + «Без темы».
-
-**5.** GLiNER2.5-Decide недоступна → операция падает с ERROR. Fallback не используется (D-LAYA-REPLACED).
+**4.** Решение: выбор пользователя → привязка темы к сессии.
 
 **6.** Выбор темы → заголовок чата обновлён.
 
@@ -379,16 +373,23 @@
 **1.** Область: тема → её саммари/артефакты/знания; глобальные знания — всегда; без темы → всё.
 
 **2.** Поиск:
-- саммари — RRF (FTS5 BM25 + cosine по `vec_embeddings` `scope='summary'`);
-- знания/артефакты — cosine по `vec_embeddings`.
+- саммари — RRF по двум каналам (FTS5 BM25 + cosine по `vec_embeddings` `scope='summary'`);
+- знания/артефакты — cosine по `vec_embeddings` (`scope='knowledge'`/`'artifact'`), но cosine
+  задаёт только порядок **внутри** вида; в итоговый `score` идёт тот же RRF-вклад
+  `1 / (k + rank + 1)`, поэтому шкалы всех видов сопоставимы и приоритет I-19 работает.
 
-**3.** Сортировка: по `score`, при равенстве — knowledge > summary > artifact (I-19), внутри — `created DESC`.
+**3.** Сортировка: по `score` (fused RRF-ранг, не сырое cosine-расстояние), при равенстве —
+knowledge > summary > artifact (I-19), внутри — `created DESC`.
 
 **4.** Топ-K: 📚 знания, 📝 саммари, 📄 артефакты; для знаний — `sources`.
 
 **5.** В `dialog` — подстановка в контекст LLM.
 
 **Особенности:** RRF — CPU-операция, LLM не участвует. Цель — < 150 мс при 5000 саммари (NFR-PF-04).
+
+> **Объём Phase 4 (`04-05`).** Реализован канал `summary` (FTS5 + cosine) и приоритет I-19;
+> каналы `knowledge`/`artifact` подключаются в Phase 5 — до этого `/search` возвращает только
+> саммари (📝), а `@Tool searchTopicMemory` фильтрует по `topic_id` саммари.
 
 ---
 
@@ -482,7 +483,6 @@ Pre-flight читает `pending_operations`; есть `pending`/`failed` → у
 **Критичные** (блокируют запуск, I-24):
 - workspace, SQLite, `sqlite-vec` extension;
 - LLM, модели;
-- **GLiNER2.5-Decide**;
 - **NLI — при `remembrancer.reflection.enabled=true` (default)** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL).
 
 **Условные:** внешние CLI — если `whitelist ≠ ∅`.
@@ -744,11 +744,11 @@ stdout очищается от result-marker тегов.
 
 **Триггер:** одна из 10 точек интеграции.
 
-**Распределение** (D-LAYA-REPLACED, D-DECISION-SCOPE):
+**Распределение** (D-DECISION-SCOPE):
 
 | Точка | Механизм |
 |---|---|
-| greeting-router | GLiNER2.5-Decide (`Choice`) → WF-6 |
+| greeting-router | Список активных тем → WF-6 (авто-выбор по эмбеддингам — Phase 4) |
 | gate tool calls | Spring AI `ToolCallingAdvisor` + `ToolExecutionEligibilityChecker` |
 | model router | Основная LLM (`@Tool selectModel`) |
 | tool selection | Spring AI `ToolSearchToolCallingAdvisor` |
@@ -756,28 +756,24 @@ stdout очищается от result-marker тегов.
 | queue prioritization | Правила |
 | reflection check | Правила |
 | RAG post-processor | Основная LLM + RRF/cosine |
-| input guardrails | GLiNER2.5-Decide (`Noul`) |
-| confidence gating | GLiNER2.5-Decide (`Score`) |
+| input guardrails | `RulesGuardAdvisor` + `LlmJudgeGuardAdvisor` (Spring AI advisors, D-GUARDRAILS-IN-CHAIN) |
+| confidence gating | LLM-судья (`ConfidenceService`, пост-обработка) |
 
-**Шаги (для GLiNER2.5-Decide):**
+**Шаги (input guardrails, D-GUARDRAILS-IN-CHAIN):**
 
-**1.** `DecisionService` формирует запрос.
+**1.** Адвокаты сидят внутри цепочки `ChatClient` и срабатывают **до** вызова модели.
 
-**2.** Модель возвращает типизированный ответ с калиброванной вероятностью.
+**2.** `RulesGuardAdvisor` (порядок `HIGHEST_PRECEDENCE + 100`) — детерминированные правила: пустой ввод, превышение `remembrancer.guardrails.max-length`, стоп-фразы `remembrancer.guardrails.denylist`.
 
-**3.** Результат используется в точке.
+**3.** `LlmJudgeGuardAdvisor` (`HIGHEST_PRECEDENCE + 150`) — LLM-судья на `judgeChatClient`; отключается через `remembrancer.judge.input-guard-enabled=false`.
 
-**Parallel guardrails** (D-GLINER-PARALLEL-GUARDRAILS):
+**4.** Оба снаружи `MessageChatMemoryAdvisor` (`HIGHEST_PRECEDENCE + 200`): отклонённая реплика не попадает в историю диалога.
 
-**1.** Input guardrails (`Noul`) вызываются **параллельно** с началом генерации ответа LLM.
+**5.** Отказ — `GuardrailDeniedException` без вызова `chain.next*()`: модель не вызывается, ответ не сохраняется, в UI показывается `guard.deny`.
 
-**2.** Если guardrail вернул `deny` — генерация прерывается, пользователь видит отказ.
+**Confidence gating** — пост-обработка: если оценка судьи ниже `remembrancer.confidence.threshold`, в UI добавляется пометка «Низкая уверенность, проверьте». Ответ не удаляется; сбой судьи только логируется.
 
-**3.** Если `allow` — ответ уже готов или почти готов. Задержка ~385 мс скрыта.
-
-**Confidence gating** — пост-обработка: если `Score` < порога, в UI добавляется пометка «Низкая уверенность, проверьте». Не блокирует ответ.
-
-**Особенности:** fallback отсутствует (D-LAYA-REPLACED); GLiNER2.5-Decide — критичная проверка в pre-flight (FR-PF-01, I-24).
+**Особенности:** fallback отсутствует (D-FAIL-FAST); сбой LLM-судьи — ERROR (FR-PF-01, I-24).
 
 ---
 

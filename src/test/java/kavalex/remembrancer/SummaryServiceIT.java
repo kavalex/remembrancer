@@ -69,6 +69,7 @@ class SummaryServiceIT {
     void setUp() {
         this.jdbc = new JdbcTemplate(this.dataSource);
         this.jdbc.update("DELETE FROM summaries");
+        this.jdbc.update("DELETE FROM vec_embeddings");
     }
 
     @Test
@@ -136,9 +137,10 @@ class SummaryServiceIT {
 
         SummaryService failingService = new SummaryService(
                 applicationContext.getBean(kavalex.remembrancer.storage.SummaryRepository.class),
+                applicationContext.getBean(kavalex.remembrancer.storage.TopicRepository.class),
                 applicationContext.getBean(kavalex.remembrancer.services.ConcurrencyGuard.class),
                 applicationContext.getBean(org.springframework.transaction.support.TransactionTemplate.class),
-                new kavalex.remembrancer.properties.RemembrancerProperties(),
+                kavalex.remembrancer.properties.TestProperties.defaults(),
                 failingEmbedding);
 
         SummaryContent content = new SummaryContent(
@@ -154,5 +156,98 @@ class SummaryServiceIT {
                 "строка summaries откатилась (FR-S-04)");
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries_fts", Integer.class),
                 "summaries_fts откатилась (I-18)");
+    }
+
+    /**
+     * Шаг 04-01 (FR-M-05): удаление саммари чистит и {@code summaries}, и FTS5 (I-18),
+     * и {@code vec_embeddings} (I-13).
+     */
+    @Test
+    void deleteSummary_removesRowFtsAndEmbedding() {
+        String summaryId = summaryService.persistSessionSummary("session-del",
+                new SummaryContent("К удалению", List.of("Факт"), List.of(), List.of()));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary' AND entity_id = ?",
+                Integer.class, summaryId), "эмбеддинг создан при персисте (I-16)");
+
+        summaryService.deleteSummary(summaryId);
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM summaries WHERE summary_id = ?", Integer.class, summaryId));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM summaries_fts WHERE summary_id = ?", Integer.class, summaryId),
+                "FTS5 очищен триггером summaries_ad (I-18)");
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary' AND entity_id = ?",
+                Integer.class, summaryId), "эмбеддинг удалён (I-13)");
+    }
+
+    /**
+     * Шаг 04-01 (FR-M-08): перепривязка меняет {@code topic_id}, эмбеддинг остаётся прежним.
+     */
+    @Test
+    void reassignSummary_changesTopicAndKeepsEmbedding() {
+        // Тема 'payments' приходит из seed (remembrancer.topics.defaults).
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM topics WHERE topic_id = 'payments'", Integer.class),
+                "seed-тема payments есть");
+
+        String summaryId = summaryService.persistSessionSummary("session-re",
+                new SummaryContent("К перепривязке", List.of(), List.of(), List.of()));
+        Integer before = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary' AND entity_id = ?",
+                Integer.class, summaryId);
+
+        summaryService.reassignSummary(summaryId, "payments");
+
+        assertEquals("payments", jdbc.queryForObject(
+                "SELECT topic_id FROM summaries WHERE summary_id = ?", String.class, summaryId));
+        assertEquals(before, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary' AND entity_id = ?",
+                Integer.class, summaryId), "эмбеддинг не пересчитывается (текст не изменился)");
+
+        summaryService.reassignSummary(summaryId, null);
+        assertNull(jdbc.queryForObject(
+                "SELECT topic_id FROM summaries WHERE summary_id = ?", String.class, summaryId));
+    }
+
+    /**
+     * Шаг 04-02 (FR-M-05): перегенерация создаёт вторую ревизию и помечает старую
+     * {@code superseded_by}; обе остаются в {@code summaries}, FTS5 и {@code vec_embeddings}.
+     */
+    @Test
+    void regenerate_createsRevisionAndMarksOldSuperseded() {
+        String oldId = summaryService.persistSessionSummary("session-regen",
+                new SummaryContent("старое", List.of(), List.of(), List.of()));
+        jdbc.update("INSERT INTO messages(session_id, role, content, ts) VALUES (?,?,?,?)",
+                "session-regen", "user", "привет", "2026-10-30T10:00:00Z");
+
+        kavalex.remembrancer.services.SummarizationService summarization =
+                mock(kavalex.remembrancer.services.SummarizationService.class);
+        when(summarization.summarize(org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(new SummaryContent("новое", List.of(), List.of(), List.of()));
+
+        kavalex.remembrancer.services.SummaryRegenerationService regeneration =
+                new kavalex.remembrancer.services.SummaryRegenerationService(
+                        applicationContext.getBean(kavalex.remembrancer.storage.SummaryRepository.class),
+                        summaryService,
+                        summarization,
+                        applicationContext.getBean(kavalex.remembrancer.storage.MessageRepository.class),
+                        applicationContext.getBean(kavalex.remembrancer.services.ConcurrencyGuard.class),
+                        applicationContext.getBean(org.springframework.transaction.support.TransactionTemplate.class));
+
+        String newId = regeneration.regenerate(oldId);
+
+        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM summaries", Integer.class));
+        assertEquals(newId, jdbc.queryForObject(
+                "SELECT superseded_by FROM summaries WHERE summary_id = ?", String.class, oldId));
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT revision FROM summaries WHERE summary_id = ?", Integer.class, newId));
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary' AND entity_id IN (?, ?)",
+                Integer.class, oldId, newId),
+                "обе ревизии имеют эмбеддинг (I-16)");
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM summaries_fts", Integer.class), "FTS5 содержит обе (I-18)");
     }
 }

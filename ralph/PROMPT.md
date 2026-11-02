@@ -177,19 +177,21 @@
 - **Сессия без реплик** — `ended_at`, `end_reason`, `message_count=0`; архив не создаётся (D-SESSION-WITHOUT-MESSAGES).
 - **Знания — без `verified_at`** (D-NO-VERIFIED-AT). Единственное поле проверки — `review_after`.
 - **Media** — PlantUML (ELK) + JFreeChart (SVG через JFreeSVG) (D-MERMAID-REPLACED, D-PLANTUML-ELK). Mermaid, GraalJS, Batik — не используются.
-- **Decision-слой** (D-LAYA-REPLACED, D-DECISION-SCOPE, D-GLINER-ONNX-SETUP):
-  - **GLiNER2.5-Decide** (ONNX, DeBERTa-v3 tokenizer — **конкретная реализация (DJL vs собственная) выбрана по итогам spike `00-08`**) — greeting-router, input guardrails, confidence gating. Guardrails — параллельно генерации (D-GLINER-PARALLEL-GUARDRAILS).
-  - **Spring AI advisors** — tool selection (`ToolSearchToolCallingAdvisor`), gate tool calls (`ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`).
+- **Decision-слой** (D-DECISION-SCOPE, D-GUARDRAILS-IN-CHAIN):
+  - **Input guardrails — Spring AI advisors внутри цепочки `ChatClient`** (D-GUARDRAILS-IN-CHAIN): `RulesGuardAdvisor` (`HIGHEST_PRECEDENCE + 100`, детерминированные правила) + `LlmJudgeGuardAdvisor` (`+150`, LLM-судья). Оба — до `MessageChatMemoryAdvisor` (`+200`); отказ — `GuardrailDeniedException` без `chain.nextCall()`, модель не вызывается, ответ не сохраняется. Параллельный запуск не используется.
+  - **Confidence gating — LLM-судья после генерации**: `ConfidenceService` + `JudgeService` (`judgeChatClient`, `qwen2.5:7b-instruct`, temperature 0.0). Низкая уверенность → пометка в UI, ответ сохраняется.
+  - **Greeting-router** — список активных тем для выбора; авто-выбор по эмбеддингам — Phase 4 (D-GLINER-RETIRED).
+  - **Spring AI advisors** — tool selection (`ToolSearchToolCallingAdvisor`), gate tool calls (`ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`). Зависимость `spring-ai-starter-tool-search-advisor` возвращается в Phase 19.
   - **Основная LLM** — judge, RAG post-processor, model router.
   - **Правила** — queue prioritization, reflection check.
   - Laya, Jev, `laya-java` не используются.
 - **SSRF** — `MediaFetcher` с `SsrfSafeDnsResolver` (D-SSRF-SPRING-AI).
 - **Whisper JNI** — native в `app/native/`, `System.load()` (D-WHISPER-JPACKAGE). **Smoke-тест загрузки в упакованном образе — Phase 13 (`13-05`), не Phase 18.**
-- **Pre-flight** (D-NLI-CRITICAL-IF-REFLECTION): критичные — LLM, модели, workspace, SQLite, `sqlite-vec`, GLiNER2.5-Decide; **NLI — критичная при `remembrancer.reflection.enabled=true`**; внешние CLI — если whitelist не пуст. **Seed-строки `soul`/`user_profile` созданы Flyway Phase 0; pre-flight только проверяет наличие (fallback D-F6).**
+- **Pre-flight** (D-NLI-CRITICAL-IF-REFLECTION): критичные — LLM, модели, workspace, SQLite, `sqlite-vec`; **NLI — критичная при `remembrancer.reflection.enabled=true`**; внешние CLI — если whitelist не пуст. **Seed-строки `soul`/`user_profile` созданы Flyway Phase 0; pre-flight только проверяет наличие (fallback D-F6).**
 - **NLI — fail-fast для рефлексии** (D-NO-FALLBACK-REFLECTION). NLI недоступна при запущенной рефлексии → падение с `failed_reason`.
 - **UI-редактор** (D-UI-EDITOR): `MarkdownEditorDialog` (RichTextFX + commonmark + WebView). Сохранение — `EditService`.
 - **Голос** — индикаторы: Слушаю → Распознаю → Думаю → Говорю (D-VOICE-INDICATORS-ORDER).
-- **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS, шаг `00-08`) — предусловие для Phase 3, 7, 13, 17, 18. Выполняется **до начала Phase 1**; шаги `00-05`…`00-07` от spike не зависят. Выбор tokenizer GLiNER фиксируется по итогам spike. При FAIL — `BLOCKED.md`.
+- **Spike внешних зависимостей** (D-SPIKE-EXTERNAL-DEPS, шаг `00-08`) — предусловие для Phase 3, 7, 13, 17, 18. Выполняется **до начала Phase 1**; шаги `00-05`…`00-07` от spike не зависят. Токенизатор NLI — собственная реализация `BertWordPieceTokenizer` (итог spike `00-08`). При FAIL — `BLOCKED.md`.
 
 ### Инварианты
 

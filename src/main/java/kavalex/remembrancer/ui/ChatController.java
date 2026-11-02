@@ -117,19 +117,16 @@ public class ChatController {
             return;
         }
 
-        // Greeting-router (шаг 03-05): тема определяется по первому сообщению сессии.
-        // Выполняется на executor, а не на FX-потоке: инференс GLiNER занимает ~300–500 мс CPU
-        // (spike 00/08). Сбой Decision-слоя не блокирует генерацию — реплика уже сохранена,
-        // а пользователь получает сообщение об ошибке и обычный ответ ассистента
-        // (FR-G-07 «не блокирует», FR-D-06 «ошибка не блокирует»).
+        // Роутер первого сообщения (шаг 03-05): тема определяется по первому сообщению
+        // сессии. Выполняется на executor, а не на FX-потоке. Сбой роутера не блокирует
+        // генерацию — реплика уже сохранена, пользователь получает сообщение об ошибке и
+        // обычный ответ ассистента (FR-G-07 «не блокирует», FR-D-06 «ошибка не блокирует»).
         executor.execute(() -> routeTopic(sessionId, text));
 
+        // Input guardrails выполняются в цепочке советников dialogChatClient — до вызова
+        // модели (D-GUARDRAILS-IN-CHAIN). При отказе стрим завершается
+        // GuardrailDeniedException, и координатор показывает отказ вместо ответа.
         StringBuffer answer = new StringBuffer();
-        // Input guardrails (шаг 03-06, D-GLINER-PARALLEL-GUARDRAILS, FR-D-13):
-        // Noul вызывается параллельно генерации на том же executor-потоке. При DENY
-        // генерация прерывается, пользователь видит отказ (не реплика). При ALLOW
-        // или исключении модельного слоя поведение — fail-fast без подмены (D-FAIL-FAST).
-        executor.execute(() -> streamCoordinator.runInputGuardrail(sessionId, text, answer));
         executor.execute(() -> streamCoordinator.startStream(sessionId, text, answer));
     }
 
@@ -142,8 +139,8 @@ public class ChatController {
     private void routeTopic(String sessionId, String firstMessage) {
         try {
             String currentTopicId = sessionService.currentTopicId();
-            TopicDecision decision = topicRouter.route(firstMessage, currentTopicId);
-            Platform.runLater(() -> topicPresenter.applyTopicDecision(sessionId, decision));
+            TopicDecision decision = topicRouter.route(currentTopicId);
+            Platform.runLater(() -> topicPresenter.applyTopicDecision(decision));
         } catch (RuntimeException ex) {
             log.error("Не удалось определить тему сессии (sessionId={}): {}",
                     sessionId, ex.getMessage(), ex);

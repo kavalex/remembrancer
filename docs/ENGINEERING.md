@@ -15,7 +15,7 @@
 ```
 ui → core / tasks → services → storage → SQLite
                       ↓
-     llm / nli / decision / media / voice / web / external
+     llm / nli / media / voice / web / external
 ```
 
 **Разрешённые направления зависимостей:**
@@ -23,11 +23,11 @@ ui → core / tasks → services → storage → SQLite
 | Слой | Может зависеть от |
 |---|---|
 | `ui` | `core`, `tasks`, `services`, `i18n` |
-| `core` | `tasks`, `services`, `llm`, `nli`, `decision`, `media`, `voice`, `web`, `external` |
-| `tasks` | `services`, `llm`, `nli`, `decision`, `media`, `voice`, `web`, `external` |
-| `services` | `storage`, `llm`, `nli`, `decision`, `media`, `voice`, `web`, `external` |
+| `core` | `tasks`, `services`, `llm`, `nli`, `media`, `voice`, `web`, `external` |
+| `tasks` | `services`, `llm`, `nli`, `media`, `voice`, `web`, `external` |
+| `services` | `storage`, `llm`, `nli`, `media`, `voice`, `web`, `external` |
 | `storage` | JDBC/драйверы SQLite, `config` |
-| `llm` / `nli` / `decision` / `media` / `voice` / `web` / `external` | внешние библиотеки, `config` |
+| `llm` / `nli` / `media` / `voice` / `web` / `external` | внешние библиотеки, `config` |
 | `config`, `i18n` | — (инфраструктурные, без бизнес-логики) |
 
 **Запрещено:**
@@ -39,6 +39,12 @@ ui → core / tasks → services → storage → SQLite
 **Порты и адаптеры.** Интерфейс объявляется в потребляющем слое (`services`, `core`), реализация — в слое-адаптере (`storage`, `llm`, …). Имена: `<X>Repository`, `<X>Client`, `<X>Service`, `<X>Port`. Реализации (Spring-бины) видимы фреймворку, но код потребителя зависит от интерфейса, а не от конкретного класса.
 
 **Изоляция вендорных типов.** Типы сторонних библиотек (`org.sqlite.*`, `ai.onnxruntime.*`, HTTP-клиенты, парсеры) не выставляются наружу как Spring-бины и не протекают в публичные API сервисов и задач. Обёртка/фабрика скрывает библиотеку за интерфейсом слоя.
+
+**Два JdbcTemplate** (D-READ-POOL-JDBCTEMPLATE). `storage` содержит оба бина: `jdbcTemplate` (`@Primary`, writer-pool, `maximumPoolSize=1`) и `readJdbcTemplate` (`read-pool`, 4–8). Правило выбора:
+- запись, а также **любое чтение внутри транзакции или `ConcurrencyGuard`** — `jdbcTemplate` (иначе чтение уйдёт на другой коннект и не увидит незакоммиченных данных);
+- самостоятельное чтение вне транзакции — `@Qualifier("readJdbcTemplate") JdbcTemplate`.
+
+`JdbcTransactionManager` привязан к `@Primary` (writer) DataSource; read-only транзакции не используются.
 
 ---
 
@@ -55,7 +61,6 @@ ui → core / tasks → services → storage → SQLite
 | `storage/` | Репозитории, `DataSource`, пулы, инфраструктура доступа к данным. |
 | `llm/` | LLM-клиент (`ChatClient`, `ChatClientConfig`). |
 | `nli/` | ONNX Runtime (NLI). |
-| `decision/` | GLiNER2.5-Decide (ONNX Runtime). |
 | `media/` | PlantUML, JFreeChart, изображения. |
 | `voice/` | Whisper, Voices. |
 | `web/` | Web Search, URL Fetch, MediaFetcher. |
@@ -118,15 +123,24 @@ Lombok — стандартный инструмент проекта. Обяз�
 |---|---|
 | `@Slf4j` | Любой класс с логированием (вместо ручного логгера). |
 | `@RequiredArgsConstructor` | Все Spring-бины (вместо ручных конструкторов). |
-| `@Getter` / `@Setter` | Только для изменяемых `@ConfigurationProperties`. |
-| `@Value` | Неизменяемые value-объекты (предпочтительно — `record`). |
-| `@Builder` | Сложные объекты и DTO с множеством полей. |
+| `@Getter` / `@Setter` | Только для изменяемых классов (не `record`). |
+| `@Value` | Неизменяемые value-объекты; только там, где `record` неприменим (наследование, поля-дженерики с инициализацией). |
+| `@Builder` | Только объекты с большим числом необязательных полей, собираемые из нескольких мест. Малые value-объекты и DTO — `record` с каноническим конструктором. |
+
+**Порядок выбора для value-объектов:** `record` → `record` + компактный конструктор (валидация/копирование) → `record` + `@DefaultValue` (для `@ConfigurationProperties`) → класс с `@Value` → класс с `@Builder`. `@Builder` не добавляется «на всякий случай»: его цена — неочевидный для читателя конструктор и потеря компактности на малых типах.
 
 **Запрещено:**
 - `@Data` на сущностях и бинах (порождает нежелательные `equals`/`hashCode`/setter-контракт).
 - `@SneakyThrows` (скрывает исключения).
 - `@EqualsAndHashCode` «по умолчанию» на сущностях с изменяемыми полями — только осознанно с `onlyExplicitlyIncluded`.
-- Использование Lombok для `@ConfigurationProperties` — там предпочтительны `record`/constructor binding.
+- Использование Lombok для `@ConfigurationProperties` — там обязателен `record`/constructor binding.
+- `@Builder` в коде, где объект собирается в одном месте из обязательных полей.
+
+**Дефолты `@ConfigurationProperties`-record.** Значение по умолчанию задаётся **одним** из двух способов, и только одним:
+- на компоненте record — `@DefaultValue("…")` (работает и когда ключ есть в `application.yml` с пустой секцией, и когда его нет);
+- в компактном конструкторе — только для `null`-объектов и коллекций.
+
+Дублировать значение одновременно в `application.yml`, в `@DefaultValue` и в компактном конструкторе запрещено (§8, «Дубль дефолта»).
 
 ---
 

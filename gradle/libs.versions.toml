@@ -8,9 +8,6 @@ sqliteJdbc = "3.53.2.1"
 sqliteVec = "0.1.9"
 flyway = "12.4.0"
 onnxruntime = "1.20.0"
-# DJL HuggingFaceTokenizer для DeBERTa-v3 токенизатора GLiNER2.5-Decide (шаг 03-02, spike 00-08).
-# Версия артефакта — 0.38.0; внутри jar native/lib/tokenizers.properties версия сборки 0.21.0-0.38.0.
-djlTokenizers = "0.38.0"
 
 javafx = "25.0.2"
 javafxPlugin = "0.1.0"
@@ -41,7 +38,6 @@ archunit-junit5                = { module = "com.tngtech.archunit:archunit-junit
 spring-ai-bom                       = { module = "org.springframework.ai:spring-ai-bom", version.ref = "springAi" }
 spring-ai-starter-model-ollama      = { module = "org.springframework.ai:spring-ai-starter-model-ollama" }
 spring-ai-starter-chat-memory-jdbc  = { module = "org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc" }
-spring-ai-starter-tool-search       = { module = "org.springframework.ai:spring-ai-starter-tool-search-advisor" }
 
 # --- Storage ---
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqliteJdbc" }
@@ -52,9 +48,6 @@ hikari = { module = "com.zaxxer:HikariCP" }
 
 # --- ONNX Runtime ---
 onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
-
-# --- Decision (GLiNER2.5-Decide tokenizer) ---
-djl-tokenizers = { module = "ai.djl.huggingface:tokenizers", version.ref = "djlTokenizers" }
 
 # --- JavaFX ---
 javafx-controls = { module = "org.openjfx:javafx-controls", version.ref = "javafx" }

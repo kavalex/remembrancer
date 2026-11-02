@@ -1,47 +1,42 @@
 # Текущий шаг
 
-**Фаза:** 03
-**Шаг:** 03-08
-**STATUS:** in_progress
-**Начат:** 2026-10-21T12:50:00+03:00
-**Обновлён:** 2026-10-24T15:13:00+03:00
+**Фаза:** 04
+**Шаг:** 04-06
+**STATUS:** phase_done
+**Начат:** 2026-11-02T12:00:00+03:00
+**Обновлён:** 2026-11-02T16:00:00+03:00
 
-## Прогресс (фаза 03)
+## Прогресс (фаза 04)
 
-- [x] 03-01 — ONNX Runtime Java API; загрузка ONNX-модели `GLiNER2.5-Decide-ONNX` в память
-- [x] 03-02 — DeBERTa-v3 tokenizer (DJL `ai.djl.huggingface:tokenizers:0.38.0`)
-- [x] 03-03 — `DecisionService`: `choose`, `score`, `noul` (приведён к эталону по `FIX-PLAN-2026-10-23.md`)
-- [x] 03-04 — `TopicRepository` к существующей таблице `topics`; список тем по умолчанию
-- [x] 03-05 — Greeting-router через GLiNER2.5-Decide `Choice` (пороги 0.7 / 0.4)
-- [x] 03-06 — Input guardrails (`Noul`) параллельно генерации; confidence gating (`Score`)
-- [x] 03-07 — Дерево тем в UI и заголовок чата
-- [ ] 03-08 — Команды `/topic`, `/topics`, `/new`
+- [x] 04-00 — Read-pool: второй `JdbcTemplate` (`readJdbcTemplate`); `scope`/`entity_id` в `vec_embeddings` — metadata-колонки (D-READ-POOL-JDBCTEMPLATE, D-VEC-SCOPE-METADATA, миграция `V2`)
+- [x] 04-01 — Кнопки «Удалить» и «Перепривязать» саммари (очистка `vec_embeddings`, `summaries_fts` — триггером)
+- [x] 04-02 — Перегенерация саммари через `superseded_by` (`SummaryRegenerationService`)
+- [x] 04-03 — Экран списка сессий + обработка архива (`SessionListView`, `SessionListService`, `ArchiveProcessingService`, `TabPane` в `MainWindow`)
+- [x] 04-04 — Векторный индекс саммари: `EmbeddingIndexService` (`verifyConsistency`, `backfill`), `VectorSearchService`, `EmbeddingBackfillRunner`
+- [x] 04-05 — `/search` — RRF (FTS5 `bm25` + cosine), `@Tool searchMemory`/`searchTopicMemory` в `RetrievalService`
+- [x] 04-06 — `/reindex` — `ReindexService` (FTS5 `'rebuild'` + бэкфилл эмбеддингов)
 
 ## Заметки
 
-Фаза 00 завершена (8/8).
-Фаза 01 завершена (5/5).
-Фаза 02 завершена (6/6).
-Фаза 03 в работе (2/8). Шаг 03-01: ONNX Runtime Java API + загрузка модели GLiNER2.5-Decide-ONNX — завершён.
-Шаг 03-02: DeBERTa-v3 tokenizer (DJL) — завершён. `DecisionTokenizer` (обёртка над DJL `HuggingFaceTokenizer`),
-`DecisionTokenizerConfig` (@Lazy) + `DecisionTokenizerInitializer` (ApplicationRunner), `tokenizerPath` в
-`RemembrancerProperties.Decision` (дефолт `models/decision/tokenizer.json`). `DecisionTokenizerTest` 8/8 на
-реальном `tokenizer.json` (round-trip, CLS/SEP, обрезка 512, fail-fast). Отклонение: `djlTokenizers = "0.38.0"`
-(артефакт), не `"0.21.0-0.38.0"` (нативная сборка) — см. `ralph/DECISIONS.md` 03/02.
-Шаг 03-03: **приведён к эталону по `ralph/FIX-PLAN-2026-10-23.md`** (2026-10-23). Проверено прогоном
-модели: `DecisionPromptGoldenTest` совпадает с `conversion/reference.json` (`input_ids` — 39 токенов,
-`marker_positions` `[4,6,8,17,19]`), `DecisionServiceIT` — 7 из 8 (порог ≥7/8), `DecisionModelIT`
-выполняется. Конвенция входа: точный формат промпта, `[CLS]`/`[SEP]` срезаются, `marker_positions` —
-точные индексы токенов `[L]` без смещения, вероятности нормируются softmax внутри вопроса.
-Метки `choose` включают описания тем (`[DESCRIPTION] label: desc`). Решение — `ralph/DECISIONS.md` 03/03.
-Шаг 03-04: `TopicRepository`/`TopicRow`/`JdbcTopicRepository`, `TopicIds.kebab` (транслитерация),
-`TopicSeedService` (seeding при пустой таблице, вызывается из `StartupInitializer`), 6 дефолтных тем
-в `application.yml`. Отклонения — `ralph/DECISIONS.md` 03/04.
-Шаг 03-05: `core/TopicDecision` (sealed) + `core/TopicRouter`, `SessionRepository.assignTopic`,
-`SessionService.assignTopic/currentTopicId`, вызов из `ChatController.send` на `chatExecutor`.
-Кнопки выбора темы — 03-07 (`ChatView.onTopicSelectionRequest` — точка подключения).
-Отклонения — `ralph/DECISIONS.md` 03/05.
-Шаг 03-06: input guardrails (`noul`) параллельно генерации; confidence gating (`score`).
+Фазы 00–03 завершены (см. историю ниже). **Фаза 04 завершена (7/7)** — включая шаг `04-00`,
+добавленный вне плана (read-pool + схема `vec_embeddings`).
+
+Что сделано в фазе 04: read-pool подключён вторым `JdbcTemplate` (D-READ-POOL-JDBCTEMPLATE);
+`vec_embeddings` перестроена миграцией `V2` — `scope`/`entity_id` стали metadata-колонками,
+поэтому KNN фильтруется по области (проверено `Vec0QuerySyntaxIT`); операции с саммари
+(удаление, перепривязка, регенерация через `superseded_by`); экран списка сессий с обработкой
+архива; `EmbeddingIndexService` + `VectorSearchService` (score = 1 − cosine distance);
+`/search` на RRF (`k = 60`, глубина каналов 50) и `@Tool searchMemory`/`searchTopicMemory`;
+`/reindex` пересобирает FTS5 (`'rebuild'`) и дозаполняет эмбеддинги.
+
+`./gradlew build` — SUCCESS, **268 тестов, 0 провалов, 0 пропущенных** (ArchUnit включён).
+
+Отложено: `pending_operations` (Phase 6), знания/артефакты в `/search` (Phase 5),
+пересоздание `vec_embeddings` при смене модели (Phase 12), эмбеддинг-роутер тем
+(`phases/phase-04-embedding-router/`, ручная итерация).
+
+См. `phases/phase-04/step-00-read-pool.md` … `step-06-reindex.md`, `ralph/DECISIONS.md`
+(записи `04/00` и `04/01–04/06`).
 
 ## История переходов
 
@@ -74,3 +69,12 @@
 - 2026-10-21 — завершён шаг 03-04, начат шаг 03-05
 - 2026-10-21 — завершён шаг 03-05, начат шаг 03-06
 - 2026-10-23 — шаг 03-03 приведён к эталону (`FIX-PLAN-2026-10-23.md`); golden-тест зелёный, состояние 03-06 сохраняется
+- 2026-10-26 — аудит фазы 03 (`phase-03-audit-fixup`): слои, фасады, дефолты конфигов, логи, распил `ChatController` — 8 фиксов
+- 2026-10-30 — переработка фазы 03 (`phase-03-refocus`): GLiNER2.5-Decide удалён, guardrails на правилах + LLM-судье, confidence на судье; 164 теста
+- 2026-10-30 — чистка (`phase-03-cleanup`): ObjectMapper-бин, `HikariPoolFactory`, INFO→DEBUG, удалена неиспользуемая зависимость, `RemembrancerProperties`→record
+- 2026-10-30 — фаза 03 завершена с переработкой, STATUS: phase_done; следующая — фаза 04
+- 2026-11-02 — начата фаза 04, шаг 04-00 (read-pool + схема `vec_embeddings`)
+- 2026-11-02 — завершены шаги 04-01, 04-02 (операции с саммари, регенерация)
+- 2026-11-02 — завершены шаги 04-03, 04-04 (список сессий, векторный индекс)
+- 2026-11-02 — завершён шаг 04-05 (`/search` RRF, `@Tool searchMemory`)
+- 2026-11-02 — завершён шаг 04-06 (`/reindex`); фаза 04 завершена, STATUS: phase_done; следующая — фаза 05

@@ -30,15 +30,9 @@ public class TopicPresenter {
     private final SessionService sessionService;
 
     /** Применяет решение маршрутизатора: привязка темы и/или показ выбора темы. */
-    public void applyTopicDecision(String sessionId, TopicDecision decision) {
+    public void applyTopicDecision(TopicDecision decision) {
         switch (decision) {
             case TopicDecision.KeepExisting ignored -> showTopicHeader(sessionService.currentTopicId());
-            case TopicDecision.AutoAssign auto -> {
-                sessionService.assignTopic(sessionId, auto.topicId());
-                chatView.hideTopicChoice();
-                chatView.setTopicHeader(auto.displayName());
-                refreshTree();
-            }
             case TopicDecision.NeedsSelection needs -> {
                 List<TopicOption> options = needs.options().stream()
                         .map(choice -> new TopicOption(choice.topicId(), choice.displayName()))

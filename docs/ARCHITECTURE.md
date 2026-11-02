@@ -39,7 +39,7 @@
 6. **Специализированные слои:**
    - **LLM** — Ollama (по умолчанию) или облако.
    - **NLI (ONNX Runtime)** — детекция противоречий.
-   - **Decision** — GLiNER2.5-Decide (ONNX) + встроенные Spring AI + правила + основная LLM.
+   - **Decision** — встроенные Spring AI advisors + правила + основная LLM (D-DECISION-SCOPE).
    - **Media** — PlantUML (диаграммы), JFreeChart (графики), изображения.
    - **Voice** — STT (Whisper), TTS (Voices).
    - **Web** — Web Search, URL Fetch (нативно на Java).
@@ -50,7 +50,7 @@
 ```
 UI → Оркестратор → Задачи → Сервисы → Репозитории → SQLite
                               ↓
-         LLM / NLI / Decision / Media / Voice / Web / External
+         LLM / NLI / Media / Voice / Web / External
 ```
 
 UI вызывает оркестратор напрямую через Java-методы. Оркестратор координирует задачи и сервисы. Задачи обращаются к специализированным слоям. Сервисы читают и пишут через репозитории.
@@ -125,7 +125,7 @@ UI вызывает оркестратор напрямую через Java-ме
 |---|---|
 | `dialog` | Полный: retrieval, calendar, external, knowledge, profile, soul, artifact, image, diagram, chart, web, edit |
 | `summarize` | Без `@Tool` |
-| `greeting-router` | Без `@Tool` (GLiNER2.5-Decide `Choice`) |
+| `greeting-router` | Без `@Tool` |
 | `reflection-l1/l2`, `l3-generation` | Без `@Tool` |
 | `user-reflection`, `soul-reflection` | Без `@Tool` |
 | `artifact-save` | `saveArtifact` |
@@ -171,7 +171,7 @@ public class ChatClientConfig {
 | `dialog` | Сообщение + контекст | Стриминговый ответ | qwen2.5:14b-instruct |
 | `summarize` | Транскрипт диалога | JSON (саммари) | qwen2.5:7b-instruct |
 | `raw-persist` | Сообщение | Запись в `messages` | — |
-| `greeting-router` | Первое сообщение | Тема | GLiNER2.5-Decide `Choice` |
+| `greeting-router` | Первое сообщение | Список тем для выбора | — (без LLM, Phase 4 — эмбеддинги) |
 | `reflection-l1` | Саммари темы | Флаги `contradicts` | qwen2.5:14b + NLI |
 | `reflection-l2` | Саммари разных тем | Флаги `contradicts` | qwen2.5:14b + NLI |
 | `l3-generation` | Все saved L1/L2 темы | L3 в `summaries` | qwen2.5:14b-instruct |
@@ -238,18 +238,20 @@ public class ChatClientConfig {
 
 ### 6.4 Группа «Внешние взаимодействия»
 
-- **GreetingService** — определение темы через GLiNER2.5-Decide `Choice`.
+- **GreetingService** — приветствие после завершения сессии (подтверждение/саммари).
 - **ExternalToolService** — запуск CLI: cwd, env whitelist, stdout-лимит, result-marker.
 - **WebSearchService** — DuckDuckGo.
 - **UrlFetchService** — `HttpClient` + `jsoup`. Защита через `MediaFetcher` (D-SSRF-SPRING-AI, I-30).
 
 ### 6.5 Группа «Инфраструктура»
 
-- **StartupChecker** — pre-flight. **Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`, **GLiNER2.5-Decide**; **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, I-24). Внешние CLI — условная (если whitelist не пуст).
+- **StartupChecker** — pre-flight. **Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`; **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, I-24). Внешние CLI — условная (если whitelist не пуст).
   - **Seed-строки `soul` и `user_profile`** (`id=1`) создаются Flyway-миграцией Phase 0 (см. §7). StartupChecker их **не создаёт** штатно — только **проверяет наличие** и восстанавливает дефолт, если строка удалена внешним вмешательством (fallback `D-F6`).
 - **ResourceMonitor** — фоновая проверка LLM (раз в 30 сек).
 - **PendingOperationsService** — очередь операций, auto-retry. `attempts` с 1; `failed` после 4 (D-E8, I-4, I-25, I-26).
-- **DecisionService** — обёртка над GLiNER2.5-Decide (ONNX Runtime Java API): `choose`, `score`, `noul`.
+- **TopicRouter** — тема первого сообщения: возвращает текущую тему либо список активных тем для выбора (Phase 4 добавит авто-выбор по эмбеддингам).
+- **ConfidenceService** — оценка надёжности ответа LLM-судьёй (`judgeChatClient`), сравнение с порогом.
+- **JudgeService** — единая точка вызова модели-судьи: input guardrail и confidence gating.
 - **DiagramService** — PlantUML → SVG (ELK layout, встроенный, D-PLANTUML-ELK).
 - **ChartService** — JFreeChart → SVG (через JFreeSVG) / PNG.
 - **VoiceService** — Whisper JNI (STT), Voices (TTS).
@@ -327,7 +329,7 @@ public class ChatClientConfig {
 
 **Особенности:**
 - `num-ctx: 16384` — достаточно для lazy retrieval (2–3K токенов).
-- NLI, GLiNER2.5-Decide, Whisper, Voices **остаются локальными** всегда.
+- NLI, Whisper, Voices **остаются локальными** всегда.
 - **Эмбеддинги всегда локальные** (`nomic-embed-text`, 768). Облачные LLM используются только для генерации текста и не влияют на `vec_embeddings` (D-EMBEDDINGS-LOCAL-ONLY, I-14, I-41).
 
 **Границы:** LLM-слой не знает о бизнес-логике. Получает промпт и `@Tool`-определения, возвращает ответ или стрим.
@@ -361,7 +363,7 @@ public class ChatClientConfig {
 
 | № | Точка | Механизм |
 |---|---|---|
-| 1 | greeting-router | GLiNER2.5-Decide (`Choice`) |
+| 1 | greeting-router | Эмбеддинги (`nomic-embed-text`, cosine по темам) — Phase 4 |
 | 2 | gate tool calls | Spring AI (`ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`) |
 | 3 | model router | Основная LLM (`@Tool selectModel`) |
 | 4 | tool selection | Spring AI (`ToolSearchToolCallingAdvisor`) |
@@ -369,41 +371,27 @@ public class ChatClientConfig {
 | 6 | queue prioritization | Правила |
 | 7 | reflection check | Правила |
 | 8 | RAG post-processor | Основная LLM + RRF/cosine |
-| 9 | input guardrails | GLiNER2.5-Decide (`Noul`) |
-| 10 | confidence gating | GLiNER2.5-Decide (`Score`) |
+| 9 | input guardrails | Правила + LLM-судья (Spring AI advisors) |
+| 10 | confidence gating | LLM-судья (пост-обработка) |
 
-### 11.1 GLiNER2.5-Decide
+**Историческое решение.** До аудита фазы 03 точки 1, 9, 10 обслуживала локальная классификационная модель GLiNER2.5-Decide. Она удалена (D-GLINER-RETIRED): 872 МБ артефакта, ~2.7 ГБ RSS, обучение на английском тексте при русскоязычном продукте, лимит 512 токенов и неоправданная цена на фоне трёх точек. Замена по точкам: 1 — эмбеддинги (дешевле, без лимита длины, мультиязычно, `topics.embedding` уже спроектирован); 9 — детерминированные правила + LLM-судья; 10 — LLM-судья.
 
-**Характеристики** (D-GLINER-ONNX-SETUP, D-GLINER-FP16-EXTERNAL-DATA):
-- 340M параметров, Apache-2.0, ONNX.
-- DeBERTa-v3-large энкодер.
-- Работает локально через ONNX Runtime Java API.
-- Два файла fp16: граф `model_fp16.onnx` (288 706 Б) и внешние веса `model_fp16.onnx_data` (872 044 544 Б); лежат рядом, не переименовываются. fp32 `model.onnx` не используется.
-- Загрузка модели при старте (~1.5 ГБ RAM).
-- Latency ~385 мс (p50, 64 токена, CPU).
-- **Tokenizer — DeBERTa-v3, DJL `ai.djl.huggingface:tokenizers:0.38.0`** (D-SPIKE-EXTERNAL-DEPS).
+### 11.1 Guardrails и confidence (D-GUARDRAILS-IN-CHAIN)
 
-**Контракт входа/выхода** (эталон `conversion/reference.json`, D-GLINER-PROMPT-CONTRACT):
-- Входы: `input_ids` INT64 `[batch, seq]`, `attention_mask` INT64 `[batch, seq]`, `marker_positions` INT64 `[batch, markers]`.
-- Выход: `logits` FLOAT `[batch, markers]` — один логит на маркер.
-- `[CLS]`/`[SEP]` в `input_ids` отсутствуют: токенизатор добавляет их обёрткой, сервис срезает первый и последний токены.
-- `marker_positions` — точные индексы токенов `[L]` без смещения.
-- Вероятности нормируются softmax **внутри одного вопроса**, сумма = 1.
-- Формат промпта: `([P] задача ([L] метка-1[L] метка-2 ) )[SEP_STRUCT] … [SEP_TEXT] текст`; текст приводится к нижнему регистру и разбивается на слова/пунктуацию.
+**Input guardrails (точка №9)** — два советника `ChatClient` в цепочке, до вызова модели:
 
-**`DecisionService`** — Spring-бин с тремя методами (FR-JEV-05):
-- `choose(String text, List<TopicCandidate> topics)` → `Choice` с распределением вероятностей; метки — `displayName`, при наличии `description` передаётся как `[DESCRIPTION]`.
-- `score(String text)` → `double`, `P(confident)` после softmax по двум меткам `confident`/`unconfident`.
-- `noul(String text)` → `Noul` (`ALLOW`/`DENY`).
+| Советник | Порядок | Что делает |
+|---|---|---|
+| `RulesGuardAdvisor` | `HIGHEST_PRECEDENCE + 100` | Детерминированно: пустой ввод, превышение `remembrancer.guardrails.max-length`, стоп-фразы из `remembrancer.guardrails.denylist` |
+| `LlmJudgeGuardAdvisor` | `HIGHEST_PRECEDENCE + 150` | LLM-судья (`judgeChatClient`): смысловые случаи, которые правилами не описать; отключается `remembrancer.judge.input-guard-enabled=false` |
 
-**Parallel guardrails** (D-GLINER-PARALLEL-GUARDRAILS):
-- input guardrails вызываются **параллельно** с началом генерации ответа LLM.
-- Если guardrail вернул «deny» — генерация прерывается.
-- Если «allow» — ответ уже готов или почти готов. Задержка ~385 мс скрыта.
+Советники реализуют `CallAdvisor` и `StreamAdvisor` напрямую (не `BaseAdvisor`: тот не умеет прерывать цепочку и оборачивает ошибки стрима). Отказ — `GuardrailDeniedException` без вызова `chain.nextCall()/nextStream()`, поэтому модель не вызывается, токены не тратятся, а запрос не попадает в историю диалога (оба советника снаружи `MessageChatMemoryAdvisor`, чей порядок `HIGHEST_PRECEDENCE + 200`).
 
-**Пороги greeting-router:** авто 0.7, показать список 0.4 (конфигурируемы).
+Отклонённая реплика не сохраняется как ответ ассистента: `ChatStreamCoordinator.onStreamError` распознаёт `GuardrailDeniedException`, показывает сообщение `guard.deny` и не пишет ответ в БД.
 
-**Fail-fast:** GLiNER2.5-Decide недоступна → операция падает. Pre-flight проверяет модель как критичную.
+**Confidence gating (точка №10)** — пост-обработка на `chatExecutor` после завершения стрима: `ConfidenceService.isLowConfidence(вопрос, ответ)` вызывает LLM-судью, сравнивает `score` с `remembrancer.confidence.threshold` и при низком значении показывает пометку `confidence.low`. Ответ при этом не блокируется и не удаляется; сбой судьи логируется и не ломает UX.
+
+**Почему не параллельно с генерацией.** Параллельный запуск guardrails существовал только чтобы скрыть 385 мс инференса GLiNER. С правилами и LLM-судьёй он давал бы гонки и сжигал токены на заведомо отклонённых запросах, поэтому D-GLINER-PARALLEL-GUARDRAILS отменено.
 
 ### 11.2 Spring AI встроенные
 
@@ -414,8 +402,6 @@ public class ChatClientConfig {
 
 - **Правила:** queue prioritization, reflection check — детерминированные проверки без ML.
 - **Основная LLM:** judge, RAG post-processor, model router.
-
-**Почему GLiNER2.5-Decide, а не Laya/Jev:** официального Java SDK для Laya нет; GLiNER2.5-Decide работает через стандартный ONNX Runtime Java API, меньше по размеру, покрывает три точки из десяти.
 
 ---
 
@@ -596,13 +582,12 @@ public class ChatClientConfig {
 | soul-reflection | qwen2.5:14b-instruct | gpt-4o | 0.3 |
 | **embed** | **nomic-embed-text (всегда)** | — | — |
 | NLI | rubert-base-cased-nli | — | ONNX |
-| Decision | GLiNER2.5-Decide | — | ONNX |
 | STT | Whisper ggml-base | — | JNI |
 | TTS | Voices | — | ONNX |
 
 **Правило** (D-EMBEDDINGS-LOCAL-ONLY, I-14, I-41): модель эмбеддингов **всегда локальная** (`nomic-embed-text`, 768). Облачные эмбеддинги (`text-embedding-3-small`) не используются — они несовместимы с `vec_embeddings float[768]` без разрушительной миграции (D-VEC0-ALTER-DESTRUCTIVE).
 
-`qwen2.5:3b` не используется. Greeting-router работает на GLiNER2.5-Decide.
+`qwen2.5:3b` не используется. Судья (guardrails, confidence) — `qwen2.5:7b-instruct` с температурой 0.0.
 
 ---
 
@@ -622,7 +607,7 @@ public class ChatClientConfig {
 ### 19.4 Pre-flight check
 **Почему:** пользователь не должен натыкаться на ошибки в середине диалога.
 **Что делает:** проверяет LLM, модели, workspace, SQLite, `sqlite-vec`, `processing`, `pending_operations`, версию схемы БД (таблица `schema_version`), душу, структуру БД.
-**Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`, **GLiNER2.5-Decide**, **NLI (при `remembrancer.reflection.enabled=true`)** (D-NLI-CRITICAL-IF-REFLECTION, I-24).
+**Критичные:** LLM, модели, workspace, SQLite, `sqlite-vec`, **NLI (при `remembrancer.reflection.enabled=true`)** (D-NLI-CRITICAL-IF-REFLECTION, I-24).
 **Seed-строки** `soul` и `user_profile` (`id=1`) создаются Flyway Phase 0 (см. §7); StartupChecker только проверяет их наличие. **Не пересобирает** категорию `self` (D-F5, I-33).
 
 ### 19.5 Очередь отложенных операций
@@ -689,7 +674,7 @@ Native-библиотеки в `app/native/`, загрузка через `Syste
 `(scope, entity_id)` — уникален. `EmbeddingRepository.upsert()`: `DELETE` + `INSERT` в одной транзакции (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
 
 ### 19.26 Spike внешних зависимостей (Phase 0)
-Проверка GLiNER2.5-Decide, `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG, Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI (D-SPIKE-EXTERNAL-DEPS). Выполняется **до начала Phase 1**; шаги `00-05`…`00-07` (concurrency, splash+LLM, чат-форма) от spike не зависят.
+Проверка `sqlite-vec` в jpackage, NLI ONNX, PlantUML ELK, JFreeChart SVG, Whisper JNI на Java 25, `chat_memory` с фиксированной версией Spring AI (D-SPIKE-EXTERNAL-DEPS). Выполняется **до начала Phase 1**; шаги `00-05`…`00-07` (concurrency, splash+LLM, чат-форма) от spike не зависят.
 
 ---
 
@@ -709,7 +694,6 @@ remembrancer/
 │   ├── storage/            # репозитории, DataSource/пулы, инфраструктура доступа к данным
 │   ├── llm/                # LLM-клиент (ChatClient, ChatClientConfig)
 │   ├── nli/                # ONNX Runtime (NLI)
-│   ├── decision/           # GLiNER2.5-Decide (ONNX Runtime)
 │   ├── media/              # PlantUML, JFreeChart, Images
 │   ├── voice/              # Whisper, Voices
 │   ├── web/                # Web Search, URL Fetch, MediaFetcher
@@ -724,7 +708,6 @@ remembrancer/
 │   ├── db/migration/              # Flyway (все таблицы, включая chat_memory)
 │   ├── knowledge-templates/       # шаблоны категории self
 │   ├── models/nli/
-│   ├── models/decision/           # GLiNER2.5-Decide ONNX
 │   ├── messages_ru.properties
 │   ├── messages_en.properties
 │   └── icons/
@@ -767,7 +750,7 @@ remembrancer/
 **Специализированные слои:**
 - LLM — вызывается задачами через `ChatClient`.
 - NLI — вызывается `ReflectionService`.
-- Decision — GLiNER2.5-Decide в 3 точках; Spring AI advisors — в оркестраторе.
+- Decision — Spring AI advisors (guardrails) и LLM-судья; правила — в сервисах.
 - Media, Voice, Web, External — вызываются задачами и сервисами.
 
 **Fail-fast:** ошибка в нижних слоях пробрасывается наверх. UI показывает ошибку.
@@ -787,7 +770,9 @@ remembrancer/
 | `remembrancer.session` | Таймаут сессии |
 | `remembrancer.reflection` | Расписание, ограничения, knowledge-check, **`enabled`** (влияет на критичность NLI, D-NLI-CRITICAL-IF-REFLECTION) |
 | `remembrancer.knowledge` | `review_after`, self-check |
-| `remembrancer.decision` | GLiNER2.5-Decide, пороги greeting-router |
+| `remembrancer.guardrails` | `max-length`, `denylist` входного фильтра |
+| `remembrancer.judge` | модель/температура LLM-судьи, `input-guard-enabled` |
+| `remembrancer.confidence` | порог пометки низкой уверенности |
 | `remembrancer.calendar` | Напоминания, окно догоняющих |
 | `remembrancer.pending` | Backoff, max attempts |
 | `remembrancer.preflight` | Проверки при старте |
@@ -828,7 +813,7 @@ OLLAMA_MAX_LOADED_MODELS=3
 | LLM недоступна во время суммаризации/рефлексии | Операция в очередь (`summarize`, `reflect`, I-4) |
 | Модель отсутствует | Экран диагностики с `ollama pull` |
 | NLI недоступна при рефлексии | Вся рефлексия падает, `failed_reason` в брифе (I-21) |
-| GLiNER2.5-Decide недоступна | Операция падает, без fallback |
+| LLM-судья недоступен | Операция падает, без fallback (D-FAIL-FAST) |
 | Crash | Реплики восстанавливаются из `messages`, `end_reason=crash` (I-1) |
 | Внешний инструмент превысил таймаут | Kill, лог, сообщение |
 | Ошибка инициализации БД | ERROR, блокировка старта |
@@ -853,7 +838,7 @@ OLLAMA_MAX_LOADED_MODELS=3
 
 **Уровни:**
 - INFO — старт/конец сессии, обработка, рефлексия, retry, инструменты, знания, retrieval.
-- DEBUG — вызовы LLM, SQL-запросы, GLiNER2.5-Decide.
+- DEBUG — вызовы LLM, SQL-запросы, решения guardrails и confidence.
 - WARN — только ресурсы.
 - ERROR — функциональные сбои, таймауты, ошибки парсинга.
 
@@ -868,7 +853,7 @@ OLLAMA_MAX_LOADED_MODELS=3
 **Что включает:**
 - JavaFX-приложение.
 - JRE (пользователь не устанавливает JVM отдельно, D-A2).
-- ONNX-модели: NLI, GLiNER2.5-Decide.
+- ONNX-модели: NLI.
 - Whisper-модель (`ggml-base`) + native-библиотеки в `app/native/`.
 - Voices-модель.
 - PlantUML (с ELK) и JFreeChart (jar).
@@ -903,7 +888,7 @@ OLLAMA_MAX_LOADED_MODELS=3
 - Репозитории: `SummaryRepository`, `SessionRepository`, `PendingOperationsRepository`, `EmbeddingRepository`, `KnowledgeRepository`, `ArtifactRepository`, `SoulRepository`, `UserProfileRepository`.
 - `SoulService`, `UserProfileService`, `EditService` (включая L3-ветку).
 - `KnowledgeInitializer`.
-- `RetrievalService`, `DecisionService`.
+- `RetrievalService`, `ConfidenceService`, `JudgeService`.
 - `ResultMarkerParser`, `FileAccessValidator`.
 
 **Integration:**

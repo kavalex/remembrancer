@@ -91,7 +91,7 @@ ZIP-файл с сырым диалогом завершённой сессии.
 
 Запускается по расписанию или вручную (`/reflect`, `/reflect user`).
 
-**Fail-fast:** если NLI, LLM или GLiNER2.5-Decide недоступны — **вся рефлексия падает** с явной ошибкой. Бриф содержит `failed_reason`. Не «продолжаем без NLI/L3/user/soul».
+**Fail-fast:** если NLI или LLM недоступны — **вся рефлексия падает** с явной ошибкой. Бриф содержит `failed_reason`. Не «продолжаем без NLI/L3/user/soul».
 
 **UI:** рефлексия отображается в статус-баре и **не блокирует UI**. Оверлей блокировки применяется только к операциям `archive`, `summarize`, `persist`.
 
@@ -151,27 +151,28 @@ ZIP-файл с сырым диалогом завершённой сессии.
 
 Native-расширение SQLite для векторного поиска. Загружается через `enableLoadExtension(true)` и `SELECT load_extension("vec0")`. Native-библиотеки (`vec0.so` / `.dylib` / `.dll`) упаковываются в jpackage-образ.
 
-### GLiNER2.5-Decide
+### Guardrails (input guardrails)
 
-ONNX-модель для типизированных решений (340M параметров, Apache-2.0, DeBERTa-v3-large энкодер). Работает локально через ONNX Runtime Java API. Заменяет Laya/Jev. Tokenizer — DeBERTa-v3.
+Проверка пользовательского ввода **до** вызова модели: `RulesGuardAdvisor` (детерминированные правила —
+пустой ввод, `remembrancer.guardrails.max-length`, `remembrancer.guardrails.denylist`) и
+`LlmJudgeGuardAdvisor` (LLM-судья на `judgeChatClient`).
 
-**Используется в трёх точках:**
-- **greeting-router** — `Choice` (выбор темы по первому сообщению);
-- **input guardrails** — `Noul` (allow / deny / abstain);
-- **confidence gating** — `Score` (порог уверенности).
+Оба — Spring AI-советники внутри цепочки `ChatClient`, **снаружи** `MessageChatMemoryAdvisor`:
+отклонённый запрос не попадает в историю диалога и не тратит токены (`D-GUARDRAILS-IN-CHAIN`).
+Отказ передаётся как `GuardrailDeniedException`, UI показывает `guard.deny`, ответ не сохраняется.
 
-**Примитивы:**
-- **Noul** — вопрос «да/нет» с калиброванной вероятностью.
-- **Choice** — выбор из списка с распределением вероятностей.
-- **Score** — оценка по шкале.
+### ConfidenceService
 
-**Guardrails** вызываются **параллельно** с началом генерации ответа LLM (см. `D-GLINER-PARALLEL-GUARDRAILS`).
+Spring-бин: оценка надёжности ответа ассистента. Вызывает `JudgeService.judgeAnswer(вопрос, ответ)`
+и сравнивает `score` с `remembrancer.confidence.threshold`. Пост-обработка: при низкой оценке
+показывается пометка `confidence.low`, **ответ не удаляется**. Сбой судьи логируется.
 
-**Fail-fast:** GLiNER2.5-Decide недоступна → операция падает с явной ошибкой. Pre-flight проверяет модель как критичную.
+### JudgeService
 
-### DecisionService
-
-Spring-бин-обёртка над GLiNER2.5-Decide. Загружает ONNX-модель при старте. Предоставляет три метода: `choose`, `score`, `noul`.
+Spring-бин — единая точка вызова модели-судьи `judgeChatClient` (`qwen2.5:7b-instruct`, температура 0.0).
+Две задачи с разными системными промптами: input guardrail (`JudgeVerdict`) и confidence gating
+(`ConfidenceVerdict`). Клиент создаётся без advisors и без памяти, чтобы вызов судьи не проходил
+через собственные guardrails.
 
 ### NLI (Natural Language Inference)
 
@@ -295,7 +296,7 @@ CLI-программа из **белого списка** (`application.yml`). �
 Проверка критичных ресурсов при старте: LLM, модели, workspace, SQLite, `sqlite-vec` extension, `processing`, `pending_operations`, версия схемы БД (таблица `schema_version`), душа, структура БД, ресурсы системы.
 
 **Критичные проверки:**
-- LLM, модели, workspace, SQLite, `sqlite-vec`, **GLiNER2.5-Decide**;
+- LLM, модели, workspace, SQLite, `sqlite-vec`;
 - **NLI** — если `remembrancer.reflection.enabled=true`.
 
 **Условные проверки:** внешние CLI — если whitelist не пуст.
@@ -379,7 +380,7 @@ LLM-агент, ведущий диалог. Имеет характер и ст
 - **«Frontmatter»** — не используется. Метаданные в БД.
 - **`file_schema_version`** — не существует. Версия схемы БД — таблица `schema_version` (единственная версия, `D-ALL-IN-SQLITE`).
 - **`db_schema_version`** как имя таблицы/поля — не используется. Понятие «версия схемы БД» относится к таблице `schema_version`.
-- **«Laya»**, **«Jev»**, **«Mermaid»**, **«GraalJS»**, **«Batik»**, **«SsrfFilter»** — заменены. См. `GLiNER2.5-Decide`, `PlantUML`, `JFreeChart`, `MediaFetcher`.
+- **«Laya»**, **«Jev»**, **«Mermaid»**, **«GraalJS»**, **«Batik»**, **«SsrfFilter»** — заменены. См. `PlantUML`, `JFreeChart`, `MediaFetcher`.
 - **`/soul edit`** — команда не вводится (`D-SOUL-EDIT-COMMAND`). Используйте `/edit soul` или кнопку в `SoulView`.
 
 ---

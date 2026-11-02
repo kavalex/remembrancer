@@ -6,9 +6,8 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Positive;
-import lombok.Getter;
-import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
@@ -19,274 +18,263 @@ import java.util.List;
  * <p>Регистрируется через {@code @ConfigurationPropertiesScan} на
  * {@code RemembrancerConfig}. Значения валидируются при старте ({@code @Validated},
  * JSR-303): некорректная конфигурация прерывает запуск (ENGINEERING §3.3).
+ *
+ * <p><b>Запись (record), а не изменяемый класс.</b> Конфигурация — неизменяемый снимок
+ * на старте: constructor binding Spring Boot, отсутствие сеттеров и полей-мутаторов
+ * (ENGINEERING §3.3, §4). Отсутствующие в {@code application.yml} секции подставляет
+ * компактный конструктор — дефолт задан <b>один раз</b>, в этом файле, и не дублируется
+ * в {@code application.yml} (ENGINEERING §8, «дубль дефолта»).
  */
-@Getter
-@Setter
 @Validated
 @ConfigurationProperties(prefix = "remembrancer")
-public class RemembrancerProperties {
+public record RemembrancerProperties(
+        /**
+         * Корень рабочей директории (БД, промпты, архивы). Дефолта нет намеренно:
+         * значение задаётся в {@code application.yml} (единственный источник).
+         */
+        @NotBlank String workspace,
+
+        /**
+         * Язык интерфейса (FR-I18N). По умолчанию — русский.
+         */
+        @NotBlank String locale,
+
+        @Valid Llm llm,
+        @Valid Session session,
+        @Valid Reflection reflection,
+        @Valid Knowledge knowledge,
+        @Valid Guardrails guardrails,
+        @Valid Judge judge,
+        @Valid Confidence confidence,
+        @Valid Topics topics,
+        @Valid Preflight preflight,
+        @Valid Pending pending,
+        @Valid ExternalTools externalTools,
+        @Valid Websearch websearch,
+        @Valid Images images,
+        @Valid Tasks tasks
+) {
 
     /**
-     * Корень рабочей директории (БД, промпты, архивы). Дефолт задаётся один раз —
-     * {@code application.yml}.
+     * Подставляет дефолты для секций, отсутствующих в конфигурации. Boot передаёт
+     * {@code null} для незаданных компонентов записи, поэтому вся логика дефолтов
+     * собрана здесь.
      */
-    @NotBlank
-    private String workspace;
+    public RemembrancerProperties {
+        locale = locale == null ? "ru" : locale;
+        llm = llm == null ? new Llm("ollama") : llm;
+        session = session == null ? new Session(60) : session;
+        reflection = reflection == null ? new Reflection(true, "0 0 2 * * *") : reflection;
+        knowledge = knowledge == null ? new Knowledge("3m") : knowledge;
+        guardrails = guardrails == null ? new Guardrails(4_000, List.of()) : guardrails;
+        judge = judge == null ? new Judge("qwen2.5:7b-instruct", 0.0, true) : judge;
+        confidence = confidence == null ? new Confidence(0.6) : confidence;
+        topics = topics == null ? new Topics(List.of()) : topics;
+        preflight = preflight == null ? new Preflight(new Preflight.Checks(true, true)) : preflight;
+        pending = pending == null ? new Pending(4, List.of(1, 5, 15, 60)) : pending;
+        externalTools = externalTools == null
+                ? new ExternalTools(List.of(), List.of("PATH", "HOME", "LANG"), 1)
+                : externalTools;
+        websearch = websearch == null ? new Websearch(5) : websearch;
+        images = images == null
+                ? new Images(10, List.of("png", "jpg", "jpeg", "gif", "webp", "svg"))
+                : images;
+        tasks = tasks == null ? new Tasks(new Tasks.Summarize("qwen2.5:7b-instruct", 0.1, 12_000)) : tasks;
+    }
+
+    public record Llm(
+            /**
+             * Провайдер LLM: {@code ollama} (локально), {@code openai}, {@code hybrid}.
+             */
+            @DefaultValue("ollama") @NotBlank String provider
+    ) {
+    }
+
+    public record Session(
+            @DefaultValue("60") @Positive int timeoutMinutes
+    ) {
+    }
+
+    public record Reflection(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("0 0 2 * * *") @NotBlank String schedule
+    ) {
+    }
+
+    public record Knowledge(
+            /**
+             * Интервал ревью по умолчанию, например {@code 3m} (3 месяца).
+             */
+            @DefaultValue("3m") @NotBlank String defaultReviewInterval
+    ) {
+    }
 
     /**
-     * Язык интерфейса (FR-I18N). По умолчанию — русский.
+     * Детерминированные input guardrails (WF-21 точка №9, FR-D-13).
+     *
+     * <p>Подключаются в цепочку {@code ChatClient} как {@code llm.RulesGuardAdvisor} и
+     * выполняются <b>до</b> вызова модели — отклонённый запрос не расходует токены и не
+     * порождает ответа (D-GUARDRAILS-IN-CHAIN).
      */
-    @NotBlank
-    private String locale = "ru";
+    public record Guardrails(
+            /**
+             * Максимальная длина пользовательской реплики в символах; длиннее — отказ
+             * без обращения к модели.
+             */
+            @DefaultValue("4000") @Positive int maxLength,
 
-    @Valid
-    private Llm llm = new Llm();
-
-    @Valid
-    private Session session = new Session();
-
-    @Valid
-    private Reflection reflection = new Reflection();
-
-    @Valid
-    private Knowledge knowledge = new Knowledge();
-
-    @Valid
-    private Decision decision = new Decision();
-
-    @Valid
-    private Confidence confidence = new Confidence();
-
-    @Valid
-    private Topics topics = new Topics();
-
-    @Valid
-    private Preflight preflight = new Preflight();
-
-    @Valid
-    private Pending pending = new Pending();
-
-    @Valid
-    private ExternalTools externalTools = new ExternalTools();
-
-    @Valid
-    private Websearch websearch = new Websearch();
-
-    @Valid
-    private Images images = new Images();
-
-    @Valid
-    private Tasks tasks = new Tasks();
-
-    @Getter
-    @Setter
-    public static class Llm {
-        /**
-         * Провайдер LLM: {@code ollama} (локально), {@code openai}, {@code hybrid}.
-         */
-        @NotBlank
-        private String provider = "ollama";
-    }
-
-    @Getter
-    @Setter
-    public static class Session {
-        @Positive
-        private int timeoutMinutes = 60;
-    }
-
-    @Getter
-    @Setter
-    public static class Reflection {
-        private boolean enabled = true;
-
-        @NotBlank
-        private String schedule = "0 0 2 * * *";
-    }
-
-    @Getter
-    @Setter
-    public static class Knowledge {
-        /**
-         * Интервал ревью по умолчанию, например {@code 3m} (3 месяца).
-         */
-        @NotBlank
-        private String defaultReviewInterval = "3m";
-    }
-
-    @Getter
-    @Setter
-    public static class Decision {
-        @Valid
-        private GreetingRouter greetingRouter = new GreetingRouter();
-
-        /**
-         * Путь к файлу модели GLiNER2.5-Decide (ONNX, шаг 03-01). Абсолютный путь
-         * используется как есть, относительный — от корня workspace
-         * ({@link WorkspaceInitializer#getWorkspaceRoot()}). Дефолт задан один раз здесь,
-         * в {@code application.yml} не дублируется (ENGINEERING §3.3, §8).
-         *
-         * <p><b>Имя файла — fp16-вариант.</b> Выгрузка {@code onnx-community/GLiNER2.5-Decide-ONNX}
-         * хранит веса во внешнем файле: граф {@code model_fp16.onnx} (~289 КБ) ссылается на
-         * {@code model_fp16.onnx_data} (872044544 Б, это и есть «≈832 МБ» из spike 00/08).
-         * <b>Оба файла обязательны и не переименовываются</b> — ссылка на внешние данные хранится
-         * внутри графа, и переименование любого из них ломает загрузку (D-GLINER-FP16-EXTERNAL-DATA).
-         * {@code model.onnx} из того же репозитория — fp32-граф с весами на 1,62 ГБ, он здесь
-         * не используется.
-         */
-        @NotBlank
-        private String modelPath = "models/decision/model_fp16.onnx";
-
-        /**
-         * Путь к {@code tokenizer.json} DeBERTa-v3 токенизатора (шаг 03-02). Поставляется вместе
-         * с моделью (та же выгрузка onnx-community/GLiNER2.5-Decide-ONNX), поэтому размещается в
-         * {@code <workspace>/models/decision/} (согласованность с {@link #modelPath}, 03-01).
-         * Дефолт задан один раз здесь, в {@code application.yml} не дублируется (ENGINEERING §3.3, §8).
-         */
-        @NotBlank
-        private String tokenizerPath = "models/decision/tokenizer.json";
-
-        /**
-         * Число intra-op потоков CPU для ONNX Runtime (spike 00/08: 1 поток).
-         */
-        @Positive
-        private int threads = 1;
-
-        @Getter
-        @Setter
-        public static class GreetingRouter {
-            private double thresholdAuto = 0.7;
-            private double thresholdList = 0.4;
+            /**
+             * Стоп-фразы (без учёта регистра): запрос, содержащий любую из них,
+             * отклоняется правилом до вызова модели. Пустой список — правило выключено.
+             */
+            List<String> denylist
+    ) {
+        public Guardrails {
+            denylist = denylist == null ? List.of() : List.copyOf(denylist);
         }
     }
 
     /**
-     * Confidence gating (шаг 03-06, WF-21 точка №10, FR-JEV-07).
+     * LLM-судья (WF-21 точки №5, №9, №10).
      *
-     * <p>Порог — единственная настройка: {@code DecisionService.score} возвращает
-     * {@code P(confident)} в {@code [0, 1]}, вызывающий код сравнивает его с порогом.
-     * Дефолт {@code 0.6} задан один раз здесь и <b>не дублируется</b> в
-     * {@code application.yml} (ENGINEERING §8, «дубль дефолта»); значение — стартовое,
-     * калибровка порога — Phase 7.
+     * <p>Один клиент {@code judgeChatClient} обслуживает две задачи с разными системными
+     * промптами: input guardrail и confidence gating. Модель — отдельная от диалоговой:
+     * судья работает на коротких текстах, поэтому меньше и дешевле (qwen2.5:7b).
      */
-    @Getter
-    @Setter
-    public static class Confidence {
+    public record Judge(
+            @DefaultValue("qwen2.5:7b-instruct") @NotBlank String model,
 
-        /**
-         * Порог уверенности: при {@code score < threshold} в UI добавляется пометка
-         * «Низкая уверенность, проверьте», ответ при этом не блокируется (WF-21 §23).
-         */
-        @DecimalMin("0.0")
-        @DecimalMax("1.0")
-        private double threshold = 0.6;
+            /**
+             * Температура 0 — судейские вердикты должны быть воспроизводимыми.
+             */
+            @DefaultValue("0.0") @DecimalMin("0.0") @DecimalMax("2.0") double temperature,
+
+            /**
+             * Включить LLM-судью в input guardrail. Выключение оставляет только
+             * детерминированные правила ({@link Guardrails}).
+             */
+            @DefaultValue("true") boolean inputGuardEnabled
+    ) {
+    }
+
+    /**
+     * Confidence gating (WF-21 точка №10, FR-JEV-07).
+     *
+     * <p>{@code ConfidenceService} возвращает оценку уверенности в {@code [0, 1]},
+     * вызывающий код сравнивает её с порогом. Значение — стартовое, калибровка
+     * порога — Phase 7.
+     */
+    public record Confidence(
+            /**
+             * Порог уверенности: при {@code score < threshold} в UI добавляется пометка
+             * «Низкая уверенность, проверьте», ответ при этом не блокируется (WF-21 §23).
+             */
+            @DefaultValue("0.6") @DecimalMin("0.0") @DecimalMax("1.0") double threshold
+    ) {
     }
 
     /**
      * Настройки тем (шаг 03-04, FR-G-06).
      *
-     * <p><b>Дефолтного списка тем в классе нет намеренно</b> (ENGINEERING §8, «Дубль дефолта»):
+     * <p><b>Дефолтного списка тем в коде нет намеренно</b> (ENGINEERING §8, «Дубль дефолта»):
      * единственный источник значений — {@code application.yml}, секция
      * {@code remembrancer.topics.defaults}. Пустой список в конфигурации прерывает запуск
-     * ({@code @NotEmpty}) — приложению без тем нельзя работать: greeting-router (03-05)
+     * ({@code @NotEmpty}) — приложению без тем нельзя работать: роутер первого сообщения (03-05)
      * и дерево тем (03-07) строятся на них.
      */
-    @Getter
-    @Setter
-    public static class Topics {
-
-        /** Темы, которые добавляются при первом запуске в пустую таблицу {@code topics}. */
-        @Valid
-        @NotEmpty
-        private List<DefaultTopic> defaults = List.of();
+    public record Topics(
+            /**
+             * Темы, которые добавляются при первом запуске в пустую таблицу {@code topics}.
+             */
+            @Valid @NotEmpty List<DefaultTopic> defaults
+    ) {
+        public Topics {
+            defaults = defaults == null ? List.of() : List.copyOf(defaults);
+        }
 
         /**
          * Одна дефолтная тема из конфигурации.
          *
          * @param topicId     идентификатор (kebab-case, как даёт {@code TopicIds.kebab})
-         * @param displayName отображаемое имя (метка классификатора GLiNER, 03-05)
+         * @param displayName отображаемое имя темы
          * @param description описание темы (необязательно)
          */
-        @Getter
-        @Setter
-        public static class DefaultTopic {
-
-            @NotBlank
-            private String topicId;
-
-            @NotBlank
-            private String displayName;
-
-            private String description;
+        public record DefaultTopic(
+                @NotBlank String topicId,
+                @NotBlank String displayName,
+                String description
+        ) {
         }
     }
 
-    @Getter
-    @Setter
-    public static class Preflight {
-        @Valid
-        private Checks checks = new Checks();
+    public record Preflight(
+            @Valid Checks checks
+    ) {
+        public Preflight {
+            checks = checks == null ? new Checks(true, true) : checks;
+        }
 
-        @Getter
-        @Setter
-        public static class Checks {
-            private boolean llm = true;
-            private boolean models = true;
+        public record Checks(
+                @DefaultValue("true") boolean llm,
+                @DefaultValue("true") boolean models
+        ) {
         }
     }
 
-    @Getter
-    @Setter
-    public static class Pending {
-        @Positive
-        private int maxAttempts = 4;
-
-        @NotEmpty
-        private List<Integer> backoffMinutes = List.of(1, 5, 15, 60);
+    public record Pending(
+            @DefaultValue("4") @Positive int maxAttempts,
+            @NotEmpty List<Integer> backoffMinutes
+    ) {
+        public Pending {
+            backoffMinutes = backoffMinutes == null ? List.of(1, 5, 15, 60) : List.copyOf(backoffMinutes);
+        }
     }
 
-    @Getter
-    @Setter
-    public static class ExternalTools {
-        private List<String> allowed = List.of();
-        private List<String> envWhitelist = List.of("PATH", "HOME", "LANG");
-        private int stdoutLimitMb = 1;
+    public record ExternalTools(
+            List<String> allowed,
+            List<String> envWhitelist,
+            @DefaultValue("1") int stdoutLimitMb
+    ) {
+        public ExternalTools {
+            allowed = allowed == null ? List.of() : List.copyOf(allowed);
+            envWhitelist = envWhitelist == null
+                    ? List.of("PATH", "HOME", "LANG")
+                    : List.copyOf(envWhitelist);
+        }
     }
 
-    @Getter
-    @Setter
-    public static class Websearch {
-        @Positive
-        private int rateLimitPerMinute = 5;
+    public record Websearch(
+            @DefaultValue("5") @Positive int rateLimitPerMinute
+    ) {
     }
 
-    @Getter
-    @Setter
-    public static class Images {
-        @Positive
-        private int maxSizeMb = 10;
-
-        @NotEmpty
-        private List<String> allowedExtensions = List.of("png", "jpg", "jpeg", "gif", "webp", "svg");
+    public record Images(
+            @DefaultValue("10") @Positive int maxSizeMb,
+            @NotEmpty List<String> allowedExtensions
+    ) {
+        public Images {
+            allowedExtensions = allowedExtensions == null
+                    ? List.of("png", "jpg", "jpeg", "gif", "webp", "svg")
+                    : List.copyOf(allowedExtensions);
+        }
     }
 
-    @Getter
-    @Setter
-    public static class Tasks {
-        @Valid
-        private Summarize summarize = new Summarize();
+    public record Tasks(
+            @Valid Summarize summarize
+    ) {
+        public Tasks {
+            summarize = summarize == null ? new Summarize("qwen2.5:7b-instruct", 0.1, 12_000) : summarize;
+        }
 
-        @Getter
-        @Setter
-        public static class Summarize {
-            @NotBlank
-            private String model = "qwen2.5:7b-instruct";
+        public record Summarize(
+                @DefaultValue("qwen2.5:7b-instruct") @NotBlank String model,
+                @DefaultValue("0.1") double temperature,
 
-            private double temperature = 0.1;
-
-            /** Бюджет символов транскрипта для LLM (запас ниже num-ctx 16384; Step 02-01). */
-            @Positive
-            private int transcriptMaxChars = 12_000;
+                /**
+                 * Бюджет символов транскрипта для LLM (запас ниже num-ctx 16384; Step 02-01).
+                 */
+                @DefaultValue("12000") @Positive int transcriptMaxChars
+        ) {
         }
     }
 }

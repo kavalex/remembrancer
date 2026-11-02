@@ -1,5 +1,10 @@
 # Шаг 03-02: DeBERTa-v3 tokenizer (по итогам spike 00-08 — DJL)
 
+> **Отменён (D-GLINER-RETIRED).** Шаг описан для DeBERTa-v3 tokenizer (DJL) под GLiNER2.5-Decide. Модель и зависимость `djl-tokenizers` удалены из проекта (D-GLINER-RETIRED); для NLI Phase 7 используется собственная реализация `BertWordPieceTokenizer`.
+>
+> Актуальная замена: [`phases/phase-03-refocus/`](../phase-03-refocus/README.md).
+> Текст ниже сохранён как исторический и не является действующим заданием.
+
 ## Мета
 
 | Поле | Значение |

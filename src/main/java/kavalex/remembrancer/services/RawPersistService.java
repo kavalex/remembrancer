@@ -59,7 +59,7 @@ public class RawPersistService {
                         messageRepository.append(sessionId, role, content, ts);
                         sessionRepository.incrementMessageCount(sessionId);
                     }));
-            log.info("Реплика сохранена (session_id={}, role={})", sessionId, role);
+            log.debug("Реплика сохранена (session_id={}, role={})", sessionId, role);
         } catch (RuntimeException ex) {
             log.error("Ошибка записи реплики (session_id={}, role={}): {}",
                     sessionId, role, ex.getMessage(), ex);
