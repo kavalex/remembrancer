@@ -1,16 +1,16 @@
 # Текущий шаг
 
 **Фаза:** 05
-**Шаг:** 05-03
+**Шаг:** 05-04
 **STATUS:** in_progress
 **Начат:** 2026-11-04T10:00:00+03:00
-**Обновлён:** 2026-11-04T14:00:00+03:00
+**Обновлён:** 2026-11-04T16:00:00+03:00
 
 ## Прогресс (фаза 05)
 
 - [x] 05-01 — Модель артефактов и `@Tool saveArtifact/listArtifacts/readArtifact`
 - [x] 05-02 — Векторизация артефактов и UI-список
-- [ ] 05-03 — Модель знаний (`KnowledgeRepository`, `KnowledgeRow`, `KnowledgeCategory`)
+- [x] 05-03 — Модель знаний (`KnowledgeRepository`, `KnowledgeRow`, `KnowledgeCategory`)
 - [ ] 05-04 — `KnowledgeInitializer`: `self` из шаблонов, `commit_hash`
 - [ ] 05-05 — `@Tool listKnowledge/readKnowledge/getProfile`
 - [ ] 05-06 — Команда `/knowledge` (add/self/tools/stale/open/verify/postpone/refresh)
@@ -67,3 +67,4 @@
 - 2026-11-04 — правка спецификаций фазы 05 (`phase-05-plan-fixup`), код не менялся
 - 2026-11-04 — начата фаза 05, шаг 05-01
 - 2026-11-04 — завершён шаг 05-02 (векторизация артефактов, экран артефактов), начат шаг 05-03
+- 2026-11-04 — завершён шаг 05-03 (модель знаний, порт и JDBC-репозиторий, `KnowledgeService`), начат шаг 05-04
