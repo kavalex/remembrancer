@@ -205,7 +205,6 @@ public class KnowledgeInitializer {
         String template = readTemplate(category);
         String body = stripHeading(template);
         List<KnowledgeRow> templateRows = knowledgeRepository.findBySource(SOURCE_TEMPLATE).stream()
-                .filter(row -> SOURCE_TEMPLATE.equals(row.source()))
                 .filter(row -> row.category().equals(category.dbValue()))
                 .toList();
         KnowledgeRow missingRow = templateRows.isEmpty()

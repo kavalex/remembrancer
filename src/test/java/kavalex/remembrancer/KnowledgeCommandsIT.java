@@ -8,6 +8,7 @@ import kavalex.remembrancer.services.KnowledgeService;
 import kavalex.remembrancer.storage.KnowledgeRepository;
 import kavalex.remembrancer.storage.KnowledgeRow;
 import kavalex.remembrancer.ui.ChatView;
+import kavalex.remembrancer.ui.EditCoordinator;
 import kavalex.remembrancer.ui.KnowledgeCommandHandler;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,6 +111,7 @@ class KnowledgeCommandsIT {
         knowledgeInitializer.initializeIfEmpty();
         this.handler = new KnowledgeCommandHandler(
                 knowledgeService, knowledgeInitializer, Mockito.mock(ChatView.class), i18n,
+                Mockito.mock(EditCoordinator.class),
                 command -> {
                     try {
                         command.run();

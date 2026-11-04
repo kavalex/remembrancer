@@ -6,6 +6,7 @@ import kavalex.remembrancer.services.KnowledgeCategory;
 import kavalex.remembrancer.services.KnowledgeInitializer;
 import kavalex.remembrancer.services.KnowledgeService;
 import kavalex.remembrancer.services.KnowledgeService.KnowledgeDetail;
+import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.KnowledgeService.KnowledgeRef;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +33,10 @@ import java.util.Locale;
  * <p>Обновление знаний в Phase 5 работает без сети: {@code refresh self|all|<id>}
  * перечитывает локальные шаблоны ({@link KnowledgeInitializer}), а HTTP-обход
  * {@code sources} появится в Phase 11 (шаг {@code 11-02}).
+ *
+ * <p>{@code add} и {@code open} открывают {@link MarkdownEditorDialog} через
+ * {@link EditCoordinator} — так требует WF-17 («создать и сразу отредактировать»);
+ * ответ команды по-прежнему не персистится (I-22).
  */
 @Slf4j
 @Component
@@ -51,14 +56,10 @@ public class KnowledgeCommandHandler {
     private final KnowledgeInitializer knowledgeInitializer;
     private final ChatView chatView;
     private final I18n i18n;
+    private final EditCoordinator editCoordinator;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
-
-    /** Подсказки подкоманд для автодополнения (прокси к сервису). */
-    public List<String> hints() {
-        return knowledgeService.commandHints();
-    }
 
     /**
      * Разбирает и исполняет подкоманду.
@@ -130,9 +131,11 @@ public class KnowledgeCommandHandler {
         submit(() -> {
             KnowledgeRef created = knowledgeService.createRef(
                     category, "global", displayName, "", null, "user");
-            String text = i18n.get("knowledge.added", created.knowledgeId())
-                    + "\n" + i18n.get("knowledge.hint.open", created.knowledgeId());
-            Platform.runLater(() -> chatView.showInfo(text));
+            String added = i18n.get("knowledge.added", created.knowledgeId());
+            Platform.runLater(() -> {
+                chatView.showInfo(added);
+                editCoordinator.open(EditEntity.KNOWLEDGE, created.knowledgeId());
+            });
         });
     }
 
@@ -148,13 +151,12 @@ public class KnowledgeCommandHandler {
                 Platform.runLater(() -> chatView.showError(i18n.get("knowledge.notFound", knowledgeId)));
                 return;
             }
-            String body = detail.content().isBlank()
-                    ? i18n.get("knowledge.body.empty")
-                    : detail.content();
-            String text = detail.displayName() + " [" + detail.category().dbValue() + "]\n\n"
-                    + body
-                    + "\n\n" + i18n.get("knowledge.hint.open", knowledgeId);
-            Platform.runLater(() -> chatView.showInfo(text));
+            String header = i18n.get("knowledge.list.detail.title",
+                    detail.displayName(), detail.category().dbValue());
+            Platform.runLater(() -> {
+                chatView.showInfo(header);
+                editCoordinator.open(EditEntity.KNOWLEDGE, knowledgeId);
+            });
         });
     }
 

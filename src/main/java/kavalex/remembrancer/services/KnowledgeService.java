@@ -140,16 +140,12 @@ public class KnowledgeService {
         String source = "artifact:" + artifactId;
 
         String resolvedScope = resolveScope(scope);
-        String display = name;
-        if (display == null || display.isBlank()) {
-            throw new IllegalArgumentException("Имя знания не может быть пустым");
-        }
-        String slug = uniqueSlug(resolvedScope, display);
+        String slug = uniqueSlug(resolvedScope, name);
         KnowledgeRow row = new KnowledgeRow(
                 EntityIds.knowledge(),
                 category.dbValue(),
                 resolvedScope,
-                display,
+                name,
                 slug,
                 artifact.content(),
                 "1",
@@ -336,13 +332,6 @@ public class KnowledgeService {
             throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
         }
         log.info("Ревью отложено: id={}, review_after={}", knowledgeId, reviewAfter);
-    }
-
-    /**
-     * Подсказки подкоманд {@code /knowledge} (шаг 05-05; вывод в UI — шаг 05-06).
-     */
-    public List<String> commandHints() {
-        return List.of("add", "self", "tools", "stale", "open", "verify", "postpone", "from", "refresh");
     }
 
     /**

@@ -170,18 +170,17 @@ class KnowledgeInitializerTest {
     }
 
     @Test
-    void refreshTemplates_skipsUserRows() {
+    void refreshTemplates_readsOnlyTemplateRows() {
         KnowledgeRow templateRow = selfRow("old", Instant.now().plus(Duration.ofDays(30)));
-        KnowledgeRow userRow = new KnowledgeRow("kn-user", "general", KnowledgeRow.SCOPE_GLOBAL,
-                "Пользовательское", "user-row", "текст", "1", null, Instant.now(), null, null, null,
-                false, "user");
         when(knowledgeRepository.findBySource(KnowledgeInitializer.SOURCE_TEMPLATE))
-                .thenReturn(List.of(templateRow, userRow));
+                .thenReturn(List.of(templateRow));
         when(gitCommitReader.currentCommit()).thenReturn(Optional.empty());
 
         initializer.refreshTemplates();
 
-        verify(knowledgeRepository, never()).updateContent(eq(userRow.knowledgeId()), anyString(), any(), any());
+        verify(knowledgeRepository).updateContent(eq(templateRow.knowledgeId()), anyString(), any(), any(Instant.class));
+        verify(knowledgeRepository, never()).findAll();
+        verify(knowledgeRepository, never()).findByCategory(anyString());
     }
 
     @Test

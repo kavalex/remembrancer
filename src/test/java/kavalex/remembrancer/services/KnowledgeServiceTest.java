@@ -323,12 +323,6 @@ class KnowledgeServiceTest {
         assertEquals(1, service.stale(5).size());
     }
 
-    @Test
-    void commandHints_containsAllSubcommands() {
-        assertEquals(List.of("add", "self", "tools", "stale", "open", "verify", "postpone", "from", "refresh"),
-                service.commandHints());
-    }
-
     // --- parseInterval ---
 
     @Test

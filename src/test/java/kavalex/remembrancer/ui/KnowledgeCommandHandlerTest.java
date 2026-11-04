@@ -2,6 +2,7 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.KnowledgeCategory;
 import kavalex.remembrancer.services.KnowledgeInitializer;
 import kavalex.remembrancer.services.KnowledgeService;
@@ -73,6 +74,9 @@ class KnowledgeCommandHandlerTest {
     private I18n i18n;
 
     @Mock
+    private EditCoordinator editCoordinator;
+
+    @Mock
     private TaskExecutor executor;
 
     private KnowledgeCommandHandler handler;
@@ -80,10 +84,12 @@ class KnowledgeCommandHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new KnowledgeCommandHandler(
-                knowledgeService, knowledgeInitializer, chatView, i18n, executor);
+                knowledgeService, knowledgeInitializer, chatView, i18n, editCoordinator, executor);
         lenient().when(i18n.get(anyString())).thenAnswer(call -> call.getArgument(0));
         lenient().when(i18n.get(anyString(), any())).thenAnswer(call ->
                 call.getArgument(0) + ":" + call.getArgument(1));
+        lenient().when(i18n.get(anyString(), any(), any())).thenAnswer(call ->
+                call.getArgument(0) + ":" + call.getArgument(1) + ":" + call.getArgument(2));
     }
 
     private void executeInlineAndAwaitJfx() throws InterruptedException {
@@ -139,6 +145,7 @@ class KnowledgeCommandHandlerTest {
         handler.handle(parts("/knowledge add self Моя роль"));
 
         verify(chatView).showInfo(anyString());
+        verify(editCoordinator).open(EditEntity.KNOWLEDGE, "kn-new");
     }
 
     @Test
@@ -188,7 +195,7 @@ class KnowledgeCommandHandlerTest {
     }
 
     @Test
-    void open_existing_showsContent() throws InterruptedException {
+    void open_existing_opensEditor() throws InterruptedException {
         KnowledgeDetail detail = new KnowledgeDetail("kn-1", KnowledgeCategory.REPO, "global",
                 "Репозиторий", "текст", Instant.parse("2026-01-01T00:00:00Z"), null, false);
         when(knowledgeService.findDetail("kn-1")).thenReturn(Optional.of(detail));
@@ -196,6 +203,7 @@ class KnowledgeCommandHandlerTest {
 
         handler.handle(parts("/knowledge open kn-1"));
 
+        verify(editCoordinator).open(EditEntity.KNOWLEDGE, "kn-1");
         verify(chatView).showInfo(anyString());
     }
 
@@ -207,6 +215,7 @@ class KnowledgeCommandHandlerTest {
         handler.handle(parts("/knowledge open kn-missing"));
 
         verify(chatView).showError("knowledge.notFound:kn-missing");
+        verify(editCoordinator, never()).open(any(), any());
     }
 
     @Test
@@ -386,13 +395,6 @@ class KnowledgeCommandHandlerTest {
         handler.handle(parts("/knowledge"));
 
         verify(chatView).showError("knowledge.error:boom");
-    }
-
-    @Test
-    void hints_comeFromService() {
-        when(knowledgeService.commandHints()).thenReturn(List.of("add", "self"));
-
-        assertTrue(handler.hints().contains("add"));
     }
 
     private static String[] parts(String command) {

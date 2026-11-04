@@ -73,13 +73,17 @@
 
 ```bash
 grep -rn "commandHints\|knowledge.hint.open" src/main/java/kavalex/remembrancer/   # пусто
-grep -rn "автодополнение" docs/INDEX.md   # пусто
+grep -n "автодополнение" docs/INDEX.md   # только строка фазы 14
 ```
 
-Тесты: `KnowledgeCommandHandlerTest` — `add_opensEditorForCreatedKnowledge`,
-`open_opensEditor`, `open_missingId_showsNotFound`; `KnowledgeServiceTest` — тесты
-`promoteFromArtifact` остаются зелёными после удаления недостижимой ветки;
-`KnowledgeInitializerTest` — `refreshTemplates_*` без изменений.
+Тесты: `KnowledgeCommandHandlerTest` — `add_createsSkeletonKnowledge` (проверяет
+`verify(editCoordinator).open(KNOWLEDGE, "kn-new")`), `open_existing_opensEditor`,
+`open_missing_showsNotFound` (`verify(editCoordinator, never()).open(any(), any())`);
+`KnowledgeServiceTest` — тесты `promoteFromArtifact` остаются зелёными после удаления
+недостижимой ветки, `commandHints_containsAllSubcommands` удалён;
+`KnowledgeInitializerTest` — `refreshTemplates_readsOnlyTemplateRows` (порт `findBySource`
+возвращает только `source='template'`; защита от пользовательских строк лежит в SQL и
+покрыта `KnowledgeInitializerIT.refreshTemplates_restoresDeletedRowAndKeepsUserRows`).
 
 ## Что НЕ делается
 
