@@ -3,8 +3,8 @@ package kavalex.remembrancer.services;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Юнит-тесты {@link EditorValidator} (шаг 05-09, FR-EDIT-03).
@@ -46,15 +46,17 @@ class EditorValidatorTest {
     @Test
     void validateSoul_rejectsMissingSection() {
         String withoutStyle = VALID_SOUL.replace("## Стиль", "## Манера");
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+        ValidationException error = assertThrows(ValidationException.class,
                 () -> validator.validateSoul(withoutStyle));
-        assertTrue(error.getMessage().contains("## Стиль"));
+        assertEquals("edit.validation.soul", error.messageKey());
     }
 
     @Test
     void validateSoul_rejectsBlank() {
-        assertThrows(IllegalArgumentException.class, () -> validator.validateSoul("   "));
-        assertThrows(IllegalArgumentException.class, () -> validator.validateSoul(null));
+        ValidationException blank = assertThrows(ValidationException.class,
+                () -> validator.validateSoul("   "));
+        assertEquals("edit.validation.soul", blank.messageKey());
+        assertThrows(ValidationException.class, () -> validator.validateSoul(null));
     }
 
     @Test
@@ -64,19 +66,24 @@ class EditorValidatorTest {
 
     @Test
     void validateProfile_rejectsMissingInterests() {
-        assertThrows(IllegalArgumentException.class,
+        ValidationException error = assertThrows(ValidationException.class,
                 () -> validator.validateProfile("## Стиль общения\n\n- кратко\n"));
+        assertEquals("edit.validation.profile", error.messageKey());
     }
 
     @Test
     void validateKnowledge_rejectsBlank() {
-        assertThrows(IllegalArgumentException.class, () -> validator.validateKnowledge(""));
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> validator.validateKnowledge(""));
+        assertEquals("edit.validation.knowledge", error.messageKey());
         assertDoesNotThrow(() -> validator.validateKnowledge("## Заметка\n\nтекст"));
     }
 
     @Test
     void validateArtifact_rejectsBlank() {
-        assertThrows(IllegalArgumentException.class, () -> validator.validateArtifact(" \n "));
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> validator.validateArtifact(" \n "));
+        assertEquals("edit.validation.artifact", error.messageKey());
         assertDoesNotThrow(() -> validator.validateArtifact("текст"));
     }
 }

@@ -14,6 +14,10 @@ import java.util.List;
  *
  * <p>Знание и артефакт проверяются только на непустоту: пустой {@code content} допустим
  * при создании знания ({@code /knowledge add}, шаг 05-06), но бессмыслен при правке.
+ *
+ * <p>Исключения — {@link ValidationException} с ключом ресурса, а не с текстом
+ * (итерация 05-audit-fixup, шаг 03): локализация — обязанность UI-слоя
+ * ({@code ui.EditCoordinator}).
  */
 @Component
 public class EditorValidator {
@@ -27,14 +31,13 @@ public class EditorValidator {
     /**
      * Проверяет Markdown души.
      *
-     * @throws IllegalArgumentException если отсутствует обязательный раздел
+     * @throws ValidationException с ключом {@code edit.validation.soul}
      */
     public void validateSoul(String content) {
-        requireNonBlank(content, "Душа");
+        requireNonBlank(content, "edit.validation.soul");
         for (String section : SOUL_SECTIONS) {
             if (!content.contains(section)) {
-                throw new IllegalArgumentException(
-                        "В душе отсутствует обязательный раздел: " + section);
+                throw new ValidationException("edit.validation.soul");
             }
         }
     }
@@ -42,37 +45,36 @@ public class EditorValidator {
     /**
      * Проверяет Markdown профиля.
      *
-     * @throws IllegalArgumentException если отсутствует раздел {@code ## Интересы}
+     * @throws ValidationException с ключом {@code edit.validation.profile}
      */
     public void validateProfile(String content) {
-        requireNonBlank(content, "Профиль");
+        requireNonBlank(content, "edit.validation.profile");
         if (!content.contains(PROFILE_SECTION)) {
-            throw new IllegalArgumentException(
-                    "В профиле отсутствует обязательный раздел: " + PROFILE_SECTION);
+            throw new ValidationException("edit.validation.profile");
         }
     }
 
     /**
      * Проверяет Markdown знания.
      *
-     * @throws IllegalArgumentException если содержимое пустое
+     * @throws ValidationException с ключом {@code edit.validation.knowledge}
      */
     public void validateKnowledge(String content) {
-        requireNonBlank(content, "Знание");
+        requireNonBlank(content, "edit.validation.knowledge");
     }
 
     /**
      * Проверяет Markdown артефакта.
      *
-     * @throws IllegalArgumentException если содержимое пустое
+     * @throws ValidationException с ключом {@code edit.validation.artifact}
      */
     public void validateArtifact(String content) {
-        requireNonBlank(content, "Артефакт");
+        requireNonBlank(content, "edit.validation.artifact");
     }
 
-    private static void requireNonBlank(String content, String entity) {
+    private static void requireNonBlank(String content, String messageKey) {
         if (content == null || content.isBlank()) {
-            throw new IllegalArgumentException(entity + ": содержимое не может быть пустым");
+            throw new ValidationException(messageKey);
         }
     }
 }

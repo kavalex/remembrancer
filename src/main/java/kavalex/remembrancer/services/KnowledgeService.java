@@ -239,7 +239,9 @@ public class KnowledgeService {
     }
 
     /**
-     * Оглавление: последние {@code limit} знаний всех категорий (без содержимого).
+     * Оглавление знаний всех категорий в алфавитном порядке {@code display_name}
+     * (без содержимого). Репозиторий сортирует {@code ORDER BY display_name, knowledge_id},
+     * поэтому {@code limit} отсекает «хвост» алфавита, а не отбирает последние записи.
      */
     public List<KnowledgeRef> catalog(int limit) {
         List<KnowledgeRow> rows = knowledgeRepository.findAll();
@@ -247,7 +249,8 @@ public class KnowledgeService {
     }
 
     /**
-     * Оглавление знаний одной категории.
+     * Оглавление знаний одной категории в алфавитном порядке {@code display_name}
+     * (см. {@link #catalog(int)}).
      */
     public List<KnowledgeRef> catalog(KnowledgeCategory category, int limit) {
         List<KnowledgeRow> rows = knowledgeRepository.findByCategory(category.dbValue());

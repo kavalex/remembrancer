@@ -120,7 +120,7 @@ public class EditService {
 
     private static void requireNonBlank(String content) {
         if (content == null || content.isBlank()) {
-            throw new IllegalArgumentException("Содержимое саммари не может быть пустым");
+            throw new ValidationException("edit.validation.summary");
         }
     }
 }

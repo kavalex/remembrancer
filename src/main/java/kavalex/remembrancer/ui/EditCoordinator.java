@@ -4,6 +4,7 @@ import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.EditService;
+import kavalex.remembrancer.services.ValidationException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -72,6 +73,9 @@ public class EditCoordinator {
             try {
                 editService.save(entity, entityId, content);
                 Platform.runLater(() -> chatView.showInfo(i18n.get("edit.saved")));
+            } catch (ValidationException e) {
+                log.warn("Правка {} {} отклонена валидатором: {}", entity, entityId, e.messageKey());
+                Platform.runLater(() -> chatView.showError(i18n.get(e.messageKey())));
             } catch (RuntimeException e) {
                 log.error("Не удалось сохранить правку {} {}", entity, entityId, e);
                 Platform.runLater(() -> chatView.showError(

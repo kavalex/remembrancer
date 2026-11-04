@@ -4,6 +4,7 @@ import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.EditService;
+import kavalex.remembrancer.services.ValidationException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -119,6 +120,20 @@ class EditCoordinatorTest {
 
         verify(editService).save(EditEntity.KNOWLEDGE, "kn-1", "тело");
         verify(chatView).showInfo("edit.saved");
+    }
+
+    @Test
+    void save_validationErrorRendersKeyThroughI18n() throws Exception {
+        doThrow(new ValidationException("edit.validation.soul"))
+                .when(editService).save(EditEntity.SOUL, null, "тело");
+        when(i18n.get("edit.validation.soul")).thenReturn("нужны разделы");
+        executeInline();
+
+        coordinator.save(EditEntity.SOUL, null, "тело");
+        awaitJfx();
+
+        verify(chatView).showError("нужны разделы");
+        verify(chatView, never()).showError("edit.error");
     }
 
     @Test
