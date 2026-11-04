@@ -90,6 +90,23 @@ public class KnowledgeService {
     }
 
     /**
+     * То же, что {@link #create(KnowledgeCategory, String, String, String, Instant, String)},
+     * но возвращает DTO уровня сервиса.
+     *
+     * <p>Нужен UI: {@code ui} не имеет права видеть {@code storage.KnowledgeRow}
+     * (ArchUnit {@code uiDoesNotDependOnStorage}), а команде {@code /knowledge add}
+     * нужен идентификатор созданной записи.
+     */
+    public KnowledgeRef createRef(KnowledgeCategory category,
+                                  String scope,
+                                  String displayName,
+                                  String content,
+                                  Instant reviewAfter,
+                                  String source) {
+        return toRef(create(category, scope, displayName, content, reviewAfter, source));
+    }
+
+    /**
      * Полное содержимое знания.
      */
     public Optional<KnowledgeDetail> findDetail(String knowledgeId) {

@@ -21,6 +21,10 @@ import java.util.List;
  * {@code /topic <id>}, {@code /topic}, {@code /topics}, {@code /new},
  * {@code /search <query>}, {@code /reindex}, а также реакция на неизвестную команду.
  *
+ * <p>Команда {@code /knowledge} с подкомандами ({@code add}, {@code self}, {@code tools},
+ * {@code stale}, {@code open}, {@code verify}, {@code postpone}, {@code refresh}, {@code from})
+ * делегируется {@link KnowledgeCommandHandler} (шаг 05-06, FR-K-09..FR-K-16).
+ *
  * <p>Команды <b>не</b> персистятся (I-22): ни реплика пользователя, ни ответ ассистента
  * для строки-команды не записываются. Неизвестная команда — ошибка ввода пользователя,
  * отображается через {@link ChatView#showError(String)} (не ERROR в лог).
@@ -41,6 +45,7 @@ public class ChatCommandHandler {
     private static final String NEW_COMMAND = "/new";
     private static final String SEARCH_COMMAND = "/search";
     private static final String REINDEX_COMMAND = "/reindex";
+    private static final String KNOWLEDGE_COMMAND = "/knowledge";
 
     /** Сколько результатов выводит команда {@code /search}. */
     private static final int SEARCH_LIMIT = 10;
@@ -54,6 +59,7 @@ public class ChatCommandHandler {
     private final TopicPresenter topicPresenter;
     private final ChatView chatView;
     private final I18n i18n;
+    private final KnowledgeCommandHandler knowledgeCommandHandler;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -93,6 +99,9 @@ public class ChatCommandHandler {
         if (REINDEX_COMMAND.equals(cmd)) {
             handleReindexCommand();
             return true;
+        }
+        if (KNOWLEDGE_COMMAND.equals(cmd)) {
+            return knowledgeCommandHandler.handle(parts);
         }
         if (NEW_COMMAND.equals(cmd)) {
             chatView.setTopicHeader(null);

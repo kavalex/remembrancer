@@ -86,6 +86,9 @@ class ChatCommandHandlerTest {
     private I18n i18n;
 
     @Mock
+    private KnowledgeCommandHandler knowledgeCommandHandler;
+
+    @Mock
     private TaskExecutor executor;
 
     private ChatCommandHandler handler;
@@ -94,7 +97,7 @@ class ChatCommandHandlerTest {
     void setUp() {
         handler = new ChatCommandHandler(
                 sessionService, searchService, reindexService, topicUiService,
-                sessionLifecycle, topicPresenter, chatView, i18n, executor);
+                sessionLifecycle, topicPresenter, chatView, i18n, knowledgeCommandHandler, executor);
     }
 
     /** Выполняет задачу executor синхронно и дожидается завершения runLater-обновлений. */
@@ -112,6 +115,26 @@ class ChatCommandHandlerTest {
             }
             return null;
         }).when(executor).execute(any(Runnable.class));
+    }
+
+    @Test
+    void knowledgeCommand_isDelegatedToKnowledgeHandler() {
+        when(knowledgeCommandHandler.handle(any(String[].class))).thenReturn(true);
+
+        assertTrue(handler.handleCommand("/knowledge stale"));
+
+        verify(knowledgeCommandHandler).handle(any(String[].class));
+        verify(executor, never()).execute(any(Runnable.class));
+    }
+
+    @Test
+    void knowledgeLikeCommand_isUnknown() {
+        when(i18n.get("command.unknown", "/knowledgex")).thenReturn("unknown");
+
+        assertTrue(handler.handleCommand("/knowledgex"));
+
+        verify(chatView).showError("unknown");
+        verify(knowledgeCommandHandler, never()).handle(any(String[].class));
     }
 
     @Test

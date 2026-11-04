@@ -7,6 +7,7 @@ import kavalex.remembrancer.storage.WorkspaceInitializer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -35,7 +36,7 @@ import java.util.Optional;
  * иначе получился бы вложенный {@code withWriteLock} внутри уже удерживаемого лока.
  *
  * <p>Семантика {@code refresh} в Phase 5 — <b>без сети</b>: перечитываются локальные шаблоны.
- * Проверка {@code sources} по HTTP появится в Phase 11 ({@code 11-02}, {@code UrlFetchService}).
+ * Проверка {@code sources} по HTTP появится в Phase 11 ({@code 11-02}).
  */
 @Slf4j
 @Service
@@ -115,12 +116,45 @@ public class KnowledgeInitializer {
     }
 
     /**
+     * Перечитывает шаблон для одной записи ({@code /knowledge refresh <id>}).
+     *
+     * <p>Работает только для строк с {@code source = 'template'}: их содержимое детерминированно
+     * восстанавливается из локального шаблона. Для пользовательских записей и знаний из
+     * артефактов единственный источник — {@code sources}, его обход требует HTTP (Phase 11),
+     * поэтому метод возвращает {@code false}, и команда отвечает «отложено».
+     *
+     * <p>{@code review_after} не меняется: обновление шаблона — не ревью (FR-K-16).
+     *
+     * @return {@code true}, если запись была обновлена из шаблона
+     * @throws EmptyResultDataAccessException если записи с таким id нет
+     */
+    public boolean refreshTemplate(String knowledgeId) {
+        KnowledgeRow row = knowledgeRepository.findById(knowledgeId)
+                .orElseThrow(() -> new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1));
+        if (!SOURCE_TEMPLATE.equals(row.source())) {
+            return false;
+        }
+        KnowledgeCategory category = KnowledgeCategory.fromDb(row.category());
+        String template = readTemplate(category);
+        Instant updated = Instant.now();
+        Optional<String> commit = gitCommitReader.currentCommit();
+        concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            knowledgeRepository.updateContent(knowledgeId, stripHeading(template), row.tags(), updated);
+            if (category == KnowledgeCategory.SELF) {
+                commit.ifPresent(hash -> knowledgeRepository.updateCommitHash(knowledgeId, hash));
+            }
+            return null;
+        }));
+        log.info("Знание обновлено из шаблона: id={}, category={}", knowledgeId, category.dbValue());
+        return true;
+    }
+
+    /**
      * Читает Markdown-шаблон категории.
      *
      * @throws IllegalStateException если шаблон отсутствует и в workspace, и в classpath
      */
-    public String readTemplate(KnowledgeCategory category) {
-        String fileName = templateName(category) + ".md";
+    public String readTemplate(KnowledgeCategory category) {        String fileName = templateName(category) + ".md";
         Path workspaceTemplate = workspaceInitializer.getWorkspaceRoot()
                 .resolve(WORKSPACE_SUBDIR)
                 .resolve(fileName);
