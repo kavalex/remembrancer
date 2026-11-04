@@ -25,9 +25,8 @@ import java.util.Set;
  * <p>Запись — под {@link ConcurrencyGuard#withWriteLock} и в одной транзакции
  * ({@link TransactionTemplate}, D-CONCURRENCY). Чтения идут через read-pool без лока.
  *
- * <p>Индексация в {@code vec_embeddings} появится в шаге 05-02: I-17 требует, чтобы строка
- * сущности и её вектор писались в одной транзакции, поэтому индексирование добавляется
- * сразу после появления сервиса, а не отдельным «догоняющим» проходом.
+ * <p>Индексация в {@code vec_embeddings} ({@code scope='artifact'}) выполняется в той же
+ * транзакции, что и запись артефакта (шаг 05-02, I-17, D-VEC-UNIQUE-LOGICAL-KEY).
  */
 @Slf4j
 @Service
@@ -43,6 +42,7 @@ public class ArtifactService {
 
     private final ArtifactRepository artifactRepository;
     private final TopicRepository topicRepository;
+    private final EmbeddingService embeddingService;
     private final ConcurrencyGuard concurrencyGuard;
     private final TransactionTemplate transactionTemplate;
 
@@ -80,6 +80,7 @@ public class ArtifactService {
 
         concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
             artifactRepository.insert(row);
+            embeddingService.indexArtifact(row.artifactId(), indexText(row));
             return null;
         }));
 
@@ -109,8 +110,10 @@ public class ArtifactService {
      * @throws EmptyResultDataAccessException если записи нет
      */
     public void delete(String artifactId) {
-        int deleted = concurrencyGuard.withWriteLock(() ->
-                transactionTemplate.execute(status -> artifactRepository.deleteById(artifactId)));
+        int deleted = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            embeddingService.deleteArtifactEmbedding(artifactId);
+            return artifactRepository.deleteById(artifactId);
+        }));
         if (deleted == 0) {
             throw new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1);
         }
@@ -135,8 +138,17 @@ public class ArtifactService {
         log.info("Артефакт перепривязан: artifactId={}, topicId={}", artifactId, effectiveTopicId);
     }
 
-    private String validateTopic(String topicId) {
-        if (topicId == null || topicId.isBlank()) {
+    /**
+     * Текст для эмбеддинга: заголовок + тело (шаг 05-02).
+     *
+     * <p>Заголовок участвует в семантике: запрос «заметка про встречу с X» должен находить
+     * артефакт с заголовком «Встреча с X», даже если тело — расшифровка.
+     */
+    static String indexText(ArtifactRow row) {
+        return row.title() + "\n\n" + row.content();
+    }
+
+    private String validateTopic(String topicId) {        if (topicId == null || topicId.isBlank()) {
             return null;
         }
         String trimmed = topicId.trim();

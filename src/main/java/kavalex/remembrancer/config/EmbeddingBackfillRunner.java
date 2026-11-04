@@ -8,7 +8,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Диагностика и бэкфилл векторного индекса саммари при старте (шаг 04-04, I-16).
+ * Диагностика и бэкфилл векторного индекса при старте (шаги 04-04, 05-02; I-16, I-17).
  *
  * <p>Тонкий делегат: вся логика — в {@link EmbeddingIndexService} (ENGINEERING §2:
  * {@code config/} — инфраструктура без бизнес-логики, без SQL и транзакций).
@@ -34,14 +34,32 @@ public class EmbeddingBackfillRunner {
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         try {
-            EmbeddingIndexService.ConsistencyReport report =
-                    embeddingIndexService.verifyConsistency();
-            if (!report.consistent()) {
-                embeddingIndexService.backfill();
-                embeddingIndexService.verifyConsistency();
-            }
+            checkAndBackfillSummaries();
         } catch (RuntimeException e) {
             log.error("Диагностика векторного индекса саммари не удалась", e);
+        }
+        try {
+            checkAndBackfillArtifacts();
+        } catch (RuntimeException e) {
+            log.error("Диагностика векторного индекса артефактов не удалась", e);
+        }
+    }
+
+    private void checkAndBackfillSummaries() {
+        EmbeddingIndexService.ConsistencyReport report =
+                embeddingIndexService.verifyConsistency();
+        if (!report.consistent()) {
+            embeddingIndexService.backfill();
+            embeddingIndexService.verifyConsistency();
+        }
+    }
+
+    private void checkAndBackfillArtifacts() {
+        EmbeddingIndexService.ConsistencyReport report =
+                embeddingIndexService.verifyArtifacts();
+        if (!report.consistent()) {
+            embeddingIndexService.backfillArtifacts();
+            embeddingIndexService.verifyArtifacts();
         }
     }
 }

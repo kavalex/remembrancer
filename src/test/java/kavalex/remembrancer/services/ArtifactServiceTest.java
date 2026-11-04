@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
  * Юнит-тесты {@link ArtifactService} (шаг 05-01).
  *
  * <p>Проверяется валидация входа, дефолты ({@code source = dialog}, {@code type = note}),
- * единственная вставка внутри одной транзакции под writer-lock и контракт ошибок
+ * единственная вставка и индексация внутри одной транзакции под writer-lock и контракт ошибок
  * ({@code IllegalArgumentException} на вход, {@code EmptyResultDataAccessException} на
  * отсутствие записи).
  */
@@ -45,6 +45,9 @@ class ArtifactServiceTest {
 
     @Mock
     private TopicRepository topicRepository;
+
+    @Mock
+    private EmbeddingService embeddingService;
 
     @Mock
     private ConcurrencyGuard concurrencyGuard;
@@ -59,7 +62,8 @@ class ArtifactServiceTest {
                 return action.doInTransaction(null);
             }
         };
-        service = new ArtifactService(artifactRepository, topicRepository, concurrencyGuard, transactionTemplate);
+        service = new ArtifactService(artifactRepository, topicRepository, embeddingService,
+                concurrencyGuard, transactionTemplate);
     }
 
     private void runSupplierUnderLock() {
@@ -121,6 +125,29 @@ class ArtifactServiceTest {
         assertThat(row.content()).isEqualTo("Оплатить до 10 числа");
         assertThat(row.tags()).isNull();
         assertThat(row.created()).isNotNull().isEqualTo(row.updated());
+        verify(embeddingService, times(1))
+                .indexArtifact(artifactId, "Счёт за март\n\nОплатить до 10 числа");
+    }
+
+    @Test
+    void delete_removesEmbeddingAndRowInOneTransaction() {
+        runSupplierUnderLock();
+        when(artifactRepository.deleteById("ar-1")).thenReturn(1);
+
+        service.delete("ar-1");
+
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(embeddingService, artifactRepository);
+        inOrder.verify(embeddingService).deleteArtifactEmbedding("ar-1");
+        inOrder.verify(artifactRepository).deleteById("ar-1");
+    }
+
+    @Test
+    void indexText_includesTitleAndBody() {
+        ArtifactRow row = new ArtifactRow("ar-1", null, ArtifactRow.TYPE_NOTE,
+                "Заголовок", "Тело", ArtifactRow.SOURCE_DIALOG, null,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:00:00Z"));
+
+        assertThat(ArtifactService.indexText(row)).isEqualTo("Заголовок\n\nТело");
     }
 
     @Test

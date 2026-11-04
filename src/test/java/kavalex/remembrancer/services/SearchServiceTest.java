@@ -1,5 +1,7 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.storage.ArtifactRepository;
+import kavalex.remembrancer.storage.ArtifactRow;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import org.junit.jupiter.api.Test;
@@ -31,6 +33,9 @@ class SearchServiceTest {
     private SummaryRepository summaryRepository;
 
     @Mock
+    private ArtifactRepository artifactRepository;
+
+    @Mock
     private VectorSearchService vectorSearchService;
 
     @InjectMocks
@@ -42,6 +47,8 @@ class SearchServiceTest {
                 .thenReturn(List.of("sum-1"));
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("sum-1", 0.9)));
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of());
         when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
 
         List<SearchService.SearchHit> hits = service.search("q", 10);
@@ -57,6 +64,8 @@ class SearchServiceTest {
                 .thenReturn(List.of("sum-fts"));
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of());
         when(summaryRepository.findById("sum-fts")).thenReturn(Optional.of(row("sum-fts", null)));
 
         List<SearchService.SearchHit> hits = service.search("q", 10);
@@ -71,6 +80,8 @@ class SearchServiceTest {
         when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("sum-vec", 0.5)));
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of());
         when(summaryRepository.findById("sum-vec")).thenReturn(Optional.of(row("sum-vec", null)));
 
         assertThat(service.search("q", 10))
@@ -82,6 +93,7 @@ class SearchServiceTest {
         when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of("sum-old", "sum-new"));
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(summaryRepository.findById("sum-old")).thenReturn(Optional.of(row("sum-old", "sum-new")));
         when(summaryRepository.findById("sum-new")).thenReturn(Optional.of(row("sum-new", null)));
 
@@ -94,6 +106,7 @@ class SearchServiceTest {
         when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of("a", "b", "c"));
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(summaryRepository.findById(anyString()))
                 .thenAnswer(inv -> Optional.of(row(inv.getArgument(0), null)));
 
@@ -104,6 +117,7 @@ class SearchServiceTest {
     void search_emptyChannels_returnsEmptyList() {
         when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
 
         assertThat(service.search("q", 10)).isEmpty();
     }
@@ -125,6 +139,7 @@ class SearchServiceTest {
         when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of("sum-in", "sum-out"));
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         lenient().when(summaryRepository.findById("sum-in")).thenReturn(Optional.of(row("sum-in", null)));
 
         List<SearchService.SearchHit> hits = service.searchInTopic("payments", "q", 10);
@@ -139,6 +154,7 @@ class SearchServiceTest {
         when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of("sum-1"));
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
 
         assertThat(service.searchInTopic("empty", "q", 10)).isEmpty();
     }
@@ -148,6 +164,7 @@ class SearchServiceTest {
         when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of("sum-1"));
         when(vectorSearchService.nearestSummaries(eq("q"), anyInt())).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts(eq("q"), anyInt())).thenReturn(List.of());
         when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
 
         SearchService.SearchHit hit = service.search("q", 10).get(0);
@@ -157,6 +174,101 @@ class SearchServiceTest {
         assertThat(hit.marker()).isEqualTo("📝");
         assertThat(hit.snippet()).isNotBlank();
         assertThat(hit.title()).isNotBlank();
+    }
+
+
+    @Test
+    void search_artifactOnlyHitHasArtifactMarkerAndRrfScore() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("ar-1", 0.87)));
+        when(artifactRepository.findByIds(List.of("ar-1")))
+                .thenReturn(List.of(artifact("ar-1", null)));
+
+        List<SearchService.SearchHit> hits = service.search("q", 10);
+
+        assertThat(hits).hasSize(1);
+        SearchService.SearchHit hit = hits.get(0);
+        assertThat(hit.kind()).isEqualTo(SearchService.KIND_ARTIFACT);
+        assertThat(hit.marker()).isEqualTo("📄");
+        assertThat(hit.entityId()).isEqualTo("ar-1");
+        assertThat(hit.created()).isEqualTo(NOW);
+        assertThat(hit.snippet()).isNotBlank();
+        assertThat(hit.score())
+                .isEqualTo(1.0 / (SearchService.RRF_K + 1), org.assertj.core.data.Offset.offset(1e-12));
+    }
+
+    @Test
+    void search_artifactScoreIgnoresCosineMagnitude() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(
+                        new VectorSearchService.ScoredEmbedding("ar-hi", 0.99),
+                        new VectorSearchService.ScoredEmbedding("ar-lo", 0.51)));
+        when(artifactRepository.findByIds(List.of("ar-hi", "ar-lo")))
+                .thenReturn(List.of(artifact("ar-hi", null), artifact("ar-lo", null)));
+
+        List<SearchService.SearchHit> hits = service.search("q", 10);
+
+        assertThat(hits).extracting(SearchService.SearchHit::entityId)
+                .containsExactly("ar-hi", "ar-lo");
+        assertThat(hits.get(0).score())
+                .isEqualTo(1.0 / (SearchService.RRF_K + 1), org.assertj.core.data.Offset.offset(1e-12));
+        assertThat(hits.get(1).score())
+                .isEqualTo(1.0 / (SearchService.RRF_K + 2), org.assertj.core.data.Offset.offset(1e-12));
+    }
+
+    @Test
+    void search_equalScore_artifactLosesToSummary() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("sum-1", 0.8)));
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("ar-1", 0.8)));
+        when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
+        when(artifactRepository.findByIds(List.of("ar-1")))
+                .thenReturn(List.of(artifact("ar-1", null)));
+
+        List<SearchService.SearchHit> hits = service.search("q", 10);
+
+        assertThat(hits).extracting(SearchService.SearchHit::kind)
+                .containsExactly(SearchService.KIND_SUMMARY, SearchService.KIND_ARTIFACT);
+    }
+
+    @Test
+    void search_deletedArtifactIsNotReturned() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("ar-gone", 0.9)));
+        when(artifactRepository.findByIds(List.of("ar-gone"))).thenReturn(List.of());
+
+        assertThat(service.search("q", 10)).isEmpty();
+    }
+
+    @Test
+    void searchInTopic_filtersArtifactsByTopic() {
+        when(summaryRepository.findByTopic("payments", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of(
+                        new VectorSearchService.ScoredEmbedding("ar-in", 0.9),
+                        new VectorSearchService.ScoredEmbedding("ar-out", 0.8)));
+        when(artifactRepository.findByIds(List.of("ar-in", "ar-out")))
+                .thenReturn(List.of(artifact("ar-in", "payments"), artifact("ar-out", "home")));
+
+        assertThat(service.searchInTopic("payments", "q", 10))
+                .extracting(SearchService.SearchHit::entityId)
+                .containsExactly("ar-in");
+    }
+
+    private static ArtifactRow artifact(String artifactId, String topicId) {
+        return new ArtifactRow(artifactId, topicId, ArtifactRow.TYPE_NOTE,
+                "Заголовок " + artifactId, "Содержимое артефакта " + artifactId,
+                ArtifactRow.SOURCE_DIALOG, null, NOW, NOW);
     }
 
     private static SummaryRow row(String summaryId, String supersededBy) {

@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Главное окно приложения (шаги 00-06, чат-форма — 00-07, статус-бар — 01-05,
- * панель саммари — 02-05, экран сессий — 04-03). Открывается только после
+ * панель саммари — 02-05, экран сессий — 04-03, экран артефактов — 05-02). Открывается только после
  * успешного pre-flight — по событию {@link MainWindowReadyEvent}.
  */
 @Component
@@ -28,6 +28,7 @@ public class MainWindow {
     private final SummaryView summaryView;
     private final TopicTreeView topicTreeView;
     private final SessionListView sessionListView;
+    private final ArtifactListView artifactListView;
     private final OllamaChatProperties ollamaChatProperties;
 
     @EventListener
@@ -53,9 +54,17 @@ public class MainWindow {
             }
         });
 
+        Tab artifactsTab = new Tab(i18n.get("artifact.tab.title"), artifactListView.getRoot());
+        artifactsTab.setClosable(false);
+        artifactsTab.setOnSelectionChanged(e -> {
+            if (artifactsTab.isSelected()) {
+                artifactListView.refresh();
+            }
+        });
+
         topicTreeView.setTopicSelectedHandler(summaryView::showTopic);
 
-        TabPane tabPane = new TabPane(chatTab, sessionsTab);
+        TabPane tabPane = new TabPane(chatTab, sessionsTab, artifactsTab);
 
         BorderPane root = new BorderPane();
         root.setCenter(tabPane);

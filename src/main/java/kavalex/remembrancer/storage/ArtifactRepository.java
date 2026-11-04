@@ -51,4 +51,30 @@ public interface ArtifactRepository {
      * @return число изменённых строк ({@code 0} — записи не было)
      */
     int updateTopicId(String artifactId, String topicId);
+
+    /**
+     * Число артефактов (шаг 05-02, диагностика покрытия индекса).
+     *
+     * <p>Читает writer-шаблоном: вызывается внутри транзакции бэкфилла
+     * (D-READ-POOL-JDBCTEMPLATE).
+     */
+    long countAll();
+
+    /**
+     * Артефакты без строки в {@code vec_embeddings} (шаг 05-02, бэкфилл).
+     *
+     * <p>Определяется через {@code NOT EXISTS} по {@code vec_embeddings}
+     * ({@code scope='artifact'}, {@code entity_id = artifact_id}).
+     */
+    List<ArtifactRow> findWithoutEmbedding();
+
+    /**
+     * Артефакты по списку идентификаторов (шаг 05-02, пакетная загрузка канала поиска).
+     *
+     * <p>Отсутствующие идентификаторы просто не попадают в результат — вызывающая сторона
+     * не должна рассчитывать на длину, равную {@code ids.size()}.
+     *
+     * @param ids идентификаторы артефактов; пустой список → пустой результат
+     */
+    List<ArtifactRow> findByIds(List<String> ids);
 }

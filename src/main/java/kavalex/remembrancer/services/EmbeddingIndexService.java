@@ -1,5 +1,7 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.storage.ArtifactRepository;
+import kavalex.remembrancer.storage.ArtifactRow;
 import kavalex.remembrancer.storage.EmbeddingRepository;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
@@ -11,12 +13,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.List;
 
 /**
- * Индекс эмбеддингов саммари: проверка покрытия и бэкфилл (шаг 04-04, I-16, FR-IDX-05).
+ * Индекс эмбеддингов саммари и артефактов: проверка покрытия и бэкфилл
+ * (шаги 04-04 и 05-02, I-16, I-17, FR-IDX-05).
  *
- * <p>Инвариант I-16 — «для каждого L1/L2-саммари ровно одна строка в {@code vec_embeddings}
- * со {@code scope='summary'}». Запись в индексе выполняется в той же транзакции, что и
- * саммари ({@code EmbeddingService.indexSummary}), поэтому расхождение возможно только
- * после сбоя или ручного вмешательства — сервис его обнаруживает и закрывает.
+ * <p>Инвариант — «для каждой индексируемой сущности ровно одна строка в {@code vec_embeddings}
+ * со своим {@code scope}». Запись в индексе выполняется в той же транзакции, что и сущность
+ * ({@code EmbeddingService.indexSummary}/{@code indexArtifact}), поэтому расхождение возможно
+ * только после сбоя или ручного вмешательства — сервис его обнаруживает и закрывает.
  *
  * <p>SQL живёт в портах {@code storage}; бизнес-логика — здесь (ENGINEERING §1).
  */
@@ -25,9 +28,11 @@ import java.util.List;
 @RequiredArgsConstructor
 public class EmbeddingIndexService {
 
-    /** Область индекса для саммари (D-VEC-EMBEDDINGS-ONE-TABLE). */    static final List<String> INDEXED_LEVELS = List.of("L1", "L2");
+    /** Уровни саммари, участвующие в индексе (D-VEC-EMBEDDINGS-ONE-TABLE). */
+    static final List<String> INDEXED_LEVELS = List.of("L1", "L2");
 
     private final SummaryRepository summaryRepository;
+    private final ArtifactRepository artifactRepository;
     private final EmbeddingRepository embeddingRepository;
     private final EmbeddingService embeddingService;
     private final ConcurrencyGuard concurrencyGuard;
@@ -85,10 +90,55 @@ public class EmbeddingIndexService {
     }
 
     /**
+     * Проверяет соответствие числа артефактов и числа их эмбеддингов (шаг 05-02, I-17).
+     *
+     * @return счётчики и признак согласованности
+     */
+    public ConsistencyReport verifyArtifacts() {
+        long artifacts = artifactRepository.countAll();
+        long embedded = embeddingRepository.countByScope(EmbeddingService.ARTIFACT_SCOPE);
+        boolean consistent = artifacts == embedded;
+        if (consistent) {
+            log.debug("Индекс артефактов согласован: {} записей", artifacts);
+        } else {
+            log.warn("Расхождение индекса артефактов (I-17): артефактов={}, эмбеддингов={}",
+                    artifacts, embedded);
+        }
+        return new ConsistencyReport(artifacts, embedded, consistent);
+    }
+
+    /**
+     * Доиндексирует артефакты без строки в {@code vec_embeddings} (шаг 05-02).
+     *
+     * <p>Схема та же, что у {@link #backfill()}: вектор считается вне транзакции и вне
+     * {@code ConcurrencyGuard}, запись — короткой транзакцией под блокировкой writer'а.
+     *
+     * @return число добавленных эмбеддингов
+     */
+    public int backfillArtifacts() {
+        List<ArtifactRow> missing = artifactRepository.findWithoutEmbedding();
+        if (missing.isEmpty()) {
+            log.debug("Бэкфилл эмбеддингов артефактов не требуется");
+            return 0;
+        }
+        int indexed = 0;
+        for (ArtifactRow row : missing) {
+            float[] vector = embeddingService.embed(ArtifactService.indexText(row));
+            concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+                embeddingService.storeArtifactEmbedding(row.artifactId(), vector);
+                return null;
+            }));
+            indexed++;
+        }
+        log.info("Бэкфилл эмбеддингов артефактов: {} записей", indexed);
+        return indexed;
+    }
+
+    /**
      * Счётчики покрытия индекса.
      *
-     * @param summaries  число L1/L2-саммари
-     * @param embeddings число строк {@code vec_embeddings} со {@code scope='summary'}
+     * @param summaries  число сущностей
+     * @param embeddings число строк {@code vec_embeddings} соответствующего scope
      * @param consistent {@code summaries == embeddings}
      */
     public record ConsistencyReport(long summaries, long embeddings, boolean consistent) {

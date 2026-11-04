@@ -29,6 +29,12 @@ public class EmbeddingService {
     /** Единственная точка объявления scope эмбеддингов саммари (D-VEC-EMBEDDINGS-ONE-TABLE). */
     public static final String SUMMARY_SCOPE = "summary";
 
+    /** Область эмбеддингов артефактов (шаг 05-02, I-17). */
+    public static final String ARTIFACT_SCOPE = "artifact";
+
+    /** Область эмбеддингов знаний (объявлена здесь, используется в шаге 05-08). */
+    public static final String KNOWLEDGE_SCOPE = "knowledge";
+
     // Имя модели берётся из биндинга Spring AI Ollama starter'а
     // (spring.ai.ollama.embedding.model, application.yml — единственный источник),
     // без @Value и без дубля дефолта «класс/yml» (ENGINEERING §3.3, §8; FX-05).
@@ -100,6 +106,46 @@ public class EmbeddingService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void storeSummaryEmbedding(String summaryId, float[] vector) {
         embeddingRepository.upsert(SUMMARY_SCOPE, summaryId,
+                ollamaEmbeddingProperties.getModel(), vector);
+    }
+
+    /**
+     * Индексирует артефакт: записывает эмбеддинг в {@code vec_embeddings}
+     * ({@code scope='artifact'}) в той же транзакции, что и {@code INSERT}/{@code UPDATE}
+     * артефакта (шаг 05-02, I-17).
+     *
+     * @param artifactId идентификатор артефакта
+     * @param content    текст для эмбеддинга (заголовок + тело)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void indexArtifact(String artifactId, String content) {
+        embeddingRepository.upsert(ARTIFACT_SCOPE, artifactId,
+                ollamaEmbeddingProperties.getModel(), embed(content));
+    }
+
+    /**
+     * Удаляет эмбеддинг артефакта из {@code vec_embeddings} (шаг 05-02, I-13).
+     *
+     * @param artifactId идентификатор артефакта
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void deleteArtifactEmbedding(String artifactId) {
+        embeddingRepository.delete(ARTIFACT_SCOPE, artifactId);
+    }
+
+    /**
+     * Записывает готовый вектор артефакта (шаг 05-02, бэкфилл и пересчёт при редактировании).
+     *
+     * <p>Отдельный метод от {@link #indexArtifact(String, String)} по той же причине, что и
+     * {@link #storeSummaryEmbedding}: вызов модели не должен выполняться под блокировкой
+     * writer'а (D-CONCURRENCY).
+     *
+     * @param artifactId идентификатор артефакта
+     * @param vector     вектор размерности 768
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void storeArtifactEmbedding(String artifactId, float[] vector) {
+        embeddingRepository.upsert(ARTIFACT_SCOPE, artifactId,
                 ollamaEmbeddingProperties.getModel(), vector);
     }
 }

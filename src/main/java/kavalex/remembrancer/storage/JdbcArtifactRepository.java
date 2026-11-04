@@ -83,6 +83,34 @@ public class JdbcArtifactRepository implements ArtifactRepository {
                 topicId, artifactId);
     }
 
+    @Override
+    public long countAll() {
+        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM artifacts", Long.class);
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    public List<ArtifactRow> findWithoutEmbedding() {
+        return readJdbcTemplate.query(
+                SELECT_PREFIX + " WHERE NOT EXISTS ("
+                        + "SELECT 1 FROM vec_embeddings v "
+                        + "WHERE v.scope = 'artifact' AND v.entity_id = artifacts.artifact_id) "
+                        + "ORDER BY created, artifact_id",
+                ARTIFACT_ROW_MAPPER);
+    }
+
+    @Override
+    public List<ArtifactRow> findByIds(List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(", ", java.util.Collections.nCopies(ids.size(), "?"));
+        return readJdbcTemplate.query(
+                SELECT_PREFIX + " WHERE artifact_id IN (" + placeholders + ")",
+                ARTIFACT_ROW_MAPPER,
+                ids.toArray());
+    }
+
     /**
      * Единый {@link RowMapper} для {@link ArtifactRow} (9 колонок,
      * {@code created}/{@code updated} парсятся из ISO-8601 в {@link Instant}).

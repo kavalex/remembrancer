@@ -1,6 +1,8 @@
 package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.RemembrancerConfig;
+import kavalex.remembrancer.storage.ArtifactRepository;
+import kavalex.remembrancer.storage.ArtifactRow;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +56,9 @@ class EmbeddingIndexServiceIT {
     private SummaryRepository summaryRepository;
 
     @Autowired
+    private ArtifactRepository artifactRepository;
+
+    @Autowired
     private DataSource dataSource;
 
     private JdbcTemplate jdbc;
@@ -62,6 +67,7 @@ class EmbeddingIndexServiceIT {
     void setUp() {
         this.jdbc = new JdbcTemplate(dataSource);
         jdbc.update("DELETE FROM summaries");
+        jdbc.update("DELETE FROM artifacts");
         jdbc.update("DELETE FROM vec_embeddings");
     }
 
@@ -126,6 +132,58 @@ class EmbeddingIndexServiceIT {
 
         assertEquals(1, indexService.backfill());
         assertTrue(indexService.verifyConsistency().consistent());
+    }
+
+
+    @Test
+    void verifyArtifacts_emptyDatabaseIsConsistent() {
+        EmbeddingIndexService.ConsistencyReport report = indexService.verifyArtifacts();
+
+        assertEquals(0, report.summaries());
+        assertEquals(0, report.embeddings());
+        assertTrue(report.consistent());
+    }
+
+    @Test
+    void backfillArtifacts_indexesArtifactsWithoutEmbedding() {
+        artifactRepository.insert(artifact("ar-a"));
+        artifactRepository.insert(artifact("ar-b"));
+
+        assertEquals(2, indexService.backfillArtifacts());
+
+        EmbeddingIndexService.ConsistencyReport report = indexService.verifyArtifacts();
+        assertEquals(2, report.summaries());
+        assertEquals(2, report.embeddings());
+        assertTrue(report.consistent());
+    }
+
+    @Test
+    void backfillArtifacts_isIdempotentAndIndependentOfSummaries() {
+        artifactRepository.insert(artifact("ar-a"));
+        summaryRepository.insert(summary("sum-a"));
+
+        assertEquals(1, indexService.backfillArtifacts());
+        assertEquals(0, indexService.backfillArtifacts());
+        assertEquals(1, indexService.verifyArtifacts().embeddings());
+        assertTrue(indexService.verifyArtifacts().consistent());
+    }
+
+    @Test
+    void verifyArtifacts_detectsMissingEmbedding() {
+        artifactRepository.insert(artifact("ar-a"));
+        indexService.backfillArtifacts();
+        jdbc.update("DELETE FROM vec_embeddings WHERE entity_id = 'ar-a'");
+
+        EmbeddingIndexService.ConsistencyReport report = indexService.verifyArtifacts();
+
+        assertFalse(report.consistent());
+        assertEquals(1, report.summaries());
+        assertEquals(0, report.embeddings());
+    }
+
+    private static ArtifactRow artifact(String artifactId) {
+        return new ArtifactRow(artifactId, null, ArtifactRow.TYPE_NOTE, "Заголовок " + artifactId,
+                "Содержимое " + artifactId, ArtifactRow.SOURCE_DIALOG, null, NOW, NOW);
     }
 
     private static SummaryRow summary(String summaryId) {

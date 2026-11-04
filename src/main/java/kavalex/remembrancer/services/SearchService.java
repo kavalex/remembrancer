@@ -1,5 +1,7 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.storage.ArtifactRepository;
+import kavalex.remembrancer.storage.ArtifactRow;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import lombok.RequiredArgsConstructor;
@@ -17,11 +19,16 @@ import java.util.Set;
 
 /**
  * Гибридный поиск по памяти: FTS5 + вектор через Reciprocal Rank Fusion
- * (шаг 04-05, FR-SR-01..06, WF-9, I-19).
+ * (шаги 04-05 и 05-02, FR-SR-01..06, WF-9, I-19).
  *
  * <p>RRF не требует нормировки скоров каналов: bm25 неограничен сверху, cosine — в
  * {@code [-1, 1]}. Итоговый score — сумма {@code 1 / (k + rank)} по каналам, где
  * {@code k = 60} (Cormack et al.).
+ *
+ * <p><b>Score всегда RRF.</b> Косинусная близость артефакта используется только для порядка
+ * внутри векторного канала и <em>не</em> попадает в итоговый score: RRF-вклад лежит в
+ * {@code [0.016, 0.033]}, cosine — в {@code [0.5, 0.9]}, поэтому прямая сумма сделала бы
+ * артефакты всегда выше саммари и сделала бы I-19 недостижимым (D-D5, шаг 05-02 §5).
  *
  * <p>Каналы вызываются независимо; ошибка любого из них пробрасывается
  * (D-FAIL-FAST, без тихого {@code LIKE}-фолбэка).
@@ -37,8 +44,11 @@ public class SearchService {
     /** Глубина каждого канала: сколько кандидатов берём до слияния. */
     static final int RRF_DEPTH = 50;
 
-    /** Область саммари — единственный канал в Phase 4 (знания/артефакты — Phase 5). */
+    /** Вид сущности «саммари». */
     static final String KIND_SUMMARY = "summary";
+
+    /** Вид сущности «артефакт» (шаг 05-02). */
+    static final String KIND_ARTIFACT = "artifact";
 
     /** Приоритет видов при равном score (I-19). */
     private static final List<String> KIND_PRIORITY = List.of("knowledge", "summary", "artifact");
@@ -47,6 +57,7 @@ public class SearchService {
     private static final int TITLE_LENGTH = 80;
 
     private final SummaryRepository summaryRepository;
+    private final ArtifactRepository artifactRepository;
     private final VectorSearchService vectorSearchService;
 
     /**
@@ -56,10 +67,7 @@ public class SearchService {
      * @param limit число результатов
      */
     public List<SearchHit> search(String query, int limit) {
-        List<String> ftsIds = summaryRepository.searchIds(query, RRF_DEPTH);
-        List<VectorSearchService.ScoredEmbedding> vectorHits =
-                vectorSearchService.nearestSummaries(query, RRF_DEPTH);
-        return rank(ftsIds, vectorHits, null, limit);
+        return rank(query, null, null, limit);
     }
 
     /**
@@ -70,31 +78,32 @@ public class SearchService {
      * @param limit   число результатов
      */
     public List<SearchHit> searchInTopic(String topicId, String query, int limit) {
-        Set<String> topicIds = new LinkedHashSet<>();
+        Set<String> summaryIds = new LinkedHashSet<>();
         summaryRepository.findByTopic(topicId, RRF_DEPTH)
-                .forEach(row -> topicIds.add(row.summaryId()));
+                .forEach(row -> summaryIds.add(row.summaryId()));
+        return rank(query, summaryIds, topicId, limit);
+    }
+
+    private List<SearchHit> rank(String query, Set<String> allowedSummaryIds,
+                                 String topicFilter, int limit) {
         List<String> ftsIds = summaryRepository.searchIds(query, RRF_DEPTH);
         List<VectorSearchService.ScoredEmbedding> vectorHits =
                 vectorSearchService.nearestSummaries(query, RRF_DEPTH);
-        return rank(ftsIds, vectorHits, topicIds, limit);
-    }
+        List<VectorSearchService.ScoredEmbedding> artifactHits =
+                vectorSearchService.nearestArtifacts(query, RRF_DEPTH);
 
-    private List<SearchHit> rank(List<String> ftsIds,
-                                 List<VectorSearchService.ScoredEmbedding> vectorHits,
-                                 Set<String> allowedIds,
-                                 int limit) {
-        Map<String, Double> scores = new HashMap<>();
+        Map<String, Double> summaryScores = new HashMap<>();
         for (int i = 0; i < ftsIds.size(); i++) {
-            scores.merge(ftsIds.get(i), 1.0 / (RRF_K + i + 1), Double::sum);
+            summaryScores.merge(ftsIds.get(i), rrfContribution(i), Double::sum);
         }
         for (int i = 0; i < vectorHits.size(); i++) {
-            scores.merge(vectorHits.get(i).entityId(), 1.0 / (RRF_K + i + 1), Double::sum);
+            summaryScores.merge(vectorHits.get(i).entityId(), rrfContribution(i), Double::sum);
         }
 
         List<SearchHit> hits = new ArrayList<>();
-        for (Map.Entry<String, Double> entry : scores.entrySet()) {
+        for (Map.Entry<String, Double> entry : summaryScores.entrySet()) {
             String summaryId = entry.getKey();
-            if (allowedIds != null && !allowedIds.contains(summaryId)) {
+            if (allowedSummaryIds != null && !allowedSummaryIds.contains(summaryId)) {
                 continue;
             }
             SummaryRow row = summaryRepository.findById(summaryId).orElse(null);
@@ -110,6 +119,8 @@ public class SearchService {
                     entry.getValue()));
         }
 
+        hits.addAll(artifactHits(artifactHits, topicFilter));
+
         hits.sort(Comparator
                 .comparingDouble(SearchHit::score).reversed()
                 .thenComparingInt(hit -> KIND_PRIORITY.indexOf(hit.kind()))
@@ -118,9 +129,50 @@ public class SearchService {
         if (hits.size() > limit) {
             hits = new ArrayList<>(hits.subList(0, limit));
         }
-        log.debug("Поиск: fts={}, vector={}, выдано {}",
-                ftsIds.size(), vectorHits.size(), hits.size());
+        log.debug("Поиск: fts={}, vector={}, artifacts={}, выдано {}",
+                ftsIds.size(), vectorHits.size(), artifactHits.size(), hits.size());
         return hits;
+    }
+
+    /**
+     * Строит попадания артефактов: порядок задаёт векторный канал, вклад в score — RRF.
+     *
+     * <p>Строки загружаются пакетно ({@link ArtifactRepository#findByIds}), без N+1.
+     * Отсутствующие идентификаторы (артефакт удалён между запросами) просто выпадают.
+     */
+    private List<SearchHit> artifactHits(List<VectorSearchService.ScoredEmbedding> artifactHits,
+                                         String topicFilter) {
+        if (artifactHits.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = artifactHits.stream()
+                .map(VectorSearchService.ScoredEmbedding::entityId)
+                .toList();
+        Map<String, ArtifactRow> rows = new HashMap<>();
+        artifactRepository.findByIds(ids).forEach(row -> rows.put(row.artifactId(), row));
+
+        List<SearchHit> hits = new ArrayList<>();
+        for (int i = 0; i < artifactHits.size(); i++) {
+            ArtifactRow row = rows.get(artifactHits.get(i).entityId());
+            if (row == null) {
+                continue;
+            }
+            if (topicFilter != null && !topicFilter.equals(row.topicId())) {
+                continue;
+            }
+            hits.add(new SearchHit(
+                    KIND_ARTIFACT,
+                    row.artifactId(),
+                    truncate(row.title()),
+                    SummarySnippets.snippet(row.content()),
+                    row.created(),
+                    rrfContribution(i)));
+        }
+        return hits;
+    }
+
+    private static double rrfContribution(int rank) {
+        return 1.0 / (RRF_K + rank + 1);
     }
 
     private static String title(SummaryRow row) {
@@ -128,14 +180,18 @@ public class SearchService {
         if (content.isEmpty()) {
             return row.created().toString();
         }
-        int end = Math.min(content.length(), TITLE_LENGTH);
-        return content.substring(0, end).replace('\n', ' ');
+        return truncate(content);
+    }
+
+    private static String truncate(String text) {
+        int end = Math.min(text.length(), TITLE_LENGTH);
+        return text.substring(0, end).replace('\n', ' ');
     }
 
     /**
      * Результат поиска.
      *
-     * @param kind     вид сущности: {@code summary} (Phase 4), позже {@code knowledge}/{@code artifact}
+     * @param kind     вид сущности: {@code summary}, {@code artifact} (в 05-08 добавится {@code knowledge})
      * @param entityId идентификатор сущности
      * @param title    короткий заголовок
      * @param snippet  фрагмент содержимого

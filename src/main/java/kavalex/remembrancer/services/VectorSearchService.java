@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * Векторный поиск по саммари (шаг 04-04, FR-SR-05; используется в {@code 04-05}).
+ * Векторный поиск по памяти (шаги 04-04, 05-02; FR-SR-05).
  *
  * <p>Модель хранит <b>расстояние</b> ({@code vec0 distance_metric=cosine}: {@code 0} — совпадают,
  * {@code 2} — противоположны), а слой хранения не знает семантики ранжирования. Приведение
@@ -22,7 +22,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class VectorSearchService {
 
-    /** Область саммари в {@code vec_embeddings} (D-VEC-EMBEDDINGS-ONE-TABLE). */    /** Верхняя граница выдачи — согласована с {@code JdbcEmbeddingRepository.MAX_LIMIT}. */
+    /** Верхняя граница выдачи — согласована с {@code JdbcEmbeddingRepository.MAX_LIMIT}. */
     static final int MAX_LIMIT = 100;
 
     private final EmbeddingService embeddingService;
@@ -36,14 +36,29 @@ public class VectorSearchService {
      * @return результаты по убыванию {@code score}
      */
     public List<ScoredEmbedding> nearestSummaries(String query, int limit) {
+        return nearest(EmbeddingService.SUMMARY_SCOPE, query, limit);
+    }
+
+    /**
+     * Ближайшие артефакты к тексту запроса (шаг 05-02).
+     *
+     * @param query текст запроса
+     * @param limit число результатов (приводится к {@code [1, 100]})
+     * @return результаты по убыванию {@code score}
+     */
+    public List<ScoredEmbedding> nearestArtifacts(String query, int limit) {
+        return nearest(EmbeddingService.ARTIFACT_SCOPE, query, limit);
+    }
+
+    private List<ScoredEmbedding> nearest(String scope, String query, int limit) {
         int capped = Math.max(1, Math.min(limit, MAX_LIMIT));
         float[] vector = embeddingService.embed(query);
         List<EmbeddingNeighbour> neighbours =
-                embeddingRepository.findNearest(EmbeddingService.SUMMARY_SCOPE, vector, capped);
+                embeddingRepository.findNearest(scope, vector, capped);
         List<ScoredEmbedding> scored = neighbours.stream()
                 .map(n -> new ScoredEmbedding(n.entityId(), 1.0 - n.distance()))
                 .toList();
-        log.debug("Векторный поиск: {} результатов (limit={})", scored.size(), capped);
+        log.debug("Векторный поиск ({}): {} результатов (limit={})", scope, scored.size(), capped);
         return scored;
     }
 
