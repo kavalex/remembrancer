@@ -34,7 +34,7 @@ public class WorkspaceInitializer {
     private static final long LOW_DISK_THRESHOLD_BYTES = 1024L * 1024 * 1024;
 
     private static final String[] SUBDIRECTORIES = {
-            "archives", "prompts", "generated", "scratch", "logs", "logs/external"
+            "archives", "prompts", "generated", "scratch", "logs", "logs/external", "knowledge"
     };
 
     private final RemembrancerProperties properties;

@@ -33,27 +33,41 @@ public class PromptInitializer {
 
     private static final String TEMPLATES_LOCATION = "prompts-templates/";
 
+    /**
+     * Шаблоны знаний копируются в {@code workspace/knowledge/} (шаг 05-04),
+     * чтобы пользователь мог их править без пересборки приложения.
+     */
+    private static final String KNOWLEDGE_LOCATION = "knowledge-templates/";
+    private static final List<String> KNOWLEDGE_TEMPLATES =
+            List.of("self", "tools", "repo", "general");
+
     private final WorkspaceInitializer workspaceInitializer;
 
     @PostConstruct
     public void init() {
         Path promptsDir = workspaceInitializer.getWorkspaceRoot().resolve("prompts");
-        for (String task : TASKS) {
-            Path target = promptsDir.resolve(task + ".md");
+        copyTemplates(TEMPLATES_LOCATION, promptsDir, TASKS);
+        Path knowledgeDir = workspaceInitializer.getWorkspaceRoot().resolve("knowledge");
+        copyTemplates(KNOWLEDGE_LOCATION, knowledgeDir, KNOWLEDGE_TEMPLATES);
+    }
+
+    private void copyTemplates(String location, Path targetDir, List<String> names) {
+        for (String name : names) {
+            Path target = targetDir.resolve(name + ".md");
             if (Files.exists(target)) {
-                log.debug("Промпт {} уже существует, не перезаписываем", target);
+                log.debug("Файл {} уже существует, не перезаписываем", target);
                 continue;
             }
-            ClassPathResource resource = new ClassPathResource(TEMPLATES_LOCATION + task + ".md");
+            ClassPathResource resource = new ClassPathResource(location + name + ".md");
             if (!resource.exists()) {
-                log.warn("Шаблон промпта {} не найден в classpath", resource.getPath());
+                log.warn("Шаблон {} не найден в classpath", resource.getPath());
                 continue;
             }
             try (InputStream in = resource.getInputStream()) {
                 Files.copy(in, target);
-                log.info("Создан дефолтный промпт {}", target);
+                log.info("Создан дефолтный файл {}", target);
             } catch (IOException e) {
-                log.warn("Не удалось создать промпт {}: {}", target, e.getMessage());
+                log.warn("Не удалось создать файл {}: {}", target, e.getMessage());
             }
         }
     }

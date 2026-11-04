@@ -1,5 +1,6 @@
 package kavalex.remembrancer.config;
 
+import kavalex.remembrancer.services.KnowledgeInitializer;
 import kavalex.remembrancer.services.SessionEndService;
 import kavalex.remembrancer.services.TopicSeedService;
 import kavalex.remembrancer.storage.FlywayRunner;
@@ -31,6 +32,7 @@ public class StartupInitializer implements ApplicationRunner {
     private final ProcessingRepository processingRepository;
     private final SessionEndService sessionEndService;
     private final TopicSeedService topicSeedService;
+    private final KnowledgeInitializer knowledgeInitializer;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -38,6 +40,8 @@ public class StartupInitializer implements ApplicationRunner {
         // Темы нужны до первого вызова greeting-router (03-05), поэтому seeding идёт
         // до crash-recovery: пустая БД без тем — это и есть первый запуск.
         topicSeedService.seedDefaultsIfEmpty();
+        // Знания инициализируются после тем: scope знания может ссылаться на topic_id.
+        knowledgeInitializer.initializeIfEmpty();
         processingRepository.clearStaleProcessing();
         sessionEndService.recoverCrashedSession();
     }
