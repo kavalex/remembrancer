@@ -346,15 +346,15 @@ class ChatCommandHandlerTest {
     }
     @Test
     void reindexCommand_reportsCounts() throws InterruptedException {
-        when(i18n.get("reindex.done", 12, 3)).thenReturn("done 12/3");
-        when(reindexService.reindex()).thenReturn(new ReindexService.ReindexReport(12, 3));
+        when(i18n.get("reindex.done", 12, 3, 4)).thenReturn("done 12/3/4");
+        when(reindexService.reindex()).thenReturn(new ReindexService.ReindexReport(12, 3, 4));
         executeInlineAndAwaitJfx();
 
         assertTrue(handler.handleCommand("/reindex"));
 
         verify(chatView).setBusy(true);
         verify(chatView).setBusy(false);
-        verify(chatView).showInfo("done 12/3");
+        verify(chatView).showInfo("done 12/3/4");
     }
 
     @Test

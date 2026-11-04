@@ -50,6 +50,9 @@ class KnowledgeInitializerTest {
     private KnowledgeRepository knowledgeRepository;
 
     @Mock
+    private EmbeddingService embeddingService;
+
+    @Mock
     private WorkspaceInitializer workspaceInitializer;
 
     @Mock
@@ -82,9 +85,10 @@ class KnowledgeInitializerTest {
         lenient().doAnswer(invocation -> ((Supplier<Object>) invocation.getArgument(0)).get())
                 .when(concurrencyGuard).withWriteLock(any(Supplier.class));
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(workspace);
+        lenient().when(embeddingService.embed(anyString())).thenReturn(new float[768]);
         initializer = new KnowledgeInitializer(
-                knowledgeRepository, workspaceInitializer, gitCommitReader, properties,
-                concurrencyGuard, transactionTemplate);
+                knowledgeRepository, embeddingService, workspaceInitializer, gitCommitReader,
+                properties, concurrencyGuard, transactionTemplate);
     }
 
     @Test
@@ -120,7 +124,6 @@ class KnowledgeInitializerTest {
 
         assertEquals(0, inserted);
         verify(knowledgeRepository, never()).insert(any());
-        verify(gitCommitReader, never()).currentCommit();
     }
 
     @Test

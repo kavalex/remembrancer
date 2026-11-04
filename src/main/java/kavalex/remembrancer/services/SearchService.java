@@ -2,6 +2,8 @@ package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.storage.ArtifactRepository;
 import kavalex.remembrancer.storage.ArtifactRow;
+import kavalex.remembrancer.storage.KnowledgeRepository;
+import kavalex.remembrancer.storage.KnowledgeRow;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +21,7 @@ import java.util.Set;
 
 /**
  * Гибридный поиск по памяти: FTS5 + вектор через Reciprocal Rank Fusion
- * (шаги 04-05 и 05-02, FR-SR-01..06, WF-9, I-19).
+ * (шаги 04-05, 05-02 и 05-08; FR-SR-01..06, WF-9, I-19).
  *
  * <p>RRF не требует нормировки скоров каналов: bm25 неограничен сверху, cosine — в
  * {@code [-1, 1]}. Итоговый score — сумма {@code 1 / (k + rank)} по каналам, где
@@ -50,6 +52,9 @@ public class SearchService {
     /** Вид сущности «артефакт» (шаг 05-02). */
     static final String KIND_ARTIFACT = "artifact";
 
+    /** Вид сущности «знание» (шаг 05-08). */
+    static final String KIND_KNOWLEDGE = "knowledge";
+
     /** Приоритет видов при равном score (I-19). */
     private static final List<String> KIND_PRIORITY = List.of("knowledge", "summary", "artifact");
 
@@ -58,6 +63,7 @@ public class SearchService {
 
     private final SummaryRepository summaryRepository;
     private final ArtifactRepository artifactRepository;
+    private final KnowledgeRepository knowledgeRepository;
     private final VectorSearchService vectorSearchService;
 
     /**
@@ -91,6 +97,8 @@ public class SearchService {
                 vectorSearchService.nearestSummaries(query, RRF_DEPTH);
         List<VectorSearchService.ScoredEmbedding> artifactHits =
                 vectorSearchService.nearestArtifacts(query, RRF_DEPTH);
+        List<VectorSearchService.ScoredEmbedding> knowledgeHits =
+                vectorSearchService.nearestKnowledge(query, RRF_DEPTH);
 
         Map<String, Double> summaryScores = new HashMap<>();
         for (int i = 0; i < ftsIds.size(); i++) {
@@ -120,6 +128,7 @@ public class SearchService {
         }
 
         hits.addAll(artifactHits(artifactHits, topicFilter));
+        hits.addAll(knowledgeHits(knowledgeHits, topicFilter));
 
         hits.sort(Comparator
                 .comparingDouble(SearchHit::score).reversed()
@@ -129,8 +138,8 @@ public class SearchService {
         if (hits.size() > limit) {
             hits = new ArrayList<>(hits.subList(0, limit));
         }
-        log.debug("Поиск: fts={}, vector={}, artifacts={}, выдано {}",
-                ftsIds.size(), vectorHits.size(), artifactHits.size(), hits.size());
+        log.debug("Поиск: fts={}, vector={}, artifacts={}, knowledge={}, выдано {}",
+                ftsIds.size(), vectorHits.size(), artifactHits.size(), knowledgeHits.size(), hits.size());
         return hits;
     }
 
@@ -171,6 +180,52 @@ public class SearchService {
         return hits;
     }
 
+    /**
+     * Строит попадания знаний: порядок задаёт векторный канал, вклад в score — RRF.
+     *
+     * <p>Заголовок — {@code displayName} (у знания есть имя, в отличие от саммари).
+     * Сниппет — первая непустая строка содержимого; у знания-каркаса (пустой
+     * {@code content}) он подменяется именем, иначе строка результата кончалась бы тире
+     * без текста.
+     *
+     * <p>Строки загружаются пакетно ({@link KnowledgeRepository#findByIds}), без N+1;
+     * отсутствующие идентификаторы (знание удалено между запросами) выпадают.
+     */
+    private List<SearchHit> knowledgeHits(List<VectorSearchService.ScoredEmbedding> knowledgeHits,
+                                          String topicFilter) {
+        if (knowledgeHits.isEmpty()) {
+            return List.of();
+        }
+        List<String> ids = knowledgeHits.stream()
+                .map(VectorSearchService.ScoredEmbedding::entityId)
+                .toList();
+        Map<String, KnowledgeRow> rows = new HashMap<>();
+        knowledgeRepository.findByIds(ids).forEach(row -> rows.put(row.knowledgeId(), row));
+
+        List<SearchHit> hits = new ArrayList<>();
+        for (int i = 0; i < knowledgeHits.size(); i++) {
+            KnowledgeRow row = rows.get(knowledgeHits.get(i).entityId());
+            if (row == null) {
+                continue;
+            }
+            if (topicFilter != null && !topicFilter.equals(row.scope())) {
+                continue;
+            }
+            String snippet = SummarySnippets.snippet(row.content());
+            if (snippet.isEmpty()) {
+                snippet = row.displayName();
+            }
+            hits.add(new SearchHit(
+                    KIND_KNOWLEDGE,
+                    row.knowledgeId(),
+                    truncate(row.displayName()),
+                    snippet,
+                    row.updated(),
+                    rrfContribution(i)));
+        }
+        return hits;
+    }
+
     private static double rrfContribution(int rank) {
         return 1.0 / (RRF_K + rank + 1);
     }
@@ -191,7 +246,7 @@ public class SearchService {
     /**
      * Результат поиска.
      *
-     * @param kind     вид сущности: {@code summary}, {@code artifact} (в 05-08 добавится {@code knowledge})
+     * @param kind     вид сущности: {@code knowledge}, {@code summary}, {@code artifact}
      * @param entityId идентификатор сущности
      * @param title    короткий заголовок
      * @param snippet  фрагмент содержимого

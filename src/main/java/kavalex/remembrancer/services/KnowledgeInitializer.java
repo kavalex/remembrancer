@@ -53,6 +53,7 @@ public class KnowledgeInitializer {
     private static final String WORKSPACE_SUBDIR = "knowledge";
 
     private final KnowledgeRepository knowledgeRepository;
+    private final EmbeddingService embeddingService;
     private final WorkspaceInitializer workspaceInitializer;
     private final GitCommitReader gitCommitReader;
     private final RemembrancerProperties properties;
@@ -65,24 +66,37 @@ public class KnowledgeInitializer {
      * @return число вставленных записей ({@code 0}, если знания уже есть)
      */
     public int initializeIfEmpty() {
+        // Дешёвая проверка до расчёта векторов: на непустой базе не тратим вызовы модели.
+        if (knowledgeRepository.countAll() > 0) {
+            log.debug("База знаний не пуста — инициализация пропущена");
+            return 0;
+        }
+        Instant reviewAfter = defaultReviewAfter();
+        Optional<String> commit = gitCommitReader.currentCommit();
+        // Тексты шаблонов и векторы считаются до лока: вызов Ollama — HTTP,
+        // держать на нём единственный writer-коннект нельзя (D-CONCURRENCY, шаг 05-08).
+        List<KnowledgeRow> rows = TEMPLATE_CATEGORIES.stream()
+                .map(category -> buildRow(category, readTemplate(category), reviewAfter))
+                .toList();
+        List<float[]> vectors = rows.stream()
+                .map(row -> embeddingService.embed(KnowledgeService.indexText(row)))
+                .toList();
         return concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
             if (knowledgeRepository.countAll() > 0) {
                 log.debug("База знаний не пуста — инициализация пропущена");
                 return 0;
             }
-            Instant reviewAfter = defaultReviewAfter();
-            Optional<String> commit = gitCommitReader.currentCommit();
-            int inserted = 0;
-            for (KnowledgeCategory category : TEMPLATE_CATEGORIES) {
-                KnowledgeRow row = buildRow(category, readTemplate(category), reviewAfter);
+            for (int i = 0; i < rows.size(); i++) {
+                KnowledgeRow row = rows.get(i);
                 knowledgeRepository.insert(row);
-                if (category == KnowledgeCategory.SELF && commit.isPresent()) {
+                embeddingService.storeKnowledgeEmbedding(row.knowledgeId(), vectors.get(i));
+                if (KnowledgeCategory.fromDb(row.category()) == KnowledgeCategory.SELF
+                        && commit.isPresent()) {
                     knowledgeRepository.updateCommitHash(row.knowledgeId(), commit.get());
                 }
-                inserted++;
             }
-            log.info("Инициализация знаний: добавлено {} записей", inserted);
-            return inserted;
+            log.info("Инициализация знаний: добавлено {} записей", rows.size());
+            return rows.size();
         }));
     }
 
@@ -135,11 +149,13 @@ public class KnowledgeInitializer {
             return false;
         }
         KnowledgeCategory category = KnowledgeCategory.fromDb(row.category());
-        String template = readTemplate(category);
-        Instant updated = Instant.now();
+        String body = stripHeading(readTemplate(category));
+        KnowledgeRow updated = KnowledgeService.withContent(row, body, row.tags());
+        float[] vector = embeddingService.embed(KnowledgeService.indexText(updated));
         Optional<String> commit = gitCommitReader.currentCommit();
         concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
-            knowledgeRepository.updateContent(knowledgeId, stripHeading(template), row.tags(), updated);
+            knowledgeRepository.updateContent(knowledgeId, body, row.tags(), updated.updated());
+            embeddingService.storeKnowledgeEmbedding(knowledgeId, vector);
             if (category == KnowledgeCategory.SELF) {
                 commit.ifPresent(hash -> knowledgeRepository.updateCommitHash(knowledgeId, hash));
             }
@@ -187,23 +203,32 @@ public class KnowledgeInitializer {
 
     private int refresh(KnowledgeCategory category) {
         String template = readTemplate(category);
-        Instant updated = Instant.now();
+        String body = stripHeading(template);
+        List<KnowledgeRow> templateRows = knowledgeRepository.findBySource(SOURCE_TEMPLATE).stream()
+                .filter(row -> SOURCE_TEMPLATE.equals(row.source()))
+                .filter(row -> row.category().equals(category.dbValue()))
+                .toList();
+        KnowledgeRow missingRow = templateRows.isEmpty()
+                ? buildRow(category, template, defaultReviewAfter())
+                : null;
+        KnowledgeRow sample = missingRow != null ? missingRow : KnowledgeService.withContent(
+                templateRows.getFirst(), body, templateRows.getFirst().tags());
+        float[] vector = embeddingService.embed(KnowledgeService.indexText(sample));
         Optional<String> commit = gitCommitReader.currentCommit();
         return concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
-            List<KnowledgeRow> templateRows = knowledgeRepository.findBySource(SOURCE_TEMPLATE).stream()
-                    .filter(row -> SOURCE_TEMPLATE.equals(row.source()))
-                    .filter(row -> row.category().equals(category.dbValue()))
-                    .toList();
-            if (templateRows.isEmpty()) {
-                KnowledgeRow row = buildRow(category, template, defaultReviewAfter());
-                knowledgeRepository.insert(row);
+            if (missingRow != null) {
+                knowledgeRepository.insert(missingRow);
+                embeddingService.storeKnowledgeEmbedding(missingRow.knowledgeId(), vector);
                 if (category == KnowledgeCategory.SELF && commit.isPresent()) {
-                    knowledgeRepository.updateCommitHash(row.knowledgeId(), commit.get());
+                    knowledgeRepository.updateCommitHash(missingRow.knowledgeId(), commit.get());
                 }
                 return 1;
             }
             for (KnowledgeRow row : templateRows) {
-                knowledgeRepository.updateContent(row.knowledgeId(), stripHeading(template), row.tags(), updated);
+                KnowledgeRow updated = KnowledgeService.withContent(row, body, row.tags());
+                knowledgeRepository.updateContent(
+                        row.knowledgeId(), body, row.tags(), updated.updated());
+                embeddingService.storeKnowledgeEmbedding(row.knowledgeId(), vector);
                 if (category == KnowledgeCategory.SELF) {
                     commit.ifPresent(hash -> knowledgeRepository.updateCommitHash(row.knowledgeId(), hash));
                 }

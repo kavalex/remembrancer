@@ -182,8 +182,8 @@ public class ChatCommandHandler {
             }
             Platform.runLater(() -> {
                 chatView.setBusy(false);
-                chatView.showInfo(i18n.get("reindex.done",
-                        report.ftsRebuilt(), report.embeddingsBackfilled()));
+                chatView.showInfo(i18n.get("reindex.done", report.ftsRebuilt(),
+                        report.embeddingsBackfilled(), report.knowledgeBackfilled()));
             });
         });
     }

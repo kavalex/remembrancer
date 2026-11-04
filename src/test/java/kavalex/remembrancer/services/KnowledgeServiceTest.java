@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -35,6 +36,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -54,6 +56,8 @@ class KnowledgeServiceTest {
     @Mock
     private ArtifactService artifactService;
     @Mock
+    private EmbeddingService embeddingService;
+    @Mock
     private RemembrancerProperties properties;
     @Mock
     private ConcurrencyGuard concurrencyGuard;
@@ -70,12 +74,13 @@ class KnowledgeServiceTest {
             }
         };
         lenient().when(properties.knowledge()).thenReturn(new RemembrancerProperties.Knowledge("3m"));
+        lenient().when(embeddingService.embed(anyString())).thenReturn(new float[768]);
         lenient().doAnswer(invocation -> {
             Supplier<Object> supplier = invocation.getArgument(0);
             return supplier.get();
         }).when(concurrencyGuard).withWriteLock(any(Supplier.class));
         service = new KnowledgeService(knowledgeRepository, topicRepository, artifactService,
-                properties, concurrencyGuard, transactionTemplate);
+                embeddingService, properties, concurrencyGuard, transactionTemplate);
     }
 
     // --- create ---
@@ -219,7 +224,6 @@ class KnowledgeServiceTest {
     @Test
     void updateContent_missingRowThrows() {
         when(knowledgeRepository.findById("kn-missing")).thenReturn(Optional.empty());
-        when(knowledgeRepository.updateContent(eq("kn-missing"), anyString(), any(), any())).thenReturn(0);
 
         assertThrows(EmptyResultDataAccessException.class,
                 () -> service.updateContent("kn-missing", "содержимое"));
@@ -450,5 +454,83 @@ class KnowledgeServiceTest {
         String sources = KnowledgeService.extractSources(sb.toString());
 
         assertEquals(20, sources.split(",").length);
+    }
+
+    // --- индексация (шаг 05-08, I-17) ---
+
+    @Test
+    void create_embedsBeforeTakingWriteLock() {
+        when(knowledgeRepository.findBySlug(eq("global"), anyString())).thenReturn(Optional.empty());
+
+        service.create(KnowledgeCategory.GENERAL, "global", "Сборка", "Тело", null, "user");
+
+        InOrder order = inOrder(embeddingService, concurrencyGuard);
+        order.verify(embeddingService).embed("Сборка\n\nТело");
+        order.verify(concurrencyGuard).withWriteLock(any(Supplier.class));
+    }
+
+    @Test
+    void create_storesVectorInsideTransaction() {
+        when(knowledgeRepository.findBySlug(eq("global"), anyString())).thenReturn(Optional.empty());
+
+        KnowledgeRow row = service.create(KnowledgeCategory.GENERAL, "global", "Сборка", "Тело", null, "user");
+
+        verify(embeddingService).storeKnowledgeEmbedding(eq(row.knowledgeId()), any(float[].class));
+    }
+
+    @Test
+    void create_emptyContentIndexesDisplayName() {
+        when(knowledgeRepository.findBySlug(eq("global"), anyString())).thenReturn(Optional.empty());
+
+        KnowledgeRow row = service.create(KnowledgeCategory.GENERAL, "global", "Новое знание", "", null, "user");
+
+        assertEquals("", row.content());
+        verify(embeddingService).embed("Новое знание");
+    }
+
+    @Test
+    void updateContent_recomputesEmbedding() {
+        when(knowledgeRepository.findById("kn-1")).thenReturn(Optional.of(row("kn-1", "Имя")));
+        when(knowledgeRepository.updateContent(eq("kn-1"), eq("Новое"), any(), any(Instant.class)))
+                .thenReturn(1);
+
+        service.updateContent("kn-1", "Новое");
+
+        verify(embeddingService).embed("Имя\n\nНовое");
+        verify(embeddingService).storeKnowledgeEmbedding(eq("kn-1"), any(float[].class));
+    }
+
+    @Test
+    void delete_removesVectorAndRowInOneTransaction() {
+        when(knowledgeRepository.deleteById("kn-1")).thenReturn(1);
+
+        service.delete("kn-1");
+
+        InOrder order = inOrder(embeddingService, knowledgeRepository);
+        order.verify(embeddingService).deleteKnowledgeEmbedding("kn-1");
+        order.verify(knowledgeRepository).deleteById("kn-1");
+    }
+
+    @Test
+    void delete_missingRowThrows() {
+        when(knowledgeRepository.deleteById("kn-missing")).thenReturn(0);
+
+        assertThrows(EmptyResultDataAccessException.class, () -> service.delete("kn-missing"));
+    }
+
+    @Test
+    void indexText_usesDisplayNameForSkeleton() {
+        KnowledgeRow skeleton = new KnowledgeRow("kn-1", "general", "global", "Имя", "slug", "",
+                "1", null, Instant.now(), null, null, null, false, "user");
+
+        assertEquals("Имя", KnowledgeService.indexText(skeleton));
+    }
+
+    @Test
+    void indexText_joinsNameAndContent() {
+        KnowledgeRow row = new KnowledgeRow("kn-1", "general", "global", "Имя", "slug", "Тело",
+                "1", null, Instant.now(), null, null, null, false, "user");
+
+        assertEquals("Имя\n\nТело", KnowledgeService.indexText(row));
     }
 }

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * Векторный поиск по памяти (шаги 04-04, 05-02; FR-SR-05).
+ * Векторный поиск по памяти (шаги 04-04, 05-02, 05-08; FR-SR-05).
  *
  * <p>Модель хранит <b>расстояние</b> ({@code vec0 distance_metric=cosine}: {@code 0} — совпадают,
  * {@code 2} — противоположны), а слой хранения не знает семантики ранжирования. Приведение
@@ -50,6 +50,17 @@ public class VectorSearchService {
         return nearest(EmbeddingService.ARTIFACT_SCOPE, query, limit);
     }
 
+    /**
+     * Ближайшие знания к тексту запроса (шаг 05-08, FR-K-08).
+     *
+     * @param query текст запроса
+     * @param limit число результатов (приводится к {@code [1, 100]})
+     * @return результаты по убыванию {@code score}
+     */
+    public List<ScoredEmbedding> nearestKnowledge(String query, int limit) {
+        return nearest(EmbeddingService.KNOWLEDGE_SCOPE, query, limit);
+    }
+
     private List<ScoredEmbedding> nearest(String scope, String query, int limit) {
         int capped = Math.max(1, Math.min(limit, MAX_LIMIT));
         float[] vector = embeddingService.embed(query);
@@ -65,7 +76,7 @@ public class VectorSearchService {
     /**
      * Результат векторного поиска с similarity-score.
      *
-     * @param entityId идентификатор саммари
+     * @param entityId идентификатор сущности (саммари, артефакт, знание)
      * @param score    косинусная близость {@code [-1, 1]}, больше — ближе
      */
     public record ScoredEmbedding(String entityId, double score) {

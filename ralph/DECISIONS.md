@@ -1186,3 +1186,51 @@ fail-fast. Отклонены.
 `grep -n "from.notReady\|refresh.deferred" phases/phase-05/` — только осмысленные упоминания
 (заглушка `from` до `05-07`, отложенный HTTP до Phase 11). Код не менялся:
 `git status --short` показывает только markdown-файлы.
+
+## 05/08 — эмбеддинг знания считается вне writer-лока, каркас индексируется по имени
+
+**Дата:** 2026-11-05
+**Тип:** deviated
+
+**Причина:** индексация знаний в `vec_embeddings` (`scope='knowledge'`) должна выполняться в той
+же транзакции, что и запись сущности (I-17), но вызов модели Ollama — это HTTP на сотни
+миллисекунд, а writer-pool содержит **одно** соединение (D-CONCURRENCY). Расчёт вектора внутри
+`withWriteLock` остановил бы все записи приложения. Отдельно: `/knowledge add` создаёт
+каркас с `content = ""` (легальное состояние, WF-17), а `EmbeddingService.embed` бросает
+`IllegalArgumentException` на `isBlank()`-тексте.
+
+**Что изменено:**
+1. `KnowledgeService` (для `create`, `promoteFromArtifact`, `updateContent`) и
+   `KnowledgeInitializer` (для `initializeIfEmpty`, `refreshTemplate`, `refresh`) считают
+   `embeddingService.embed(KnowledgeService.indexText(row))` **до** `concurrencyGuard.withWriteLock`,
+   а внутри транзакции вызывают только `embeddingService.storeKnowledgeEmbedding(...)`.
+   Смысл I-17 сохранён: знание и его вектор фиксируются атомарно; подготовка вектора —
+   идемпотентная операция вне транзакции.
+2. `KnowledgeService.indexText(KnowledgeRow)` возвращает `displayName`, если `content` пуст,
+   иначе `displayName + "\n\n" + content`. Каркас получает ровно один вектор, `verifyKnowledge()`
+   не требует спецслучая, `findWithoutEmbedding()` не нуждается в `TRIM(content) <> ''`,
+   `EmbeddingBackfillRunner` и `/reindex` не падают на каркасах.
+3. `KnowledgeService.delete(...)` появляется в этом шаге: удаление знания и его вектора —
+   одна транзакция под локом, иначе I-17 нарушается при удалении.
+4. `SearchService` добавляет канал знаний: порядок внутри вида задаёт cosine (D-D5), в итоговый
+   score идёт тот же RRF-вклад `1/(RRF_K + rank + 1)`, что и у саммари (иначе шкалы
+   несопоставимы и I-19 недостижим). Заголовок — `displayName`, сниппет — `SummarySnippets`,
+   с откатом на `displayName` для каркаса.
+5. `ReindexReport` расширен третьим счётчиком `knowledgeBackfilled`; `/reindex` сообщает три
+   числа, `EmbeddingBackfillRunner` получил третью независимую стадию диагностики.
+
+**Альтернативы:**
+- (а) держать `embed(...)` внутри транзакции буквально — writer-лок на время HTTP-вызова,
+  все записи приложения (включая автосохранение диалога) ждут ответа Ollama;
+- (б) не индексировать каркас до первой правки — постоянное расхождение
+  `countAll()` vs `countByScope('knowledge')` (WARN на каждом старте), фильтр `TRIM` в
+  `findWithoutEmbedding()` и нефальсифицируемый I-17 для части строк;
+- (в) запретить пустой `content` при `create` — противоречит WF-17 (`add` сразу открывает
+  редактор) и шагу `05-06`.
+
+**Проверка:** `./gradlew build` — SUCCESS, **488 тестов, 0 провалов**.
+`grep -n "knowledgeBackfilled" src/main/java/kavalex/remembrancer/services/ReindexService.java`
+— поле отчёта присутствует. `grep -rn "vec_embeddings" src/main/java/.../services/ src/main/java/.../ui/`
+— только javadoc, SQL отсутствует. `KnowledgeServiceTest.create_embedsBeforeTakingWriteLock`
+фиксирует порядок `embed` → `withWriteLock` через Mockito `InOrder`;
+`KnowledgeVectorIT` подтверждает «одна строка `vec_embeddings` на знание» на реальном SQLite.

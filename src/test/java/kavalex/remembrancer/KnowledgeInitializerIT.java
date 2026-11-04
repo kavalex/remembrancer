@@ -6,8 +6,12 @@ import kavalex.remembrancer.storage.KnowledgeRow;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
@@ -26,6 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Интеграционный тест шага 05-04: инициализация знаний из шаблонов.
@@ -39,9 +46,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       строки с {@code source = 'user'}.</li>
  * </ul>
  */
-@SpringBootTest(classes = RemembrancerConfig.class,
+@SpringBootTest(classes = {RemembrancerConfig.class, KnowledgeInitializerIT.TestConfig.class},
         properties = "remembrancer.workspace=build/step-0504-knowledge-workspace")
 class KnowledgeInitializerIT {
+
+    /**
+     * Заглушка модели эмбеддингов: с шага 05-08 инициализация пишет вектор каждой категории,
+     * без подмены модель пошла бы в Ollama (D-EMBEDDINGS-LOCAL-ONLY).
+     */
+    @TestConfiguration
+    static class TestConfig {
+
+        @Bean
+        @Primary
+        EmbeddingModel embeddingModel() {
+            EmbeddingModel mock = mock(EmbeddingModel.class);
+            when(mock.embed(anyString())).thenReturn(vector(1.0f));
+            return mock;
+        }
+
+        private static float[] vector(float value) {
+            float[] vector = new float[768];
+            java.util.Arrays.fill(vector, value);
+            return vector;
+        }
+    }
 
     private static final Pattern COMMIT = Pattern.compile("[0-9a-f]{40}");
 

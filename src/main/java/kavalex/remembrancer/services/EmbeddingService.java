@@ -148,4 +148,45 @@ public class EmbeddingService {
         embeddingRepository.upsert(ARTIFACT_SCOPE, artifactId,
                 ollamaEmbeddingProperties.getModel(), vector);
     }
+
+    /**
+     * Индексирует знание: записывает эмбеддинг в {@code vec_embeddings}
+     * ({@code scope='knowledge'}) в той же транзакции, что и запись знания
+     * (шаг 05-08, I-17, FR-K-08).
+     *
+     * @param knowledgeId идентификатор знания
+     * @param content     текст для эмбеддинга (имя + содержимое, см.
+     *                    {@code KnowledgeService.indexText})
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void indexKnowledge(String knowledgeId, String content) {
+        embeddingRepository.upsert(KNOWLEDGE_SCOPE, knowledgeId,
+                ollamaEmbeddingProperties.getModel(), embed(content));
+    }
+
+    /**
+     * Удаляет эмбеддинг знания из {@code vec_embeddings} (шаг 05-08, I-13, I-17).
+     *
+     * @param knowledgeId идентификатор знания
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void deleteKnowledgeEmbedding(String knowledgeId) {
+        embeddingRepository.delete(KNOWLEDGE_SCOPE, knowledgeId);
+    }
+
+    /**
+     * Записывает готовый вектор знания (шаг 05-08).
+     *
+     * <p>Отдельный метод от {@link #indexKnowledge(String, String)}: вызов модели не должен
+     * выполняться под блокировкой writer'а (D-CONCURRENCY), поэтому сервис знания считает
+     * вектор заранее и в транзакции вызывает только этот метод.
+     *
+     * @param knowledgeId идентификатор знания
+     * @param vector      вектор размерности 768
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void storeKnowledgeEmbedding(String knowledgeId, float[] vector) {
+        embeddingRepository.upsert(KNOWLEDGE_SCOPE, knowledgeId,
+                ollamaEmbeddingProperties.getModel(), vector);
+    }
 }

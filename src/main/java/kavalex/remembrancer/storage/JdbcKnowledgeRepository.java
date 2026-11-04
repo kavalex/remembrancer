@@ -120,6 +120,15 @@ public class JdbcKnowledgeRepository implements KnowledgeRepository {
     }
 
     @Override
+    public List<KnowledgeRow> findWithoutEmbedding() {
+        return readJdbcTemplate.query(
+                SELECT_PREFIX + " k WHERE NOT EXISTS (SELECT 1 FROM vec_embeddings v"
+                        + " WHERE v.scope = 'knowledge' AND v.entity_id = k.knowledge_id)"
+                        + " ORDER BY k.updated, k.knowledge_id",
+                KNOWLEDGE_ROW_MAPPER);
+    }
+
+    @Override
     public List<KnowledgeRow> findStale(Instant now, int limit) {
         return readJdbcTemplate.query(
                 SELECT_PREFIX
@@ -150,6 +159,11 @@ public class JdbcKnowledgeRepository implements KnowledgeRepository {
         return jdbcTemplate.update(
                 "UPDATE knowledge SET commit_hash = ? WHERE knowledge_id = ?",
                 commitHash, knowledgeId);
+    }
+
+    @Override
+    public int deleteById(String knowledgeId) {
+        return jdbcTemplate.update("DELETE FROM knowledge WHERE knowledge_id = ?", knowledgeId);
     }
 
     @Override

@@ -29,8 +29,12 @@ import java.util.regex.Pattern;
  * <p>Сервис — единственное место, где строка БД {@code category} превращается в
  * {@link KnowledgeCategory} и обратно. {@code storage} о enum не знает (ArchUnit).
  *
- * <p>Командная логика ({@code /knowledge}), {@code @Tool}-методы и индексация эмбеддингов
- * появляются в шагах 05-04…05-08; здесь только безопасные операции над моделью.
+ * <p>Индексация ({@code scope='knowledge'}, шаг 05-08, I-17): каждая запись знания получает
+ * ровно одну строку в {@code vec_embeddings}. Вектор считается <b>до</b>
+ * {@code withWriteLock} — вызов модели Ollama это HTTP, и держать на нём единственный
+ * writer-коннект нельзя (D-CONCURRENCY); в транзакции выполняется только
+ * {@link EmbeddingService#storeKnowledgeEmbedding}. Смысл I-17 сохраняется: знание и его
+ * вектор фиксируются атомарно.
  */
 @Slf4j
 @Service
@@ -51,6 +55,7 @@ public class KnowledgeService {
     private final KnowledgeRepository knowledgeRepository;
     private final TopicRepository topicRepository;
     private final ArtifactService artifactService;
+    private final EmbeddingService embeddingService;
     private final RemembrancerProperties properties;
     private final ConcurrencyGuard concurrencyGuard;
     private final TransactionTemplate transactionTemplate;
@@ -90,9 +95,11 @@ public class KnowledgeService {
 
         KnowledgeRow row = KnowledgeRow.created(
                 category.dbValue(), resolvedScope, display, slug, body, review, resolvedSource);
+        float[] vector = embeddingService.embed(indexText(row));
 
         concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
             knowledgeRepository.insert(row);
+            embeddingService.storeKnowledgeEmbedding(row.knowledgeId(), vector);
             return null;
         }));
         log.info("Знание создано: id={}, category={}, scope={}, slug={}",
@@ -115,9 +122,7 @@ public class KnowledgeService {
      *
      * <p>Сам артефакт не изменяется и не удаляется: WF-14 не требует обратной связи.
      *
-     * <p>Индексация в {@code vec_embeddings} появится в шаге 05-08 — здесь вставка идёт
-     * без неё (единственное место в фазе, где I-17 временно не выполняется; критерий фазы
-     * проверяется после 05-08).
+     * <p>Знание индексируется в {@code vec_embeddings} в той же транзакции (шаг 05-08, I-17).
      *
      * @throws EmptyResultDataAccessException если артефакта нет
      */
@@ -155,9 +160,11 @@ public class KnowledgeService {
                 null,
                 true,
                 source);
+        float[] vector = embeddingService.embed(indexText(row));
 
         concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
             knowledgeRepository.insert(row);
+            embeddingService.storeKnowledgeEmbedding(row.knowledgeId(), vector);
             return null;
         }));
         log.info("Знание создано из артефакта: id={}, artifactId={}, category={}, scope={}",
@@ -279,11 +286,19 @@ public class KnowledgeService {
         }
         // Теги не входят в правку содержимого: сохраняем существующее значение, иначе
         // UPDATE обнулил бы их (в Phase 5 теги не заполняются, но схема их хранит).
-        String tags = knowledgeRepository.findById(knowledgeId)
-                .map(KnowledgeRow::tags)
-                .orElse(null);
-        int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status ->
-                knowledgeRepository.updateContent(knowledgeId, content, tags, Instant.now())));
+        KnowledgeRow existing = knowledgeRepository.findById(knowledgeId).orElse(null);
+        if (existing == null) {
+            throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
+        }
+        String tags = existing.tags();
+        KnowledgeRow updatedRow = withContent(existing, content, tags);
+        float[] vector = embeddingService.embed(indexText(updatedRow));
+        int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            int rows = knowledgeRepository.updateContent(
+                    knowledgeId, content, tags, updatedRow.updated());
+            embeddingService.storeKnowledgeEmbedding(knowledgeId, vector);
+            return rows;
+        }));
         if (updated == 0) {
             throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
         }
@@ -325,6 +340,54 @@ public class KnowledgeService {
      */
     public List<String> commandHints() {
         return List.of("add", "self", "tools", "stale", "open", "verify", "postpone", "from", "refresh");
+    }
+
+    /**
+     * Копия строки с новым содержимым и отметкой времени — для расчёта текста эмбеддинга
+     * до открытия транзакции (шаг 05-08).
+     */
+    static KnowledgeRow withContent(KnowledgeRow row, String content, String tags) {
+        return new KnowledgeRow(
+                row.knowledgeId(), row.category(), row.scope(), row.displayName(), row.slug(),
+                content, row.version(), row.sources(), Instant.now(), row.reviewAfter(),
+                row.commitHash(), tags, row.needsReview(), row.source());
+    }
+
+    /**
+     * Текст знания для эмбеддинга: имя + содержимое.
+     *
+     * <p>Для знания-каркаса ({@code /knowledge add} создаёт запись с пустым содержимым,
+     * WF-17) индексируется только {@code displayName}: {@code "Имя\n\n"} тоже
+     * {@code isBlank()}, а {@link EmbeddingService#embed} на таком тексте бросает
+     * {@link IllegalArgumentException}. Индексирование по имени держит I-17 буквальным:
+     * у каждой строки знания ровно один вектор (шаг 05-08).
+     *
+     * @param row знание
+     * @return непустой текст для эмбеддинга
+     */
+    static String indexText(KnowledgeRow row) {
+        return row.content().isBlank()
+                ? row.displayName()
+                : row.displayName() + "\n\n" + row.content();
+    }
+
+    /**
+     * Удаляет знание вместе с его эмбеддингом (шаг 05-08, I-17).
+     *
+     * <p>Появляется здесь, а не в UI-редакторе: I-17 требует атомарности удаления знания
+     * и его вектора, а редактор только вызывает готовый метод.
+     *
+     * @throws EmptyResultDataAccessException если записи нет
+     */
+    public void delete(String knowledgeId) {
+        int deleted = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            embeddingService.deleteKnowledgeEmbedding(knowledgeId);
+            return knowledgeRepository.deleteById(knowledgeId);
+        }));
+        if (deleted == 0) {
+            throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
+        }
+        log.info("Знание удалено: id={}", knowledgeId);
     }
 
     /**

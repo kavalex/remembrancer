@@ -61,6 +61,15 @@ public interface KnowledgeRepository {
     List<KnowledgeRow> findByIds(List<String> knowledgeIds);
 
     /**
+     * Знания без строки в {@code vec_embeddings} (шаг 05-08, FR-IDX-04, I-17).
+     *
+     * <p>Единственное место, где порт знаний знает про {@code vec_embeddings}: это предикат
+     * отбора для бэкфилла, а не чтение векторов — как у
+     * {@code SummaryRepository.findWithoutEmbedding} (шаг 04-04).
+     */
+    List<KnowledgeRow> findWithoutEmbedding();
+
+    /**
      * Знания, требующие ревью: истёкший {@code review_after} или {@code needs_review = 1}
      * (FR-K-10).
      *
@@ -89,6 +98,16 @@ public interface KnowledgeRepository {
      * @return число изменённых строк
      */
     int updateCommitHash(String knowledgeId, String commitHash);
+
+    /**
+     * Удаляет знание по идентификатору (шаг 05-08, I-17).
+     *
+     * <p>Эмбеддинг удаляется вызывающим сервисом в той же транзакции —
+     * {@code EmbeddingService.deleteKnowledgeEmbedding}.
+     *
+     * @return число удалённых строк ({@code 0} — записи нет)
+     */
+    int deleteById(String knowledgeId);
 
     /**
      * Число знаний (диагностика покрытия индекса, шаг 05-08).

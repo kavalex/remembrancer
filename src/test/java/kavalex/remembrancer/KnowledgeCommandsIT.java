@@ -13,8 +13,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 
 import javax.sql.DataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -38,9 +42,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code refresh self} обновляет содержимое, не трогая {@code review_after} (FR-K-16),
  * {@code refresh all} обновляет только шаблонные строки и восстанавливает удалённую.
  */
-@SpringBootTest(classes = RemembrancerConfig.class,
+@SpringBootTest(classes = {RemembrancerConfig.class, KnowledgeCommandsIT.TestConfig.class},
         properties = "remembrancer.workspace=build/step-0506-knowledge-workspace")
 class KnowledgeCommandsIT {
+
+    /**
+     * Заглушка модели эмбеддингов: с шага 05-08 команды пишут вектор знания,
+     * без подмены модель пошла бы в Ollama (D-EMBEDDINGS-LOCAL-ONLY).
+     */
+    @TestConfiguration
+    static class TestConfig {
+
+        @Bean
+        @Primary
+        EmbeddingModel embeddingModel() {
+            EmbeddingModel mock = Mockito.mock(EmbeddingModel.class);
+            Mockito.when(mock.embed(Mockito.anyString())).thenReturn(vector());
+            return mock;
+        }
+
+        private static float[] vector() {
+            float[] v = new float[768];
+            v[0] = 1.0f;
+            return v;
+        }
+    }
 
     private static final AtomicBoolean TOOLKIT_STARTED = new AtomicBoolean(false);
 

@@ -8,7 +8,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
- * Диагностика и бэкфилл векторного индекса при старте (шаги 04-04, 05-02; I-16, I-17).
+ * Диагностика и бэкфилл векторного индекса при старте
+ * (шаги 04-04, 05-02, 05-08; I-16, I-17).
  *
  * <p>Тонкий делегат: вся логика — в {@link EmbeddingIndexService} (ENGINEERING §2:
  * {@code config/} — инфраструктура без бизнес-логики, без SQL и транзакций).
@@ -43,6 +44,11 @@ public class EmbeddingBackfillRunner {
         } catch (RuntimeException e) {
             log.error("Диагностика векторного индекса артефактов не удалась", e);
         }
+        try {
+            checkAndBackfillKnowledge();
+        } catch (RuntimeException e) {
+            log.error("Диагностика векторного индекса знаний не удалась", e);
+        }
     }
 
     private void checkAndBackfillSummaries() {
@@ -60,6 +66,15 @@ public class EmbeddingBackfillRunner {
         if (!report.consistent()) {
             embeddingIndexService.backfillArtifacts();
             embeddingIndexService.verifyArtifacts();
+        }
+    }
+
+    private void checkAndBackfillKnowledge() {
+        EmbeddingIndexService.ConsistencyReport report =
+                embeddingIndexService.verifyKnowledge();
+        if (!report.consistent()) {
+            embeddingIndexService.backfillKnowledge();
+            embeddingIndexService.verifyKnowledge();
         }
     }
 }

@@ -1,6 +1,8 @@
 package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.RemembrancerConfig;
+import kavalex.remembrancer.storage.KnowledgeRepository;
+import kavalex.remembrancer.storage.KnowledgeRow;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,8 +27,8 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
 /**
- * Интеграционный тест шага 04-06: пересборка FTS5 и дозаполнение эмбеддингов
- * (FR-IDX-02, FR-IDX-05, I-13, I-16, I-18).
+ * Интеграционный тест шагов 04-06 и 05-08: пересборка FTS5 и дозаполнение эмбеддингов
+ * саммари, артефактов и знаний (FR-IDX-02, FR-IDX-04, FR-IDX-05, I-13, I-16, I-17, I-18).
  *
  * <p>Реальный SQLite + заглушка {@link EmbeddingModel}: проверяются восстановление
  * повреждённого FTS5-индекса, дозаполнение {@code vec_embeddings} и идемпотентность.
@@ -56,6 +58,9 @@ class ReindexServiceIT {
     private SummaryRepository summaryRepository;
 
     @Autowired
+    private KnowledgeRepository knowledgeRepository;
+
+    @Autowired
     private EmbeddingModel embeddingModel;
 
     @Autowired
@@ -67,6 +72,8 @@ class ReindexServiceIT {
     void setUp() {
         this.jdbc = new JdbcTemplate(dataSource);
         jdbc.update("DELETE FROM summaries");
+        jdbc.update("DELETE FROM artifacts");
+        jdbc.update("DELETE FROM knowledge");
         jdbc.update("DELETE FROM vec_embeddings");
         reset(embeddingModel);
         when(embeddingModel.embed(anyString())).thenReturn(vector(1.0f));
@@ -78,6 +85,7 @@ class ReindexServiceIT {
 
         assertEquals(0, report.ftsRebuilt());
         assertEquals(0, report.embeddingsBackfilled());
+        assertEquals(0, report.knowledgeBackfilled());
     }
 
     @Test
@@ -114,6 +122,7 @@ class ReindexServiceIT {
 
         assertEquals(1, second.ftsRebuilt());
         assertEquals(0, second.embeddingsBackfilled());
+        assertEquals(0, second.knowledgeBackfilled());
     }
 
     @Test
@@ -127,6 +136,44 @@ class ReindexServiceIT {
         assertEquals(List.of("sum-a"), summaryRepository.searchIds("Содержимое", 10));
         assertEquals(0L, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary'", Long.class));
+    }
+
+    @Test
+    void reindex_backfillsMissingKnowledgeEmbeddings() {
+        knowledgeRepository.insert(knowledge("kn-a", "Первое знание", "Тело первого"));
+        knowledgeRepository.insert(knowledge("kn-b", "Второе знание", ""));
+
+        ReindexService.ReindexReport report = reindexService.reindex();
+
+        assertEquals(2, report.knowledgeBackfilled());
+        assertEquals(2L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'knowledge'", Long.class));
+    }
+
+    @Test
+    void reindex_knowledgeCounterIsSeparateFromSummaryCounter() {
+        summaryRepository.insert(summary("sum-a"));
+        knowledgeRepository.insert(knowledge("kn-a", "Знание", "Тело"));
+
+        ReindexService.ReindexReport report = reindexService.reindex();
+
+        assertEquals(1, report.embeddingsBackfilled());
+        assertEquals(1, report.knowledgeBackfilled());
+    }
+
+    @Test
+    void reindex_secondRunReportsNoKnowledgeBackfill() {
+        knowledgeRepository.insert(knowledge("kn-a", "Знание", "Тело"));
+        reindexService.reindex();
+
+        ReindexService.ReindexReport second = reindexService.reindex();
+
+        assertEquals(0, second.knowledgeBackfilled());
+    }
+
+    private static KnowledgeRow knowledge(String knowledgeId, String displayName, String content) {
+        return new KnowledgeRow(knowledgeId, "general", "global", displayName, "slug-" + knowledgeId,
+                content, "1", null, NOW, NOW.plusSeconds(86_400), null, null, false, "user");
     }
 
     private static SummaryRow summary(String summaryId) {
