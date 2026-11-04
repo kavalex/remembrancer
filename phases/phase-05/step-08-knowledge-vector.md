@@ -71,9 +71,22 @@ D-D5, D-READ-POOL-JDBCTEMPLATE, D-CONCURRENCY, D-FAIL-FAST.
    @Transactional(propagation = Propagation.MANDATORY)
    public void storeKnowledgeEmbedding(String knowledgeId, float[] vector);
    ```
-   Текст для эмбеддинга — `displayName + "\n\n" + content` (как у артефакта: название
-   участвует в семантике). Метод принимает уже склеенный текст, поэтому вызывающий
-   (сервис знаний) отвечает за формат.
+   Текст для эмбеддинга — `indexText(row)`:
+   ```java
+   static String indexText(KnowledgeRow row) {
+       return row.content().isBlank()
+               ? row.displayName()
+               : row.displayName() + "\n\n" + row.content();
+   }
+   ```
+   Название участвует в семантике (как у артефакта). **Вырожденный случай обязателен:**
+   знание-каркас после `/knowledge add` имеет `content = ""` (легальное состояние, `05-03`),
+   а `EmbeddingService.embed` бросает `IllegalArgumentException` на `isBlank()`-тексте —
+   `displayName + "\n\n"` тоже `isBlank()`. Поэтому для пустого `content` индексируется
+   только `displayName`: каждая строка знания получает ровно один вектор, I-17 выполняется
+   буквально, а `verifyKnowledge()`/`backfillKnowledge()` не требуют спецслучая и не падают
+   на каркасах. Метод принимает уже склеенный текст, поэтому вызывающий (сервис знаний)
+   отвечает за формат.
 
 3. **`services/KnowledgeService`** — индексация в тех же транзакциях, что и запись:
    - `create(...)`: `insert` + `indexKnowledge(id, indexText(row))` — одна транзакция (I-17);
@@ -140,6 +153,9 @@ D-D5, D-READ-POOL-JDBCTEMPLATE, D-CONCURRENCY, D-FAIL-FAST.
    Приоритет `knowledge` выше `summary` и `artifact` реализуется тай-брейкером
    `KIND_PRIORITY` (I-19 — уже в этом порядке). Заголовок результата —
    `displayName` знания (не обрезка контента): у знаний есть имя, в отличие от саммари.
+   Сниппет — `SummarySnippets.snippet(content)`, а при пустом результате (знание-каркас
+   без содержимого) — `displayName`: иначе `/search` печатал бы `📚 <дата> — ` и ничего
+   после тире.
    Отсутствующие id отбрасываются пакетной загрузкой `KnowledgeRepository.findByIds(...)`.
 
 ### 3. Критерий завершения
@@ -164,15 +180,20 @@ grep -n "knowledgeBackfilled" src/main/java/kavalex/remembrancer/services/Reinde
   `concurrencyGuard.withWriteLock(...)` (`InOrder` на этих двух вызовах — единственное
   место в фазе, где порядок важен); `storeKnowledgeEmbedding` вызывается внутри транзакции;
   `updateContent` пересчитывает эмбеддинг; `delete` удаляет вектор и строку в одной транзакции.
+  Отдельный кейс: `create` с `content = ""` индексирует `displayName` (не `displayName + "\n\n"`),
+  `embed(...)` не получает blank-текст и не бросает исключение.
 - `KnowledgeVectorIT` (реальный SQLite + мок `EmbeddingModel`): `create` → одна строка
   `vec_embeddings` со `scope='knowledge'`, `entity_id = knowledge_id` (I-17);
-  инициализация (`05-04`) создаёт 4 знания → 4 вектора (после `backfillKnowledge`);
+  `create` с пустым `content` тоже даёт ровно один вектор (каркас после `/knowledge add`);
+  инициализация (`05-04`) создаёт 4 знания → 4 вектора сразу (без `backfillKnowledge`:
+  шаблоны непустые) и `verifyKnowledge()` → `consistent = true`;
   `promoteFromArtifact` → вектор есть сразу (инвариант `05-07` закрыт);
   `updateContent` не увеличивает число строк (upsert по логическому ключу, D-VEC-UNIQUE-LOGICAL-KEY).
 - `ReindexServiceIT` (расширить): отчёт содержит три счётчика; второй вызов даёт нули по
   эмбеддингам и `ftsRebuilt = 1`.
 - `SearchServiceTest` (расширить): знание попадает в выдачу с маркером `📚`;
-  при равном score знание выше саммари и артефакта (I-19).
+  при равном score знание выше саммари и артефакта (I-19); у знания-каркаса (пустой
+  `content`) сниппет равен `displayName`, а не пустой строке.
 - `EmbeddingBackfillRunnerTest` (расширить): расхождение по знаниям вызывает
   `backfillKnowledge()`.
 
@@ -205,6 +226,13 @@ grep -n "knowledgeBackfilled" src/main/java/kavalex/remembrancer/services/Reinde
   `nearest(KNOWLEDGE_SCOPE, ...)` — без дублирования логики.
 - **Заголовок знания — `displayName`**, а не фрагмент контента: в отличие от саммари,
   у знания есть человекочитаемое имя, и оно точнее для списка результатов.
+- **Знание-каркас индексируется по имени.** `/knowledge add` создаёт запись с пустым
+  `content` и сразу открывает редактор (WF-17); до первой правки её текст для эмбеддинга —
+  `displayName`. Альтернатива «не индексировать, пока нет содержимого» отклонена: она даёт
+  постоянное расхождение `countAll()` vs `countByScope('knowledge')` (WARN на каждом старте
+  в `EmbeddingBackfillRunner`), требует фильтра `TRIM(content) <> ''` в `findWithoutEmbedding`
+  и делает I-17 невыполнимым для части строк. Индексирование по имени держит инвариант
+  буквальным и не создаёт шума: каркас — одна запись на пользовательское действие.
 
 ## Связанные шаги
 

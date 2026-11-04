@@ -89,6 +89,9 @@
      `KnowledgeCategory.fromDb(category)` (неизвестная категория → `IllegalArgumentException`;
      ошибка ввода LLM, а не сбой) + фильтрация по лимиту. Лимит клампится
      `DEFAULT_LIMIT`/`MAX_LIMIT` — тот же приём, что в `listSummaries`.
+     `KnowledgeCategory` живёт в `services/` (`05-03`), поэтому `core/` может импортировать
+     её напрямую — ограничение ArchUnit `core ∤ storage` не затрагивается; в `storage/`
+     категория остаётся строкой (`KnowledgeRow.category`).
    - `readKnowledge`: отсутствие → `null`, не исключение — ровно как `readSummary`;
      решение о формулировке принимает LLM.
    - `getProfile`: `null` при отсутствии строки; содержимое — как есть (Markdown),

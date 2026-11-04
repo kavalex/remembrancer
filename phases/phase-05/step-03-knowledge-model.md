@@ -48,7 +48,7 @@ D-READ-POOL-JDBCTEMPLATE, D-CONCURRENCY.
 
 ### 2. Задачи
 
-1. **`storage/KnowledgeCategory`** — enum вместо строковых литералов (D-C1):
+1. **`services/KnowledgeCategory`** — enum вместо строковых литералов (D-C1):
    ```java
    public enum KnowledgeCategory {
        SELF, TOOL, REPO, GENERAL;
@@ -58,20 +58,30 @@ D-READ-POOL-JDBCTEMPLATE, D-CONCURRENCY.
    ```
    Строковое значение совпадает с CHECK-констрейнтом схемы; никакого `enum` в БД —
    колонка остаётся TEXT.
+   **Пакет — `services`, не `storage`.** Enum нужен и в `ui` (`KnowledgeCommandHandler`
+   разбирает `<category>`, `KnowledgeListView` рисует её), и в `core` (`listKnowledge`), а
+   ArchUnit запрещает `ui → storage` и `core → storage`; при этом `storage` не может
+   зависеть от `services` (`storageDependsOnlyOnConfigAndJdbc`). Прецедент —
+   `services/CheckCategory`, `services/CheckStatus`: enum-ы межслойного употребления живут
+   в `services`.
 
 2. **`storage/KnowledgeRow`** — record по колонкам:
    ```java
    public record KnowledgeRow(
-           String knowledgeId, KnowledgeCategory category, String scope, String displayName,
+           String knowledgeId, String category, String scope, String displayName,
            String slug, String content, String version, String sources, Instant updated,
            Instant reviewAfter, String commitHash, String tags, boolean needsReview, String source) {
    }
    ```
+   `category` — **db-value строкой**, а не enum: `storage` не имеет права зависеть от
+   `services`/`core`/`ui` (ArchUnit), поэтому enum в компоненте record невозможен. Это тот же
+   приём, что `SummaryRow.level`/`status`. Преобразование `String ↔ KnowledgeCategory`
+   делает только `KnowledgeService`.
    `reviewAfter == null` означает «никогда не устаревает» (DATA_MODEL §3.6), поэтому тип —
    `Instant`, а не `Optional`. `sources`/`tags` — JSON-строки (как в `SummaryRow`).
    Фабрика для новой записи:
    ```java
-   public static KnowledgeRow created(KnowledgeCategory category, String scope,
+   public static KnowledgeRow created(String category, String scope,
                                       String displayName, String slug, String content,
                                       Instant reviewAfter, String source);
    ```
@@ -84,14 +94,20 @@ D-READ-POOL-JDBCTEMPLATE, D-CONCURRENCY.
    Optional<KnowledgeRow> findById(String knowledgeId);
    Optional<KnowledgeRow> findBySlug(String scope, String slug);
    List<KnowledgeRow> findAll();
-   List<KnowledgeRow> findByCategory(KnowledgeCategory category);
+   List<KnowledgeRow> findByCategory(String category);
+   List<KnowledgeRow> findBySource(String source);
    List<KnowledgeRow> findByScope(String scope, int limit);
+   List<KnowledgeRow> findByIds(List<String> knowledgeIds);
    List<KnowledgeRow> findStale(Instant now, int limit);   // review_after <= now OR needs_review = 1
    int updateContent(String knowledgeId, String content, String tags, Instant updated);
    int updateReview(String knowledgeId, Instant reviewAfter, boolean needsReview);
    int updateCommitHash(String knowledgeId, String commitHash);
    long countAll();
    ```
+   `findBySource` нужен `/knowledge refresh all` (`05-06`): Phase 5 перечитывает шаблоны
+   у строк с `source = 'template'`, не трогая `source = 'user'` и `source = 'artifact:<id>'`.
+   `findByIds` объявлен здесь же, потому что он нужен каналу знаний в `SearchService`
+   (`05-08`) — объявить один раз, чтобы не менять порт вторым проходом.
    Реализация `storage/JdbcKnowledgeRepository`: writer/read-шаблоны по
    D-READ-POOL-JDBCTEMPLATE (записи и `countAll` внутри транзакции — writer;
    самостоятельные чтения — read). `findStale`:
@@ -116,11 +132,21 @@ D-READ-POOL-JDBCTEMPLATE, D-CONCURRENCY.
    public void verify(String knowledgeId);                              // review_after = now + 3m, needs_review = 0
    public void postpone(String knowledgeId, Duration duration);
    ```
-   - `create` — валидация: `displayName` не пустой, `content` не пустой, `scope` — `global`
+   - `create` — валидация: `displayName` не пустой; `scope` — `global`
      или существующий `topic_id` (проверка через `TopicRepository.findById` при значении,
      отличном от `global`; неизвестный → `IllegalArgumentException`).
-     `slug` = `TopicIds.kebab(displayName)`, обрезанный до 50 символов; при коллизии в
-     пределах `scope` — суффикс `-2`, `-3`, … (проверка через `findBySlug` в цикле).
+     **`content` может быть пустым** — `""` это легальное состояние «создано, не заполнено»
+     (WF-17: `/knowledge add` сразу открывает редактор, а `05-06` создаёт запись именно с
+     пустым `content`). Требование непустого содержимого действует только на
+     `updateContent`. `KnowledgeRow.content` при этом остаётся `TEXT NOT NULL` в схеме —
+     `NOT NULL` не запрещает `''`.
+     `slug` = `TopicIds.kebab(displayName)`. `kebab` бросает `IllegalArgumentException`,
+     если после транслитерации не осталось символов `[a-z0-9]` (имя из эмодзи/пунктуации) —
+     `slugFor` перехватывает и перебрасывает `IllegalArgumentException` с понятным текстом
+     про `displayName`. Длина: база обрезается до 50 символов (DATA_MODEL §3.6); при коллизии
+     в пределах `scope` (проверка через `findBySlug` в цикле) база обрезается до
+     `50 - suffix.length()`, хвостовой `-` снимается, затем добавляется `-2`, `-3`, … —
+     так итоговый слаг никогда не превышает 50.
      Вставка под `withWriteLock` + `transactionTemplate.execute(...)`.
    - `updateContent`/`verify`/`postpone` — `withWriteLock` + транзакция, `0` строк →
      `EmptyResultDataAccessException`.
@@ -163,16 +189,23 @@ grep -rn "JdbcTemplate" src/main/java/kavalex/remembrancer/services/KnowledgeSer
 **Тесты:**
 - `KnowledgeCategoryTest` (unit): `fromDb("self")` → `SELF`; `fromDb("SELF")` → `SELF`;
   `fromDb("unknown")` → `IllegalArgumentException`; `dbValue()` возвращает нижний регистр.
+  Пакет enum — `services`, поэтому тест лежит в том же пакете и не требует доступа к
+  `storage`.
 - `KnowledgeServiceTest` (unit, mocks): `create` → `insert` в одной транзакции, `slug`
   kebab-case и ≤ 50; коллизия → суффикс `-2`; неизвестный `scope` → `IllegalArgumentException`;
-  пустой `displayName`/`content` → `IllegalArgumentException`; `verify` ставит
+  **пустой `content` при `create` допустим** (запись создаётся), пустой `displayName` →
+  `IllegalArgumentException`, пустой `content` при `updateContent` → `IllegalArgumentException`;
+  имя из эмодзи/пунктуации → `IllegalArgumentException` с упоминанием `displayName`;
+  слаг длиной 50 с двумя коллизиями остаётся ≤ 50; `verify` ставит
   `review_after = now + 3m` и `needs_review = false`; `postpone("1y")` — `now + 365 дней`;
   `postpone("2x")` → `IllegalArgumentException`; `updateContent("missing", ...)` →
   `EmptyResultDataAccessException`.
 - `KnowledgeRepositoryIT` (реальный SQLite): insert/findById round-trip (включая `null`
   `review_after` и `commit_hash`); CHECK `commit_hash IS NULL OR category='self'` — попытка
   записать `commit_hash` в `general` падает; `findStale` находит строку с истёкшим
-  `review_after` и строку с `needs_review = 1`, но не свежую; `findBySlug` уникален в scope.
+  `review_after` и строку с `needs_review = 1`, но не свежую; `findBySlug` уникален в scope;
+  `findBySource("template")` возвращает только шаблонные строки; `findByIds(...)` возвращает
+  только запрошенные и не падает на пустом списке/неизвестном id.
 
 **Ручная проверка (dev):** через временный вызов `create` в тесте/дебаге строка видна в
 `SELECT * FROM knowledge`; `slug` транслитерирован из русского `display_name`.
@@ -203,6 +236,17 @@ grep -rn "JdbcTemplate" src/main/java/kavalex/remembrancer/services/KnowledgeSer
 - **`countAll` на writer-шаблоне** — вызывается из транзакции инициализации (`05-04`),
   читать внутри транзакции read-шаблоном нельзя (D-READ-POOL-JDBCTEMPLATE).
 - **`needs_review` — `boolean` в домене, `INTEGER` в БД**: маппинг `rs.getInt(...) != 0`.
+- **Пустой `content` — легальное состояние.** Схема объявляет `content TEXT NOT NULL`, и это
+  не то же самое, что «непустой»: SQLite допускает `''`. `WF-17` описывает `add` как
+  «создать запись → сразу открыть редактор», поэтому каркас знания существует до первой
+  правки. Требование непустого содержимого — только у `updateContent` (осмысленная правка).
+  Индексация каркаса описана в `05-08`: текст эмбеддинга берётся из `display_name`, пока
+  `content` пуст, поэтому I-17 («у каждой строки есть вектор») выполняется и для каркаса.
+- **`category` строкой в `storage`.** Enum живёт в `services`, потому что нужен `ui` и
+  `core`, а `storage` по ArchUnit не может зависеть от верхних слоёв. Маппинг — только в
+  `KnowledgeService`.
+- **`findBySource` и `findByIds` объявлены здесь.** Первый — требование `/knowledge refresh all`
+  (`05-06`, WF-17), второй — каналу знаний в поиске (`05-08`). Оба — чтения через read-шаблон.
 
 ## Связанные шаги
 

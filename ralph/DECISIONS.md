@@ -1098,3 +1098,91 @@ fail-fast. Отклонены.
 на `MockBean`, `(пусто)`, `ProofInitializer`, `ArtifactUiService`, `WorkspaceLayout`,
 `Optional<…> read` — только пояснительные упоминания; изменения только в
 `phases/phase-05/*.md`, `phases/phase-04/step-05-search.md`, `docs/WORKFLOWS.md`.
+
+## fixup/05 — правки спек фазы 05: знание-каркас, `refresh all`, расположение `KnowledgeCategory`
+
+**Дата:** 2026-11-04
+**Тип:** architectural
+
+**Причина:** Повторная валидация 9 спек `phases/phase-05/` перед стартом реализации выявила
+четыре дефекта, которые невозможно разрешить внутри шага — они рвут контракт между шагами:
+
+1. `05-03` требовал непустой `content` при `create` и проверял это тестом, а `05-06`
+   (`/knowledge add`) создаёт запись именно с `content=""` — легальное состояние
+   «создано, не заполнено» по WF-17 (создание сразу открывает редактор). Шаги взаимно
+   невыполнимы.
+2. Прямое следствие: `indexText = displayName + "\n\n" + content` при пустом `content`
+   даёт `"Имя\n\n"`, а `String.isBlank()` игнорирует whitespace — `EmbeddingService.embed`
+   бросал бы `IllegalArgumentException`. Это ломало бы `/knowledge add` (падение в транзакции),
+   `backfillKnowledge()` и `EmbeddingBackfillRunner` при каждом старте (каркас вечно попадал бы
+   в `findWithoutEmbedding`), а I-17 становился бы невыполнимым для части строк.
+3. `/knowledge refresh all` требовал перебрать знания с `source='template'`, но порт
+   `KnowledgeRepository` из `05-03` такого чтения не объявлял — шаг `05-06` был нереализуем
+   без самовольного расширения порта.
+4. `KnowledgeCategory` был объявлен в `storage/`, хотя нужен `ui/` (парсинг `<category>`
+   в `KnowledgeCommandHandler`, отрисовка в `KnowledgeListView`) и `core/` (`listKnowledge`).
+   ArchUnit запрещает `ui → storage` и `core → storage`, а `storage → services` запрещён
+   симметрично — значит enum в `storage/` не может быть использован никем, кроме самого
+   `storage/`.
+
+**Что изменено:**
+
+1. **Каркас знания индексируется по имени.** `indexText(row)` стал content-aware:
+   `content.isBlank() ? displayName : displayName + "\n\n" + content` (`05-08`).
+   Каждая строка знания получает ровно один вектор, I-17 выполняется буквально,
+   `verifyKnowledge()` не требует спецслучая, `findWithoutEmbedding()` — фильтра
+   `TRIM(content) <> ''`, бэкфилл не падает. Сниппет в канале знаний при пустом `content`
+   падает обратно на `displayName` (иначе `/search` печатал бы `📚 <дата> — ` и ничего).
+   `05-03`: из валидации `create` убрано требование непустого `content`; непустой
+   требуется только в `updateContent`.
+   Отвергнуто: (а) не индексировать каркас до первой правки — постоянное расхождение
+   `countAll()` vs `countByScope('knowledge')` (WARN при каждом старте), `TRIM`-костыль,
+   задокументированное исключение из универсально сформулированного инварианта;
+   (б) запретить пустой `content` и ввести состояние `draft` — противоречит WF-17 и `05-06`;
+   (в) разрешить `EmbeddingService.embed` пустой текст — скрыло бы реальные ошибки саммари.
+
+2. **`refresh all` получил путь чтения.** В порт `KnowledgeRepository` добавлены
+   `findBySource(String)` (нужен `/knowledge refresh all`) и `findByIds(List<String>)`
+   (нужен каналу знаний в `SearchService`, объявлен один раз, чтобы не менять порт дважды).
+   В `KnowledgeInitializer` (`05-04`) вынесены `readTemplate(KnowledgeCategory)` и
+   `refreshTemplates()`; `refreshSelf()` стал частным случаем. `05-06`: `refresh all` →
+   `refreshTemplates()`, `refresh <id>` для `source='template'` перечитывает шаблон без сети,
+   для остальных — `knowledge.refresh.deferred`.
+
+3. **Семантика `refresh` в Phase 5 — без сети.** FR-K-15 в SSOT описан как пакетное
+   обновление знаний «с `sources`», что требует HTTP. До Phase 11 единственный доступный
+   источник — локальные шаблоны, поэтому `refresh all` перечитывает их. Phase 11 (`11-02`,
+   `UrlFetchService` + jsoup + `MediaFetcher`, D-SSRF-SPRING-AI, I-30) расширит команду
+   обходом `sources`. Это промежуточная реализация требования, а не его отмена.
+
+4. **`KnowledgeCategory` → `services/`, `KnowledgeRow.category` → `String`.** Enum нужен
+   `ui` и `core`, а `storage` не может зависеть от `services` — значит в строке БД категория
+   хранится как db-значение строкой, конвертация `String ↔ KnowledgeCategory` только в
+   `KnowledgeService`. Это ровно тот приём, что уже применён в `SummaryRow` (`level`,
+   `status`, `contentHash` — строки) и в `services/CheckCategory`/`CheckStatus`, которые
+   потребляет `ui/DiagnosticScreen`. Следствия: `findByCategory(String)`,
+   `KnowledgeRow.created(String category, ...)`.
+
+5. **Вторичные правки в тех же спеках:**
+   - `slugFor` ловит `IllegalArgumentException` от `TopicIds.kebab` (имена без латиницы после
+     транслитерации — эмодзи, пунктуация) и перебрасывает ошибку с упоминанием `displayName`;
+   - при коллизии база обрезается до `50 - suffix.length()` со снятием хвостового `-`, иначе
+     слаг превышал бы лимит DATA_MODEL §3.6 (≤ 50);
+   - `SessionEndService.STEP_ARCHIVE`/`STEP_SUMMARIZE` расширяются до `public static final`,
+     добавляется `STEP_PERSIST` — `EditService.isEditingBlocked()` не должен дублировать
+     литералы `archive`/`summarize`/`persist`;
+   - в `05-06` добавляется `I18nBundleParityTest` (одинаковый набор ключей в трёх бандлах):
+     `I18n.get` молча возвращает `"!key!"`, поэтому пропущенный перевод не ломает тесты.
+
+**Альтернативы:** см. п. 1 (три отклонённых варианта индексации каркаса). Для п. 2
+рассматривалось чтение всех знаний с фильтрацией в памяти (`findAll` уже есть) — отвергнуто:
+`refresh all` не должен тянуть пользовательские знания и их содержимое ради отбора
+шаблонных. Для п. 4 рассматривалось оставить enum в `storage/` и передавать в `ui`/`core`
+строку — отвергнуто: типобезопасность категории терялась бы на границе, а `fromDb` пришлось
+бы вызывать в каждом потребителе.
+
+**Проверка:** правки только в `phases/phase-05/step-03`, `step-04`, `step-05`, `step-06`,
+`step-08` и в этом файле; `grep -rn "storage/KnowledgeCategory" phases/` — пусто;
+`grep -n "from.notReady\|refresh.deferred" phases/phase-05/` — только осмысленные упоминания
+(заглушка `from` до `05-07`, отложенный HTTP до Phase 11). Код не менялся:
+`git status --short` показывает только markdown-файлы.

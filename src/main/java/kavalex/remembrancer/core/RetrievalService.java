@@ -1,6 +1,9 @@
 package kavalex.remembrancer.core;
 
 import kavalex.remembrancer.llm.DialogToolProvider;
+import kavalex.remembrancer.services.ArtifactService;
+import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
+import kavalex.remembrancer.services.ArtifactService.ArtifactRef;
 import kavalex.remembrancer.services.SearchService;
 import kavalex.remembrancer.services.SearchService.SearchHit;
 import kavalex.remembrancer.services.SummaryDetail;
@@ -27,6 +30,10 @@ import java.util.List;
  * {@code searchMemory} / {@code searchTopicMemory} (шаг 04-05, FR-SR-01..06).
  * При отсутствии {@code summaryId} {@code readSummary} возвращает {@code null},
  * не бросает исключение — LLM сама решит, как реагировать.
+ *
+ * <p>Артефакты (шаг 05-01, FR-A-01..06): {@code saveArtifact} — единственный
+ * write-инструмент фазы 5 в этом классе, {@code listArtifacts}/{@code readArtifact}
+ * следуют тому же принципу «метаданные в контекст, содержимое по запросу» (WF-18).
  */
 @Component
 @Slf4j
@@ -47,6 +54,7 @@ public class RetrievalService implements DialogToolProvider {
 
     private final SummaryService summaryService;
     private final SearchService searchService;
+    private final ArtifactService artifactService;
 
     /**
      * Возвращает последние L1-саммари в виде кратких DTO (id, дата, сниппет).
@@ -123,5 +131,65 @@ public class RetrievalService implements DialogToolProvider {
             return DEFAULT_SEARCH_LIMIT;
         }
         return Math.min(limit, MAX_SEARCH_LIMIT);
+    }
+
+    // --- артефакты (шаг 05-01, FR-A-01..06, WF-18) ---
+
+    /**
+     * Сохраняет артефакт (заметку, выдержку, результат поиска, черновик).
+     *
+     * <p>Возвращает идентификатор, чтобы LLM могла сослаться на сохранённое в ответе
+     * и позже передать его в {@link #promoteToKnowledge} (шаг 05-07).
+     *
+     * @param type    {@code note | excerpt | search_result | draft}; {@code null} → {@code note}
+     * @param topicId тема; {@code null} — «без темы»
+     */
+    @Tool(description = "Сохраняет артефакт (заметку, выдержку, результат поиска, черновик) в теме. "
+            + "Возвращает идентификатор сохранённого артефакта.")
+    public String saveArtifact(
+            @ToolParam(description = "Заголовок артефакта") String title,
+            @ToolParam(description = "Содержимое в Markdown") String content,
+            @ToolParam(description = "Тип: note, excerpt, search_result или draft", required = false) String type,
+            @ToolParam(description = "Идентификатор темы", required = false) String topicId) {
+        String artifactId = artifactService.save(title, content, type, topicId);
+        log.debug("saveArtifact: сохранён артефакт {}", artifactId);
+        return artifactId;
+    }
+
+    /**
+     * Возвращает список артефактов (id, заголовок, тип, дата) без содержимого.
+     *
+     * @param limit   лимит; {@code null}/{@code <=0} → 10, максимум 50
+     * @param topicId если задан — только артефакты этой темы
+     */
+    @Tool(description = "Возвращает список артефактов (id, заголовок, тип, дата).")
+    public List<ArtifactRef> listArtifacts(
+            @ToolParam(description = "Сколько записей вернуть", required = false) Integer limit,
+            @ToolParam(description = "Идентификатор темы", required = false) String topicId) {
+        int effective = (limit == null || limit <= 0) ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+        List<ArtifactRef> refs = (topicId == null || topicId.isBlank())
+                ? artifactService.recent(effective)
+                : artifactService.byTopic(topicId.trim(), effective);
+        log.debug("listArtifacts: вернули {} записей (topicId={}, limit={})",
+                refs.size(), topicId, effective);
+        return refs;
+    }
+
+    /**
+     * Возвращает содержимое артефакта по идентификатору.
+     *
+     * <p>При отсутствии записи возвращает {@code null} — как {@link #readSummary(String)};
+     * исключение не бросается, LLM формулирует ответ сама.
+     */
+    @Tool(description = "Возвращает содержимое артефакта по идентификатору. Если артефакта нет — null.")
+    public ArtifactDetail readArtifact(
+            @ToolParam(description = "Идентификатор артефакта (artifact_id)") String artifactId) {
+        ArtifactDetail detail = artifactService.findDetail(artifactId).orElse(null);
+        if (detail == null) {
+            log.debug("readArtifact: артефакт {} не найден", artifactId);
+        } else {
+            log.debug("readArtifact: возврат артефакта {}", artifactId);
+        }
+        return detail;
     }
 }

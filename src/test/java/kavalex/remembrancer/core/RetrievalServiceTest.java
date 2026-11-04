@@ -1,6 +1,9 @@
 package kavalex.remembrancer.core;
 
 import kavalex.remembrancer.llm.DialogToolProvider;
+import kavalex.remembrancer.services.ArtifactService;
+import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
+import kavalex.remembrancer.services.ArtifactService.ArtifactRef;
 import kavalex.remembrancer.services.SearchService;
 import kavalex.remembrancer.services.SearchService.SearchHit;
 import kavalex.remembrancer.services.SummaryDetail;
@@ -42,11 +45,14 @@ class RetrievalServiceTest {
     @Mock
     private SearchService searchService;
 
+    @Mock
+    private ArtifactService artifactService;
+
     private RetrievalService retrievalService;
 
     @BeforeEach
     void setUp() {
-        retrievalService = new RetrievalService(summaryService, searchService);
+        retrievalService = new RetrievalService(summaryService, searchService, artifactService);
     }
 
     @Test
@@ -170,5 +176,95 @@ class RetrievalServiceTest {
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                 () -> retrievalService.searchMemory("q", 5));
+    }
+
+    // --- артефакты (шаг 05-01, FR-A-01..06) ---
+
+    @Test
+    void saveArtifact_returnsIdFromService() {
+        when(artifactService.save("Заголовок", "текст", "note", "payments")).thenReturn("ar-abc");
+
+        String artifactId = retrievalService.saveArtifact("Заголовок", "текст", "note", "payments");
+
+        assertEquals("ar-abc", artifactId);
+        verify(artifactService).save("Заголовок", "текст", "note", "payments");
+    }
+
+    @Test
+    void saveArtifact_passesNullTypeThrough() {
+        when(artifactService.save("T", "C", null, null)).thenReturn("ar-1");
+
+        retrievalService.saveArtifact("T", "C", null, null);
+
+        verify(artifactService).save("T", "C", null, null);
+    }
+
+    @Test
+    void listArtifacts_nullTopicIdUsesRecentWithDefaultLimit() {
+        ArtifactRef ref = new ArtifactRef("ar-1", "Заголовок", "note",
+                Instant.parse("2026-01-01T00:00:00Z"));
+        when(artifactService.recent(10)).thenReturn(List.of(ref));
+
+        List<ArtifactRef> refs = retrievalService.listArtifacts(null, null);
+
+        assertEquals(1, refs.size());
+        assertEquals("ar-1", refs.get(0).artifactId());
+        verify(artifactService).recent(10);
+    }
+
+    @Test
+    void listArtifacts_topicIdUsesByTopic() {
+        when(artifactService.byTopic("payments", 10)).thenReturn(List.of());
+
+        retrievalService.listArtifacts(null, "payments");
+
+        verify(artifactService).byTopic("payments", 10);
+    }
+
+    @Test
+    void listArtifacts_blankTopicIdFallsBackToRecent() {
+        when(artifactService.recent(10)).thenReturn(List.of());
+
+        retrievalService.listArtifacts(null, "   ");
+
+        verify(artifactService).recent(10);
+    }
+
+    @Test
+    void listArtifacts_excessiveLimitClampedTo50() {
+        when(artifactService.recent(50)).thenReturn(List.of());
+
+        retrievalService.listArtifacts(1000, null);
+
+        verify(artifactService).recent(50);
+    }
+
+    @Test
+    void listArtifacts_zeroLimitUsesDefault() {
+        when(artifactService.recent(10)).thenReturn(List.of());
+
+        retrievalService.listArtifacts(0, null);
+
+        verify(artifactService).recent(10);
+    }
+
+    @Test
+    void readArtifact_existingIdReturnsDetail() {
+        ArtifactDetail detail = new ArtifactDetail("ar-1", "payments", "note", "T", "C",
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-02T00:00:00Z"));
+        when(artifactService.findDetail("ar-1")).thenReturn(Optional.of(detail));
+
+        ArtifactDetail result = retrievalService.readArtifact("ar-1");
+
+        assertNotNull(result);
+        assertEquals("ar-1", result.artifactId());
+        assertEquals("C", result.content());
+    }
+
+    @Test
+    void readArtifact_missingIdReturnsNull() {
+        when(artifactService.findDetail("ar-missing")).thenReturn(Optional.empty());
+
+        assertNull(retrievalService.readArtifact("ar-missing"));
     }
 }

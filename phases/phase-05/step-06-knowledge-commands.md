@@ -8,7 +8,7 @@
 | Фаза | Phase 5 — Артефакты, знания, promotion, UI-редактор |
 | Сложность | высокая |
 | Обязательность | обязательный |
-| Зависит от | `05-03` (`KnowledgeService`), `05-04` (`refreshSelf`, `GitCommitReader`), `05-05` (`commandHints`), `03-08` (`ChatCommandHandler`) |
+| Зависит от | `05-03` (`KnowledgeService`, `findBySource`), `05-04` (`refreshSelf`, `refreshTemplates`, `readTemplate`, `GitCommitReader`), `05-05` (`commandHints`), `03-08` (`ChatCommandHandler`) |
 | Разблокирует | `05-07` (`/knowledge from`), `05-09` (открытие знания в редакторе) |
 
 ## Цель
@@ -40,7 +40,8 @@ D-CONCURRENCY, D-UI-EDITOR.
   все обновления UI — через `Platform.runLater`.
 - `services/KnowledgeService` (`05-03`): `create`, `findDetail`, `catalog(int)`,
   `byCategory(...)`, `stale(int)`, `updateContent`, `verify`, `postpone`.
-- `services/KnowledgeInitializer.refreshSelf()` (`05-04`), `GitCommitReader.currentCommit()`.
+- `services/KnowledgeInitializer.refreshSelf()` и `refreshTemplates()` (`05-04`),
+  `GitCommitReader.currentCommit()`.
 - `services/KnowledgeService.commandHints()` (`05-05`).
 - `ui/ChatView` — `showInfo`, `showError`, `setBusy`, `showTopicChoice` (образец списка
   кнопок для будущего редактора).
@@ -84,10 +85,15 @@ D-CONCURRENCY, D-UI-EDITOR.
    | `/knowledge open <id>` | `findDetail` → `showInfo` с содержимым + подсказка `/edit knowledge <id>` (редактор — `05-09`) |
    | `/knowledge verify <id>` | `verify(id)` → `review_after = now + 3m`, `needs_review = 0` |
    | `/knowledge postpone <id> <duration>` | `postpone(id, parse(duration))`, допустимо `1y\|6m\|3m\|1m\|1w`; иначе `showError(knowledge.duration.invalid)` |
-   | `/knowledge refresh self` | `KnowledgeInitializer.refreshSelf()` |
-   | `/knowledge refresh all` | `refreshSelf()` + пересборка **только записей с `source='template'`** в категориях `tool`/`repo`/`general`. Пользовательские записи (`source='user'`, `source='artifact:…'`) не трогаются — иначе команда молча затирала бы правки (WF-17, FR-K-15) |
-   | `/knowledge refresh <id>` | **`showInfo(knowledge.refresh.deferred)`** — HTTP-фетч `sources` относится к Phase 11 (`11-02`, `UrlFetchService` + jsoup + `MediaFetcher`, D-SSRF-SPRING-AI, I-30). Команда распознаётся и отвечает «отложено до Phase 11», а не «неизвестная команда». До Phase 11 `refresh <id>` для `source='template'` допустимо свести к перечитыванию шаблона (без сети); решение фиксируется в `05-06` при реализации |
+   | `/knowledge refresh self` | `KnowledgeInitializer.refreshSelf()` — перечитывание локального шаблона `self`, `review_after` не меняется (FR-K-16) |
+   | `/knowledge refresh all` | `KnowledgeInitializer.refreshTemplates()` — для `self`/`tool`/`repo`/`general` перечитать шаблон и обновить **только записи с `source='template'`**; отсутствующую шаблонную запись категории — вставить. Пользовательские записи (`source='user'`, `source='artifact:…'`) не трогаются — иначе команда молча затирала бы правки (WF-17, FR-K-15). Результат → `knowledge.refresh.done={0}` |
+   | `/knowledge refresh <id>` | `findById` → если `source='template'`: перечитать шаблон этой категории и `updateContent(id, template)` (без сети, `review_after` не меняется); иначе — `showInfo(knowledge.refresh.deferred)`. HTTP-фетч `sources` относится к Phase 11 (`11-02`, `UrlFetchService` + jsoup + `MediaFetcher`, D-SSRF-SPRING-AI, I-30). Запись не найдена → `knowledge.notFound` |
    | `/knowledge from …` | реализуется в `05-07` (здесь — заглушка с сообщением `knowledge.from.notReady`); диспетчер уже готов |
+
+   **Семантика `refresh` в Phase 5:** сети нет, поэтому `refresh all` — это перечитывание
+   локальных шаблонов, а не обход `sources`. Так `FR-K-15` реализован в доступном объёме;
+   Phase 11 (`11-02`) расширит команду HTTP-обновлением знаний с непустым `sources`.
+   Отступление фиксируется в `ralph/DECISIONS.md`.
 
 4. **Парсинг аргументов** — маленький внутренний разбор без библиотек:
    ```java
@@ -116,6 +122,11 @@ D-CONCURRENCY, D-UI-EDITOR.
    `knowledge.refresh.done={0}`, `knowledge.refresh.deferred`,
    `knowledge.from.notReady`, `knowledge.error={0}`, `knowledge.notFound={0}`,
    `knowledge.hint.open={0}`.
+   **Паритет бандлов проверяется тестом** `I18nBundleParityTest`: `I18n.get` для
+   отсутствующего ключа молча возвращает `"!key!"`, поэтому пропущенный перевод не ломает
+   ни один тест. Тест сравнивает набор ключей в `messages.properties`,
+   `messages_ru.properties` и `messages_en.properties` и должен появиться в этом шаге —
+   здесь число ключей растёт сильнее всего.
 
 8. **`ui/ChatView`** — если для списка знаний нужен выбор, переиспользовать существующий
    `showTopicChoice(List<TopicOption>)`-подобный механизм не следует (тип чужой);
@@ -147,8 +158,11 @@ grep -n "vec_embeddings\|JdbcTemplate" src/main/java/kavalex/remembrancer/ui/Kno
   `/knowledge open kn-missing` → `knowledge.notFound`; `/knowledge verify id` → `verify(id)`;
   `/knowledge postpone id 1y` → `postpone(id, Duration.ofDays(365))`;
   `/knowledge postpone id 2x` → `knowledge.duration.invalid`;
-  `/knowledge refresh self` → `refreshSelf()`;
-  `/knowledge refresh kn-1` → `knowledge.refresh.deferred`, никаких HTTP-вызовов;
+   `/knowledge refresh self` → `refreshSelf()`; `/knowledge refresh all` → `refreshTemplates()`
+   и `showInfo(knowledge.refresh.done, n)`;
+   `/knowledge refresh kn-1`, где строка имеет `source='template'` → `updateContent(id, template)`,
+   без HTTP-вызовов; где `source='user'`/`artifact:…` → `knowledge.refresh.deferred`;
+   `/knowledge refresh kn-missing` → `knowledge.notFound`;
   `/knowledge from ar-1 self "X"` → `knowledge.from.notReady` (до `05-07`);
   сбой сервиса → `log.error` + `knowledge.error`;
   ни одна подкоманда не пишет в БД напрямую и не персистит реплику (I-22).
@@ -156,11 +170,14 @@ grep -n "vec_embeddings\|JdbcTemplate" src/main/java/kavalex/remembrancer/ui/Kno
   (`handleCommand` → `true`) и делегируется `KnowledgeCommandHandler`; `/knowledgex` → неизвестная.
 - `KnowledgeCommandsIT` (реальный SQLite): `/knowledge add` + `/knowledge verify` меняют
   `review_after` и `needs_review` в БД; `/knowledge refresh self` обновляет `content`
-  и не меняет `review_after` (FR-K-16).
+  и не меняет `review_after` (FR-K-16); `/knowledge refresh all` обновляет шаблонные записи
+  всех четырёх категорий, не трогает строки с `source='user'` и восстанавливает удалённую
+  шаблонную запись.
 
 **Ручная проверка (dev):** `/knowledge` показывает 4 инициализированные записи;
-`/knowledge stale` пусто на свежей базе; `/knowledge refresh kn-xxx` отвечает, что
-обновление из источников появится в Phase 11.
+`/knowledge stale` пусто на свежей базе; `/knowledge refresh all` перечитывает шаблоны
+(счётчик в ответе > 0), а `/knowledge refresh <id>` для пользовательской записи отвечает,
+что обновление из источников появится в Phase 11.
 
 ### 4. Что НЕ делается
 
@@ -179,8 +196,15 @@ grep -n "vec_embeddings\|JdbcTemplate" src/main/java/kavalex/remembrancer/ui/Kno
   зависимостей и ~200 строк; `03-10` показал, что разбиение по ответственности —
   правильный путь. Девятая команда с десятью подкомандами превратила бы класс в god-object
   (ENGINEERING §8).
-- **`refresh <id>` отвечает, а не молчит.** Пользователь должен видеть, что команда
-  существует и почему не работает — иначе он будет считать её опечаткой.
+- **`refresh <id>` без сети.** Для записей из шаблона команда реально работает — перечитывает
+  локальный шаблон (это ровно то же обновление, что делает `refresh all`, только для одной
+  записи). Для пользовательских записей и записей из артефактов единственный источник —
+  `sources`, а его обход требует HTTP (Phase 11). Поэтому команда отвечает «отложено»:
+  пользователь должен видеть, что она существует и почему не работает, а не считать её опечаткой.
+- **`refresh all` — это не «обновить всё».** Правленые пользователем записи (`source='user'`)
+  и знания, пришедшие из артефактов (`source='artifact:…'`), команда не трогает: иначе она
+  молча затирала бы ручную работу. Шаблонные записи — единственное, что можно восстановить
+  детерминированно.
 - **Ошибки ввода vs сбои.** Неверная длительность, отсутствующий аргумент, неизвестная
   подкоманда — `showError` без `log.error` (ввод пользователя). Сбой БД — `log.error` +
   `showError` (D-ERROR-NOT-WARN).

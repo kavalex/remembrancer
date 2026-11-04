@@ -157,7 +157,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 05-01 | `step-01-artifact-model.md` | **`ArtifactRepository`** подключается к таблице `artifacts` (создана Flyway Phase 0); `@Tool`: `saveArtifact`, `listArtifacts`, `readArtifact` | средняя | обязательный |
+| ✅ 05-01 | `step-01-artifact-model.md` | **`ArtifactRepository`** подключается к таблице `artifacts` (создана Flyway Phase 0); `@Tool`: `saveArtifact`, `listArtifacts`, `readArtifact` | средняя | обязательный |
 | ⬜ 05-02 | `step-02-artifact-vector-ui.md` | Индексация артефактов (`scope='artifact'`, I-17); UI просмотра артефактов | средняя | обязательный |
 | ⬜ 05-03 | `step-03-knowledge-model.md` | **`KnowledgeRepository`** подключается к таблице `knowledge` (создана Flyway Phase 0); enum `category`: `self|tool|repo|general`; поля `review_after`, `commit_hash` (**nullable**, D-COMMIT-HASH-NULLABLE, I-8), `source`. **Без `verified_at`** (D-NO-VERIFIED-AT) | средняя | обязательный |
 | ⬜ 05-04 | `step-04-knowledge-initializer.md` | `KnowledgeInitializer` — первичная инициализация (D-F5, I-33). Категория `self` из шаблонов, `commit_hash = git rev-parse HEAD` (или NULL вне git, D-COMMIT-HASH-NULLABLE). Выполняется в pre-flight при первом запуске | средняя | обязательный |
@@ -168,6 +168,8 @@
 | ⬜ 05-09 | `step-09-ui-editor.md` | `MarkdownEditorDialog` (RichTextFX + commonmark + WebView); `EditService`; `/edit`; экспорт/импорт markdown (опционально). **`EditService` покрывает душу, профиль, знания, артефакты, саммари — включая L3** (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY). **`/edit soul` для души** (D-SOUL-EDIT-COMMAND). **FR-M-04** (кнопка «В редактор» для саммари) — реализуется здесь. **L3-ветка реализуется здесь, но end-to-end тестируется в `08-04`** — до появления L3 (`08-02`) её нельзя проверить. **Душа и профиль доступны благодаря seed-строкам Flyway Phase 0** | высокая | обязательный |
 
 **Критерий завершения:** артефакты и знания работают; promotion; `KnowledgeInitializer` создаёт категорию `self`; retrieval через `@Tool` (`listKnowledge`, `readKnowledge`, `getProfile`); `/knowledge *` работают; UI-редактор сохраняет правки с пересчётом эмбеддингов, включая саммари, **душу и профиль** (через seed-строки); **FR-M-04 реализован**.
+
+> **Правка плана до реализации.** Четыре межшаговых дефекта спецификаций (пустой `content` при `create`, падение `embed()` на каркасе знания, отсутствие пути чтения для `/knowledge refresh all`, расположение `KnowledgeCategory` в `storage/`) устранены до старта фазы — см. [`../phases/phase-05-plan-fixup/README.md`](../phases/phase-05-plan-fixup/README.md) и `ralph/DECISIONS.md` (§ `fixup/05`). Файлы шагов `05-03`, `05-04`, `05-06`, `05-08`, `05-09` обновлены; нумерация и состав шагов не изменились.
 
 **Что НЕ делается:** git-check `self` (в Phase 7), L3-генерация (Phase 8), тестирование L3-ветки `EditService` (в Phase 8), рефлексия, календарь.
 

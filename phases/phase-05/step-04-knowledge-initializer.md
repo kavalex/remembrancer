@@ -83,8 +83,14 @@
 4. **`services/KnowledgeInitializer`** — `@Service @Slf4j @RequiredArgsConstructor`:
    ```java
    public int initializeIfEmpty();
-   public int refreshSelf();     // используется /knowledge refresh self (05-06)
+   public int refreshSelf();      // используется /knowledge refresh self (05-06)
+   public int refreshTemplates(); // используется /knowledge refresh all (05-06)
+   public String readTemplate(KnowledgeCategory category);
    ```
+   `readTemplate(category)` — единственная точка разрешения шаблона:
+   `workspace/knowledge/<cat>.md`, при отсутствии — classpath `knowledge-templates/<cat>.md`.
+   Отсутствие обоих — `IllegalStateException` (D-FAIL-FAST: шаблон это ресурс приложения,
+   его пропажа — ошибка сборки/поставки, а не пользовательская ситуация).
    `initializeIfEmpty()`:
    - `concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> { ... }))`;
    - **внутри** транзакции: если `knowledgeRepository.countAll() > 0` → `return 0`
@@ -97,16 +103,28 @@
      инициализация — служебная операция одного владельца, у неё своя транзакция.
      Slug и валидация — через `KnowledgeService.slugFor(displayName)` (статический
      хелпер), чтобы правило kebab-case не дублировалось;
-   - для категорий `self`, `tool`, `repo`, `general`: взять шаблон (`workspace/knowledge/<cat>.md`,
-     при отсутствии — classpath), создать запись
-     с `scope = "global"`, `reviewAfter = now + defaultReviewInterval`, `source = "template"`,
-     `needsReview = false`;
+   - для категорий `self`, `tool`, `repo`, `general`: взять шаблон через `readTemplate(cat)`,
+     **отбросить строку H1** (она даёт `display_name`, тело — `content`; `content` может
+     оказаться пустым, если в шаблоне только заголовок — это легально, см. `05-03`), создать
+     запись с `scope = "global"`, `reviewAfter = now + defaultReviewInterval`,
+     `source = "template"`, `needsReview = false`;
    - для `self` — дополнительно `knowledgeRepository.updateCommitHash(id, commit)` при
      `gitCommitReader.currentCommit().isPresent()` (иначе `commit_hash` остаётся `NULL`);
    - `log.info("Инициализация знаний: добавлено {} записей", n)`.
-   `refreshSelf()` — пересоздание категории `self` из шаблона: `findByCategory(SELF)`,
+   `refreshSelf()` — пересоздание категории `self` из шаблона: `findByCategory("self")`,
    `updateContent` + `updateCommitHash` (или insert, если записи нет), `review_after`
    **не меняется** (FR-K-16) — в отличие от `verify`.
+   `refreshTemplates()` — обход `SELF, TOOL, REPO, GENERAL`: для каждой категории взять
+   `readTemplate(cat)`, найти строки этой категории среди `findBySource("template")` и
+   `updateContent(...)` у каждой (пересчёт эмбеддинга — `05-08`), `review_after` не меняется.
+   Если шаблонных строк категории нет вовсе — `insert(...)` новой (восстанавливает случай
+   «пользователь удалил всё», который `StartupChecker` по п. 7 не проверяет).
+   Строки с `source = 'user'` и `source = 'artifact:<id>'` не трогаются никогда.
+   Возвращает число обновлённых+добавленных записей. Вся операция под `withWriteLock` +
+   одна транзакция. `refreshSelf()` реализуется как частный случай того же кода.
+   **Семантика Phase 5:** это `FR-K-15` без сети — перечитывание локальных шаблонов.
+   HTTP-обновление по `sources` добавит Phase 11 (`11-02`, `UrlFetchService`); в шаге
+   `05-06` и в `ralph/DECISIONS.md` это фиксируется как осознанное промежуточное поведение.
 
 5. **`config/StartupInitializer`** — добавить `KnowledgeInitializer` в конструктор и вызов
    **после** `flywayRunner.migrate()` и `topicSeedService.seedDefaultsIfEmpty()`:
@@ -156,7 +174,11 @@ grep -rn "commit_hash" src/main/java/kavalex/remembrancer/services/KnowledgeInit
   `repo`, `general`), все с `scope = "global"`; `countAll() > 0` → 0 вставок и ни одного
   `insert`; `GitCommitReader` вернул commit → `updateCommitHash` вызван **только** для `self`;
   пустой `Optional` → `updateCommitHash` не вызывается вовсе (не пишет `null`);
-  `refreshSelf` меняет content и `commit_hash`, но не `review_after`.
+  `refreshSelf` меняет content и `commit_hash`, но не `review_after`;
+  `refreshTemplates` обновляет по одной строке каждой категории и вставляет отсутствующую,
+  но **не** трогает строки с `source = "user"` и `source = "artifact:…"`;
+  `readTemplate` берёт файл из workspace, а при его отсутствии — из classpath, и при
+  отсутствии обоих бросает `IllegalStateException`.
 - `KnowledgeInitializerIT` (реальный SQLite): первый запуск создаёт 4 строки, второй —
   не создаёт дублей (I-33); `slug` у всех непустой и уникален; `commit_hash` либо `NULL`,
   либо 40 hex; вне git-репозитория (`gitCommitReader` замокан на `empty()`) запись `self`
@@ -195,6 +217,14 @@ grep -rn "commit_hash" src/main/java/kavalex/remembrancer/services/KnowledgeInit
   и забытые записи не всплывут (FR-K-09).
 - **`refreshSelf` не трогает `review_after`** — FR-K-16: правка содержимого (в том числе
   пересборка из шаблона) не является подтверждением актуальности; для этого есть `verify`.
+- **`refreshTemplates` vs `refreshSelf`.** `refreshSelf` — это `refreshTemplates`, суженный
+  до одной категории; общий код живёт в одном приватном методе, публичные обёртки нужны
+  только для команд `/knowledge refresh self|all` (`05-06`).
+- **Почему шаблон, а не `sources`.** `FR-K-15` в SSOT описан как пакетное обновление знаний
+  «с `sources`», что требует HTTP (`11-02`). В Phase 5 сети нет, поэтому `refresh all`
+  перечитывает локальные шаблоны — это единственный источник, который существует до Phase 11.
+  Поведение зафиксировано в `ralph/DECISIONS.md` как промежуточное, а не как отклонение от
+  требования.
 
 ## Связанные шаги
 

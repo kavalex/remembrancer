@@ -1,42 +1,28 @@
 # Текущий шаг
 
-**Фаза:** 04
-**Шаг:** 04-06
-**STATUS:** phase_done
-**Начат:** 2026-11-02T12:00:00+03:00
-**Обновлён:** 2026-11-02T16:00:00+03:00
+**Фаза:** 05
+**Шаг:** 05-01
+**STATUS:** in_progress
+**Начат:** 2026-11-04T10:00:00+03:00
+**Обновлён:** 2026-11-04T10:00:00+03:00
 
-## Прогресс (фаза 04)
+## Прогресс (фаза 05)
 
-- [x] 04-00 — Read-pool: второй `JdbcTemplate` (`readJdbcTemplate`); `scope`/`entity_id` в `vec_embeddings` — metadata-колонки (D-READ-POOL-JDBCTEMPLATE, D-VEC-SCOPE-METADATA, миграция `V2`)
-- [x] 04-01 — Кнопки «Удалить» и «Перепривязать» саммари (очистка `vec_embeddings`, `summaries_fts` — триггером)
-- [x] 04-02 — Перегенерация саммари через `superseded_by` (`SummaryRegenerationService`)
-- [x] 04-03 — Экран списка сессий + обработка архива (`SessionListView`, `SessionListService`, `ArchiveProcessingService`, `TabPane` в `MainWindow`)
-- [x] 04-04 — Векторный индекс саммари: `EmbeddingIndexService` (`verifyConsistency`, `backfill`), `VectorSearchService`, `EmbeddingBackfillRunner`
-- [x] 04-05 — `/search` — RRF (FTS5 `bm25` + cosine), `@Tool searchMemory`/`searchTopicMemory` в `RetrievalService`
-- [x] 04-06 — `/reindex` — `ReindexService` (FTS5 `'rebuild'` + бэкфилл эмбеддингов)
+- [ ] 05-01 — Модель артефактов и `@Tool saveArtifact/listArtifacts/readArtifact`
+- [ ] 05-02 — Векторизация артефактов и UI-список
+- [ ] 05-03 — Модель знаний (`KnowledgeRepository`, `KnowledgeRow`, `KnowledgeCategory`)
+- [ ] 05-04 — `KnowledgeInitializer`: `self` из шаблонов, `commit_hash`
+- [ ] 05-05 — `@Tool listKnowledge/readKnowledge/getProfile`
+- [ ] 05-06 — Команда `/knowledge` (add/self/tools/stale/open/verify/postpone/refresh)
+- [ ] 05-07 — Promotion артефакта в знание
+- [ ] 05-08 — Векторизация знаний, `/reindex` с третьей стадией
+- [ ] 05-09 — UI-редактор Markdown (`EditService`, FR-M-04)
 
 ## Заметки
 
-Фазы 00–03 завершены (см. историю ниже). **Фаза 04 завершена (7/7)** — включая шаг `04-00`,
-добавленный вне плана (read-pool + схема `vec_embeddings`).
-
-Что сделано в фазе 04: read-pool подключён вторым `JdbcTemplate` (D-READ-POOL-JDBCTEMPLATE);
-`vec_embeddings` перестроена миграцией `V2` — `scope`/`entity_id` стали metadata-колонками,
-поэтому KNN фильтруется по области (проверено `Vec0QuerySyntaxIT`); операции с саммари
-(удаление, перепривязка, регенерация через `superseded_by`); экран списка сессий с обработкой
-архива; `EmbeddingIndexService` + `VectorSearchService` (score = 1 − cosine distance);
-`/search` на RRF (`k = 60`, глубина каналов 50) и `@Tool searchMemory`/`searchTopicMemory`;
-`/reindex` пересобирает FTS5 (`'rebuild'`) и дозаполняет эмбеддинги.
-
-`./gradlew build` — SUCCESS, **268 тестов, 0 провалов, 0 пропущенных** (ArchUnit включён).
-
-Отложено: `pending_operations` (Phase 6), знания/артефакты в `/search` (Phase 5),
-пересоздание `vec_embeddings` при смене модели (Phase 12), эмбеддинг-роутер тем
-(`phases/phase-04-embedding-router/`, ручная итерация).
-
-См. `phases/phase-04/step-00-read-pool.md` … `step-06-reindex.md`, `ralph/DECISIONS.md`
-(записи `04/00` и `04/01–04/06`).
+Фазы 00–04 завершены (см. историю ниже). **Фаза 05 начата 2026-11-04**; спецификации шагов
+`05-03`, `05-04`, `05-05`, `05-06`, `05-08`, `05-09` предварительно исправлены
+(`phases/phase-05-plan-fixup/`, `ralph/DECISIONS.md` § `fixup/05`).
 
 ## История переходов
 
@@ -78,3 +64,5 @@
 - 2026-11-02 — завершены шаги 04-03, 04-04 (список сессий, векторный индекс)
 - 2026-11-02 — завершён шаг 04-05 (`/search` RRF, `@Tool searchMemory`)
 - 2026-11-02 — завершён шаг 04-06 (`/reindex`); фаза 04 завершена, STATUS: phase_done; следующая — фаза 05
+- 2026-11-04 — правка спецификаций фазы 05 (`phase-05-plan-fixup`), код не менялся
+- 2026-11-04 — начата фаза 05, шаг 05-01

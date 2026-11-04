@@ -56,7 +56,9 @@ D-CONCURRENCY, D-FAIL-FAST, D-ALL-IN-SQLITE.
 - `ui/UiFormats.formatDateTime(Instant)` — единый форматтер.
 - `ui/ChatCommandHandler` + `ui/KnowledgeCommandHandler` — диспетчеры команд.
 - `ProcessingRepository.getStep()` — строки шагов `"archive"`, `"summarize"`
-  (`SessionEndService.STEP_ARCHIVE`/`STEP_SUMMARIZE`).
+  (`SessionEndService.STEP_ARCHIVE`/`STEP_SUMMARIZE` — по `fixup/05` расширяются до
+  `public static final`, добавляется `STEP_PERSIST`; `EditService` переиспользует их,
+  а не дублирует литералы).
 - Seed-строки `soul` (`version = 1`) и `user_profile` (`id = 1`) — Flyway Phase 0.
 
 ### 2. Задачи
@@ -79,6 +81,10 @@ D-CONCURRENCY, D-FAIL-FAST, D-ALL-IN-SQLITE.
        public boolean isEditingBlocked();   // processing.step ∈ {archive, summarize, persist}
    }
    ```
+   `isEditingBlocked()` сравнивает `processingRepository.getStep()` с константами
+   `SessionEndService.STEP_ARCHIVE` / `STEP_SUMMARIZE` / `STEP_PERSIST` (расширяются до
+   `public static final` в этом шаге); литералы в `EditService` не дублируются.
+   `persist` сегодня нигде не выставляется, но проверяется — его называет I-23.
    `save` — одна транзакция под `withWriteLock`, ветвление по сущности:
 
    | Сущность | Действие |
