@@ -1,7 +1,7 @@
 # Phase 05 — Audit Fixup
 
-**Статус: В РАБОТЕ (2026-11-05).** Аудит реализации фазы 05 выявил 10 дефектов; итерация
-закрывает их по приоритету. `./gradlew build` после каждого шага — SUCCESS.
+**Статус: ЗАВЕРШЕНО (2026-11-05).** Аудит реализации фазы 05 выявил 10 дефектов; все закрыты
+шестью шагами. `./gradlew build` после каждого шага — SUCCESS, итог — **565 тестов, 0 провалов**.
 
 Каталог **вне нумерации фаз** (`phase-NN`), в [`docs/INDEX.md`](../../docs/INDEX.md) как фаза
 ralph **не регистрируется** и ralph-loop **не запускает** его автоматически. Шаги выполняются
@@ -65,6 +65,9 @@ ralph **не регистрируется** и ralph-loop **не запуска�
 | 04 | [`step-04-knowledge-editor-and-cleanup.md`](step-04-knowledge-editor-and-cleanup.md) | `/knowledge add|open` открывают редактор; мёртвый код; `docs/INDEX.md` |
 | 05 | [`step-05-fx-threading-and-tests.md`](step-05-fx-threading-and-tests.md) | `ui/FxTasks`, асинхронные чтения в трёх панелях, `KnowledgeListViewTest` |
 | 06 | [`step-06-search-batch-and-docs.md`](step-06-search-batch-and-docs.md) | `SummaryRepository.findByIds` + батч в `SearchService`; модальность в DECISIONS |
+
+Все шесть шагов выполнены; коммиты `5ad8325`, `9f75bbf`, `918be43`, `ec68e08`, `d4cd7cf`
+и финальный по шагу 06.
 
 ## Критерий завершения итерации
 

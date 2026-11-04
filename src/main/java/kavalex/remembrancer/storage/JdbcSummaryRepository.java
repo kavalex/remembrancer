@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.ResultSet;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -65,6 +66,18 @@ public class JdbcSummaryRepository implements SummaryRepository {
                 SUMMARY_ROW_MAPPER,
                 summaryId);
         return rows.stream().findFirst();
+    }
+
+    @Override
+    public List<SummaryRow> findByIds(List<String> summaryIds) {
+        if (summaryIds == null || summaryIds.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(", ", Collections.nCopies(summaryIds.size(), "?"));
+        return readJdbcTemplate.query(
+                SELECT_PREFIX + " WHERE summary_id IN (" + placeholders + ")",
+                SUMMARY_ROW_MAPPER,
+                summaryIds.toArray());
     }
 
     @Override

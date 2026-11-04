@@ -3,6 +3,7 @@ package kavalex.remembrancer;
 import kavalex.remembrancer.services.SummaryDetail;
 import kavalex.remembrancer.services.SummaryRef;
 import kavalex.remembrancer.services.SummaryService;
+import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,8 @@ import javax.sql.DataSource;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -56,6 +59,9 @@ class SummaryReadIT {
     private SummaryService summaryService;
 
     @Autowired
+    private SummaryRepository summaryRepository;
+
+    @Autowired
     private DataSource dataSource;
 
     private JdbcTemplate jdbc;
@@ -82,6 +88,34 @@ class SummaryReadIT {
                 r.summaryId(), r.sessionId(), r.topicId(), r.level(), r.status(),
                 r.revision(), r.contentHash(), r.created().toString(),
                 r.model(), r.content());
+    }
+
+    @Test
+    void findByIds_returnsOnlyRequestedRows() {
+        Instant t = Instant.parse("2025-01-01T10:00:00Z");
+        insert(row("bbbb0001", "s1", "L1", t, "Первое"));
+        insert(row("bbbb0002", "s1", "L1", t, "Второе"));
+        insert(row("bbbb0003", "s1", "L1", t, "Третье"));
+
+        List<SummaryRow> rows = summaryRepository.findByIds(List.of("bbbb0001", "bbbb0003"));
+
+        assertEquals(2, rows.size());
+        assertEquals(Set.of("bbbb0001", "bbbb0003"),
+                rows.stream().map(SummaryRow::summaryId).collect(Collectors.toSet()));
+    }
+
+    @Test
+    void findByIds_emptyOrNullInputReturnsEmptyList() {
+        assertTrue(summaryRepository.findByIds(List.of()).isEmpty());
+        assertTrue(summaryRepository.findByIds(null).isEmpty());
+    }
+
+    @Test
+    void findByIds_unknownIdsAreSkipped() {
+        Instant t = Instant.parse("2025-01-01T10:00:00Z");
+        insert(row("cccc0001", "s1", "L1", t, "Единственное"));
+
+        assertEquals(1, summaryRepository.findByIds(List.of("cccc0001", "нет-такого")).size());
     }
 
     @Test

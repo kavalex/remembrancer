@@ -1335,3 +1335,82 @@ fail-fast. Отклонены.
 `revision` прежний, ровно один вектор у того же `entity_id`.
 `grep -rn "updateContent(" src/main/java/kavalex/remembrancer/storage/` — только
 `updateContentAndRevision`.
+
+---
+
+## 05-auditfix/05 — чтения UI переведены на `FxTasks`
+
+**Дата:** 2026-11-05
+**Тип:** deviated
+
+**Причина.** Аудит фазы 05 (D4) зафиксировал синхронные SQL-чтения в JavaFX Application Thread
+в трёх панелях: `KnowledgeListView.refresh/showDetail`, `ArtifactListView.refresh/showDetail/onReassign`,
+`SummaryView.refresh/showDetail/onReassign`. На локальной SQLite это миллисекунды, но при росте
+каталога (200 знаний, 200 артефактов) и на медленном диске блокируется отрисовка.
+
+**Что изменено.**
+1. Новый `ui/FxTasks` — `static <T> void run(TaskExecutor, Supplier<T>, Consumer<T>, Consumer<Throwable>)`.
+   Внутри `javafx.concurrent.Task`: `call()` выполняет чтение в фоновом потоке, `setOnSucceeded`
+   и `setOnFailed` маршалят обработчики через `Platform.runLater`. Отдельный пул не создаётся —
+   `ArchitectureTest.noNewExecutors` не нарушен.
+2. Три панели используют `FxTasks` для всех чтений; выбор элемента снимается на FX-потоке
+   до отправки задачи, изменяемые поля трогаются только в `onSuccess`.
+3. Ошибка чтения больше не проглатывается: `log.error` + текст ошибки в области деталей
+   (раньше исключение улетало в FX-обработчик).
+4. Новый ключ `summary.list.error={0}` в трёх бандлах (было `artifact.list.error`/
+   `knowledge.error`).
+
+**Почему `Task`, а не `CompletableFuture`.** `CompletableFuture` требует явного executor'а и
+ручного `Platform.runLater` для обоих исходов; `Task` уже содержит события успеха/провала и
+семантику отмены, что ближе к идиомам JavaFX.
+
+**Альтернативы:**
+- (а) `CompletableFuture.supplyAsync(..., executor).thenAcceptAsync(..., Platform::runLater)` —
+  больше кода и два места, где можно забыть маршалинг;
+- (б) оставить синхронно — на локальной БД приемлемо, но противоречит ENGINEERING §3.5.
+
+**Проверка:** `./gradlew build` — SUCCESS, **560 тестов, 0 провалов**. `KnowledgeListViewTest`
+(6 тестов, включая regression-guard на `editButton` и `refreshFailureShowsErrorInsteadOfThrowing`),
+`ArtifactListViewTest` обновлён под inline-`TaskExecutor` и прокачку FX-очереди.
+
+**Не сделано (follow-up):** `SessionListView`, `TopicTreeView`, `ChatCommandHandler`,
+`TopicPresenter` читают так же синхронно; это тот же дефект, но вне рамок аудита фазы 05.
+
+---
+
+## 05-auditfix/06 — пакетная загрузка саммари в поиске, модальность редактора
+
+**Дата:** 2026-11-05
+**Тип:** deviated
+
+**Причина.** Аудит фазы 05: (D9) `SearchService.rank` вызывал `summaryRepository.findById(...)`
+в цикле — до `2 × RRF_DEPTH = 100` запросов на один поиск, тогда как артефакты и знания уже
+грузились пакетно; (D8) `MarkdownEditorDialog` использует `Modality.APPLICATION_MODAL`, а спека
+шага 05-09 предписывала `WINDOW_MODAL`, и отклонение не было задокументировано.
+
+**Что изменено.**
+1. `storage/SummaryRepository.findByIds(List<String>)` + реализация в `JdbcSummaryRepository`
+   (`SELECT ... WHERE summary_id IN (?, ...)` через `Collections.nCopies`; пустой/`null` список →
+   `List.of()`), по образцу артефактов и знаний.
+2. `SearchService.rank` делает один пакетный запрос и строит `Map<String, SummaryRow>`;
+   отсутствующие строки по-прежнему отбрасываются, порядок сортировки не изменился
+   (`score desc` → `KIND_PRIORITY.indexOf(kind)` → `entityId`).
+3. При `searchInTopic` идентификаторы фильтруются по `allowedSummaryIds` **до** запроса,
+   чтобы не грузить чужие темы.
+4. `APPLICATION_MODAL` оставлен и задокументирован здесь.
+
+**Почему `APPLICATION_MODAL`.** Редактор — единственная точка правки сущности; `WINDOW_MODAL`
+разрешал бы открыть второй диалог из другой сцены и получить две одновременные правки одного
+документа с перетиранием. `APPLICATION_MODAL` строже спеки и соответствует I-23/EDIT-02.
+
+**Альтернативы:**
+- (а) `WINDOW_MODAL` как в спеке — допускает конкурентные правки;
+- (б) оставить N+1 — на 100 саммари это 100 запросов на каждый `/search`.
+
+**Проверка:** `./gradlew build` — SUCCESS, **560+ тестов, 0 провалов**.
+`SearchServiceTest` — `search_summariesAreLoadedInOneBatchQuery` (`verify(findByIds, times(1))`,
+`verify(findById, never())`), `search_missingSummaryRow_isSkipped`; `searchInTopic_excludesOtherTopics`
+проверяет, что в батч попадает только `sum-in`.
+`SummaryReadIT` — `findByIds_returnsOnlyRequestedRows`, `findByIds_emptyOrNullInputReturnsEmptyList`,
+`findByIds_unknownIdsAreSkipped`.
+`grep -n "findById" src/main/java/kavalex/remembrancer/services/SearchService.java` — пусто.

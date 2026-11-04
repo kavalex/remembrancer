@@ -14,15 +14,16 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -56,7 +57,7 @@ class SearchServiceTest {
                 .thenReturn(List.of());
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of());
-        when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
+        stubSummaryRows(row("sum-1", null));
 
         List<SearchService.SearchHit> hits = service.search("q", 10);
 
@@ -75,7 +76,7 @@ class SearchServiceTest {
                 .thenReturn(List.of());
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of());
-        when(summaryRepository.findById("sum-fts")).thenReturn(Optional.of(row("sum-fts", null)));
+        stubSummaryRows(row("sum-fts", null));
 
         List<SearchService.SearchHit> hits = service.search("q", 10);
 
@@ -93,7 +94,7 @@ class SearchServiceTest {
                 .thenReturn(List.of());
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of());
-        when(summaryRepository.findById("sum-vec")).thenReturn(Optional.of(row("sum-vec", null)));
+        stubSummaryRows(row("sum-vec", null));
 
         assertThat(service.search("q", 10))
                 .extracting(SearchService.SearchHit::entityId).containsExactly("sum-vec");
@@ -106,8 +107,7 @@ class SearchServiceTest {
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
-        when(summaryRepository.findById("sum-old")).thenReturn(Optional.of(row("sum-old", "sum-new")));
-        when(summaryRepository.findById("sum-new")).thenReturn(Optional.of(row("sum-new", null)));
+        stubSummaryRows(row("sum-old", "sum-new"), row("sum-new", null));
 
         assertThat(service.search("q", 10))
                 .extracting(SearchService.SearchHit::entityId).containsExactly("sum-new");
@@ -120,8 +120,10 @@ class SearchServiceTest {
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
-        when(summaryRepository.findById(anyString()))
-                .thenAnswer(inv -> Optional.of(row(inv.getArgument(0), null)));
+        when(summaryRepository.findByIds(anyList())).thenAnswer(inv -> {
+            List<String> ids = inv.getArgument(0);
+            return ids.stream().map(id -> row(id, null)).toList();
+        });
 
         assertThat(service.search("q", 2)).hasSize(2);
     }
@@ -155,12 +157,12 @@ class SearchServiceTest {
         when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
-        lenient().when(summaryRepository.findById("sum-in")).thenReturn(Optional.of(row("sum-in", null)));
+        lenient().when(summaryRepository.findByIds(anyList())).thenReturn(List.of(row("sum-in", null)));
 
         List<SearchService.SearchHit> hits = service.searchInTopic("payments", "q", 10);
 
         assertThat(hits).extracting(SearchService.SearchHit::entityId).containsExactly("sum-in");
-        verify(summaryRepository, never()).findById("sum-out");
+        verify(summaryRepository).findByIds(List.of("sum-in"));
     }
 
     @Test
@@ -182,7 +184,7 @@ class SearchServiceTest {
         when(vectorSearchService.nearestSummaries(eq("q"), anyInt())).thenReturn(List.of());
         when(vectorSearchService.nearestArtifacts(eq("q"), anyInt())).thenReturn(List.of());
         when(vectorSearchService.nearestKnowledge(eq("q"), anyInt())).thenReturn(List.of());
-        when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
+        stubSummaryRows(row("sum-1", null));
 
         SearchService.SearchHit hit = service.search("q", 10).get(0);
 
@@ -250,7 +252,7 @@ class SearchServiceTest {
                 .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("ar-1", 0.8)));
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of());
-        when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
+        stubSummaryRows(row("sum-1", null));
         when(artifactRepository.findByIds(List.of("ar-1")))
                 .thenReturn(List.of(artifact("ar-1", null)));
 
@@ -344,7 +346,7 @@ class SearchServiceTest {
                 .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("ar-1", 0.7)));
         when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH))
                 .thenReturn(List.of(new VectorSearchService.ScoredEmbedding("kn-1", 0.7)));
-        when(summaryRepository.findById("sum-1")).thenReturn(Optional.of(row("sum-1", null)));
+        stubSummaryRows(row("sum-1", null));
         when(artifactRepository.findByIds(List.of("ar-1")))
                 .thenReturn(List.of(artifact("ar-1", null)));
         when(knowledgeRepository.findByIds(List.of("kn-1")))
@@ -418,6 +420,37 @@ class SearchServiceTest {
         return new ArtifactRow(artifactId, topicId, ArtifactRow.TYPE_NOTE,
                 "Заголовок " + artifactId, "Содержимое артефакта " + artifactId,
                 ArtifactRow.SOURCE_DIALOG, null, NOW, NOW);
+    }
+
+    @Test
+    void search_summariesAreLoadedInOneBatchQuery() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-a", "sum-b"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        stubSummaryRows(row("sum-a", null), row("sum-b", null));
+
+        service.search("q", 10);
+
+        verify(summaryRepository, times(1)).findByIds(anyList());
+        verify(summaryRepository, never()).findById(anyString());
+    }
+
+    @Test
+    void search_missingSummaryRow_isSkipped() {
+        when(summaryRepository.searchIds("q", SearchService.RRF_DEPTH))
+                .thenReturn(List.of("sum-gone"));
+        when(vectorSearchService.nearestSummaries("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestArtifacts("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(vectorSearchService.nearestKnowledge("q", SearchService.RRF_DEPTH)).thenReturn(List.of());
+        when(summaryRepository.findByIds(anyList())).thenReturn(List.of());
+
+        assertThat(service.search("q", 10)).isEmpty();
+    }
+
+    private void stubSummaryRows(SummaryRow... rows) {
+        when(summaryRepository.findByIds(anyList())).thenReturn(List.of(rows));
     }
 
     private static SummaryRow row(String summaryId, String supersededBy) {

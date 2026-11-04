@@ -27,6 +27,17 @@ public interface SummaryRepository {
     Optional<SummaryRow> findById(String summaryId);
 
     /**
+     * Возвращает саммари по списку идентификаторов одним запросом (05-audit-fixup/06).
+     *
+     * <p>Нужен каналу саммари в {@code SearchService}: вместо N+1 вызовов
+     * {@link #findById(String)} результаты загружаются пакетно.
+     *
+     * @param summaryIds идентификаторы; пустой или {@code null} список → пустой результат
+     * @return найденные строки в произвольном порядке; отсутствующие идентификаторы пропускаются
+     */
+    List<SummaryRow> findByIds(List<String> summaryIds);
+
+    /**
      * Возвращает последние {@code limit} L1-саммари, упорядоченные по {@code created DESC}.
      *
      * <p>L2/L3 исключаются фильтром {@code WHERE level='L1'} (шаг 02-05).

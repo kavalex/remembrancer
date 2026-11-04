@@ -108,13 +108,20 @@ public class SearchService {
             summaryScores.merge(vectorHits.get(i).entityId(), rrfContribution(i), Double::sum);
         }
 
+        List<String> summaryIds = allowedSummaryIds == null
+                ? List.copyOf(summaryScores.keySet())
+                : summaryScores.keySet().stream().filter(allowedSummaryIds::contains).toList();
+        Map<String, SummaryRow> summaryRows = new HashMap<>();
+        summaryRepository.findByIds(summaryIds)
+                .forEach(row -> summaryRows.put(row.summaryId(), row));
+
         List<SearchHit> hits = new ArrayList<>();
         for (Map.Entry<String, Double> entry : summaryScores.entrySet()) {
             String summaryId = entry.getKey();
             if (allowedSummaryIds != null && !allowedSummaryIds.contains(summaryId)) {
                 continue;
             }
-            SummaryRow row = summaryRepository.findById(summaryId).orElse(null);
+            SummaryRow row = summaryRows.get(summaryId);
             if (row == null || row.supersededBy() != null) {
                 continue;
             }
