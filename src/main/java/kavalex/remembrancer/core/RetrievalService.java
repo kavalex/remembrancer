@@ -4,6 +4,11 @@ import kavalex.remembrancer.llm.DialogToolProvider;
 import kavalex.remembrancer.services.ArtifactService;
 import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
 import kavalex.remembrancer.services.ArtifactService.ArtifactRef;
+import kavalex.remembrancer.services.KnowledgeCategory;
+import kavalex.remembrancer.services.KnowledgeService;
+import kavalex.remembrancer.services.KnowledgeService.KnowledgeDetail;
+import kavalex.remembrancer.services.KnowledgeService.KnowledgeRef;
+import kavalex.remembrancer.services.ProfileService;
 import kavalex.remembrancer.services.SearchService;
 import kavalex.remembrancer.services.SearchService.SearchHit;
 import kavalex.remembrancer.services.SummaryDetail;
@@ -34,6 +39,11 @@ import java.util.List;
  * <p>Артефакты (шаг 05-01, FR-A-01..06): {@code saveArtifact} — единственный
  * write-инструмент фазы 5 в этом классе, {@code listArtifacts}/{@code readArtifact}
  * следуют тому же принципу «метаданные в контекст, содержимое по запросу» (WF-18).
+ *
+ * <p>Знания (шаг 05-05, FR-K-07/08, FR-K-13): {@code listKnowledge} отдаёт оглавление
+ * (id, категория, имя, срок ревью), {@code readKnowledge} — полный текст по требованию,
+ * {@code getProfile} — профиль пользователя отдельным инструментом, чтобы LLM не
+ * смешивала его с базой знаний.
  */
 @Component
 @Slf4j
@@ -55,6 +65,8 @@ public class RetrievalService implements DialogToolProvider {
     private final SummaryService summaryService;
     private final SearchService searchService;
     private final ArtifactService artifactService;
+    private final KnowledgeService knowledgeService;
+    private final ProfileService profileService;
 
     /**
      * Возвращает последние L1-саммари в виде кратких DTO (id, дата, сниппет).
@@ -191,5 +203,69 @@ public class RetrievalService implements DialogToolProvider {
             log.debug("readArtifact: возврат артефакта {}", artifactId);
         }
         return detail;
+    }
+
+    // --- знания и профиль (шаг 05-05, FR-K-07/08/13, D-D1) ---
+
+    /**
+     * Возвращает оглавление базы знаний без содержимого.
+     *
+     * <p>Один список на все категории: LLM сначала видит, что вообще есть
+     * (id, категория, имя, срок ревью, флаг {@code needsReview}), и только потом
+     * запрашивает текст через {@link #readKnowledge(String)} — иначе контекст
+     * диалога раздуется.
+     *
+     * @param category {@code self | tool | repo | general}; {@code null} — все категории
+     * @param limit    лимит; {@code null}/{@code <=0} → 10, максимум 50
+     */
+    @Tool(description = "Возвращает оглавление базы знаний (id, категория, имя, срок ревью, "
+            + "флаг необходимости проверки). Содержимое — через readKnowledge.")
+    public List<KnowledgeRef> listKnowledge(
+            @ToolParam(description = "Категория: self, tool, repo или general", required = false) String category,
+            @ToolParam(description = "Сколько записей вернуть", required = false) Integer limit) {
+        int effective = (limit == null || limit <= 0) ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+        List<KnowledgeRef> refs = (category == null || category.isBlank())
+                ? knowledgeService.catalog(effective)
+                : knowledgeService.catalog(KnowledgeCategory.fromDb(category.trim()), effective);
+        log.debug("listKnowledge: вернули {} записей (category={}, limit={})",
+                refs.size(), category, effective);
+        return refs;
+    }
+
+    /**
+     * Возвращает полное содержимое знания по идентификатору.
+     *
+     * <p>При отсутствии записи возвращает {@code null} — как {@link #readSummary(String)};
+     * исключение не бросается, LLM формулирует ответ сама.
+     */
+    @Tool(description = "Возвращает полное содержимое знания (Markdown) по идентификатору. "
+            + "Если знания нет — null.")
+    public KnowledgeDetail readKnowledge(
+            @ToolParam(description = "Идентификатор знания (knowledge_id)") String knowledgeId) {
+        KnowledgeDetail detail = knowledgeService.findDetail(knowledgeId).orElse(null);
+        if (detail == null) {
+            log.debug("readKnowledge: знание {} не найдено", knowledgeId);
+        } else {
+            log.debug("readKnowledge: возврат знания {}", knowledgeId);
+        }
+        return detail;
+    }
+
+    /**
+     * Возвращает профиль пользователя.
+     *
+     * <p>Отдельный инструмент, а не категория знаний: профиль описывает пользователя,
+     * а не предметную базу, и LLM должна запрашивать его осознанно (FR-K-13, D-D1).
+     * Пустая строка → {@code null}.
+     */
+    @Tool(description = "Возвращает профиль пользователя в Markdown. Если профиля нет — null.")
+    public String getProfile() {
+        String profile = profileService.profileContent().orElse(null);
+        if (profile == null) {
+            log.debug("getProfile: профиль отсутствует");
+        } else {
+            log.debug("getProfile: профиль прочитан ({} символов)", profile.length());
+        }
+        return profile;
     }
 }

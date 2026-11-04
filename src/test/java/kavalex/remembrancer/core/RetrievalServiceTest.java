@@ -4,6 +4,11 @@ import kavalex.remembrancer.llm.DialogToolProvider;
 import kavalex.remembrancer.services.ArtifactService;
 import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
 import kavalex.remembrancer.services.ArtifactService.ArtifactRef;
+import kavalex.remembrancer.services.KnowledgeCategory;
+import kavalex.remembrancer.services.KnowledgeService;
+import kavalex.remembrancer.services.KnowledgeService.KnowledgeDetail;
+import kavalex.remembrancer.services.KnowledgeService.KnowledgeRef;
+import kavalex.remembrancer.services.ProfileService;
 import kavalex.remembrancer.services.SearchService;
 import kavalex.remembrancer.services.SearchService.SearchHit;
 import kavalex.remembrancer.services.SummaryDetail;
@@ -14,8 +19,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ai.tool.annotation.Tool;
 
+import java.lang.reflect.Method;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -23,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -48,11 +58,18 @@ class RetrievalServiceTest {
     @Mock
     private ArtifactService artifactService;
 
+    @Mock
+    private KnowledgeService knowledgeService;
+
+    @Mock
+    private ProfileService profileService;
+
     private RetrievalService retrievalService;
 
     @BeforeEach
     void setUp() {
-        retrievalService = new RetrievalService(summaryService, searchService, artifactService);
+        retrievalService = new RetrievalService(
+                summaryService, searchService, artifactService, knowledgeService, profileService);
     }
 
     @Test
@@ -266,5 +283,119 @@ class RetrievalServiceTest {
         when(artifactService.findDetail("ar-missing")).thenReturn(Optional.empty());
 
         assertNull(retrievalService.readArtifact("ar-missing"));
+    }
+
+    // --- знания и профиль (шаг 05-05) ---
+
+    @Test
+    void listKnowledge_nullCategoryUsesCatalogWithDefaultLimit() {
+        when(knowledgeService.catalog(10)).thenReturn(List.of());
+
+        retrievalService.listKnowledge(null, null);
+
+        verify(knowledgeService).catalog(10);
+    }
+
+    @Test
+    void listKnowledge_blankCategoryFallsBackToFullCatalog() {
+        when(knowledgeService.catalog(10)).thenReturn(List.of());
+
+        retrievalService.listKnowledge("   ", null);
+
+        verify(knowledgeService).catalog(10);
+    }
+
+    @Test
+    void listKnowledge_categoryFilterIsCaseInsensitive() {
+        when(knowledgeService.catalog(KnowledgeCategory.SELF, 10)).thenReturn(List.of());
+
+        retrievalService.listKnowledge("SELF", null);
+
+        verify(knowledgeService).catalog(KnowledgeCategory.SELF, 10);
+    }
+
+    @Test
+    void listKnowledge_unknownCategoryThrows() {
+        assertThrows(IllegalArgumentException.class,
+                () -> retrievalService.listKnowledge("unknown", 5));
+    }
+
+    @Test
+    void listKnowledge_excessiveLimitClampedTo50() {
+        when(knowledgeService.catalog(50)).thenReturn(List.of());
+
+        retrievalService.listKnowledge(null, 1000);
+
+        verify(knowledgeService).catalog(50);
+    }
+
+    @Test
+    void listKnowledge_zeroLimitUsesDefault() {
+        when(knowledgeService.catalog(10)).thenReturn(List.of());
+
+        retrievalService.listKnowledge(null, 0);
+
+        verify(knowledgeService).catalog(10);
+    }
+
+    @Test
+    void listKnowledge_returnsServiceRefs() {
+        KnowledgeRef ref = new KnowledgeRef("kn-1", KnowledgeCategory.SELF, "global", "Кто я",
+                Instant.parse("2027-01-01T00:00:00Z"), true);
+        when(knowledgeService.catalog(10)).thenReturn(List.of(ref));
+
+        List<KnowledgeRef> refs = retrievalService.listKnowledge(null, null);
+
+        assertEquals(1, refs.size());
+        assertEquals("kn-1", refs.get(0).knowledgeId());
+        assertEquals(KnowledgeCategory.SELF, refs.get(0).category());
+    }
+
+    @Test
+    void readKnowledge_existingIdReturnsDetail() {
+        KnowledgeDetail detail = new KnowledgeDetail("kn-1", KnowledgeCategory.REPO, "global",
+                "Репозиторий", "текст", Instant.parse("2026-01-01T00:00:00Z"),
+                Instant.parse("2027-01-01T00:00:00Z"), false);
+        when(knowledgeService.findDetail("kn-1")).thenReturn(Optional.of(detail));
+
+        KnowledgeDetail result = retrievalService.readKnowledge("kn-1");
+
+        assertNotNull(result);
+        assertEquals("текст", result.content());
+        assertEquals(KnowledgeCategory.REPO, result.category());
+    }
+
+    @Test
+    void readKnowledge_missingIdReturnsNull() {
+        when(knowledgeService.findDetail("kn-missing")).thenReturn(Optional.empty());
+
+        assertNull(retrievalService.readKnowledge("kn-missing"));
+    }
+
+    @Test
+    void getProfile_returnsContent() {
+        when(profileService.profileContent()).thenReturn(Optional.of("## Интересы"));
+
+        assertEquals("## Интересы", retrievalService.getProfile());
+    }
+
+    @Test
+    void getProfile_missingReturnsNull() {
+        when(profileService.profileContent()).thenReturn(Optional.empty());
+
+        assertNull(retrievalService.getProfile());
+    }
+
+    @Test
+    void noToolMethodReturnsOptional() {
+        List<Method> tools = Arrays.stream(RetrievalService.class.getDeclaredMethods())
+                .filter(method -> method.isAnnotationPresent(Tool.class))
+                .toList();
+
+        assertEquals(10, tools.size(), "ожидалось 10 @Tool-методов");
+        for (Method tool : tools) {
+            assertTrue(!Optional.class.equals(tool.getReturnType()),
+                    "@Tool-метод не должен возвращать Optional: " + tool.getName());
+        }
     }
 }
