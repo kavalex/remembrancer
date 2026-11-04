@@ -18,11 +18,11 @@ import kavalex.remembrancer.services.KnowledgeService.KnowledgeDetail;
 import kavalex.remembrancer.services.KnowledgeService.KnowledgeRef;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.List;
-import java.util.Optional;
 
 /**
  * Экран знаний: просмотр каталога и переход в Markdown-редактор (шаг 05-09,
@@ -35,6 +35,9 @@ import java.util.Optional;
  * <p>Категория приходит из {@code services} как {@link kavalex.remembrancer.services.KnowledgeCategory},
  * поэтому {@code ui} не зависит от {@code storage} (граница {@code ui ∤ storage}).
  * Контролы создаются лениво: Spring создаёт бин до инициализации JavaFX toolkit.
+ *
+ * <p>Чтения из БД выполняются на {@code chatExecutor} через {@link FxTasks}
+ * (05-audit-fixup/05): синхронный вызов на FX-потоке блокировал отрисовку.
  */
 @Component
 @Slf4j
@@ -47,6 +50,8 @@ public class KnowledgeListView {
     private final I18n i18n;
     private final KnowledgeService knowledgeService;
     private final EditCoordinator editCoordinator;
+    @Qualifier("chatExecutor")
+    private final TaskExecutor executor;
 
     private BorderPane root;
     private ListView<KnowledgeRef> list;
@@ -60,16 +65,24 @@ public class KnowledgeListView {
         return root;
     }
 
-    /** Перечитывает каталог знаний. */
+    /** Перечитывает каталог знаний в фоне. */
     public void refresh() {
         ensureBuilt();
-        List<KnowledgeRef> items = knowledgeService.catalog(CATALOG_LIMIT);
-        list.getItems().setAll(items);
-        detailArea.clear();
-        statusLabel.setText(items.isEmpty()
-                ? i18n.get("knowledge.list.empty")
-                : items.size() + " " + i18n.get("knowledge.count.suffix"));
-        updateButtons();
+        FxTasks.run(
+                executor,
+                () -> knowledgeService.catalog(CATALOG_LIMIT),
+                items -> {
+                    list.getItems().setAll(items);
+                    detailArea.clear();
+                    statusLabel.setText(items.isEmpty()
+                            ? i18n.get("knowledge.list.empty")
+                            : items.size() + " " + i18n.get("knowledge.count.suffix"));
+                    updateButtons();
+                },
+                error -> {
+                    log.error("Не удалось загрузить каталог знаний", error);
+                    detailArea.setText(i18n.get("knowledge.error", String.valueOf(error.getMessage())));
+                });
     }
 
     private void ensureBuilt() {
@@ -149,15 +162,19 @@ public class KnowledgeListView {
             detailArea.clear();
             return;
         }
-        Optional<KnowledgeDetail> detail = knowledgeService.findDetail(ref.knowledgeId());
-        if (detail.isEmpty()) {
-            detailArea.setText(i18n.get("knowledge.list.missing"));
-            return;
-        }
-        KnowledgeDetail d = detail.get();
-        String header = i18n.get("knowledge.list.detail.title",
-                d.displayName(), d.category().dbValue()) + "\n\n";
-        detailArea.setText(header + d.content());
+        String knowledgeId = ref.knowledgeId();
+        detailArea.setText("");
+        FxTasks.run(
+                executor,
+                () -> knowledgeService.findDetail(knowledgeId),
+                detail -> detail.ifPresentOrElse(
+                        d -> detailArea.setText(i18n.get("knowledge.list.detail.title",
+                                d.displayName(), d.category().dbValue()) + "\n\n" + d.content()),
+                        () -> detailArea.setText(i18n.get("knowledge.list.missing"))),
+                error -> {
+                    log.error("Не удалось прочитать знание {}", knowledgeId, error);
+                    detailArea.setText(i18n.get("knowledge.error", String.valueOf(error.getMessage())));
+                });
     }
 
     private void onEdit() {

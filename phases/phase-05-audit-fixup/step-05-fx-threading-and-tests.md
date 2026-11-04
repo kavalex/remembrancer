@@ -62,9 +62,8 @@ regression-guard на кнопку «Редактировать» в `KnowledgeL
    - `emptyCatalog_keepsEditButtonDisabled`;
    - `editButton_opensEditorWithSelectedId`;
    - `refresh_showsCountFromService`.
-6. **`ArtifactListViewTest`/`SummaryViewTest`** — обновить конструкторы под новые зависимости;
-   добавить по одному тесту «чтение не блокирует FX-поток» (проверять, что после клика кнопка
-   остаётся отзывчивой и данные приходят через `onSuccess`).
+6. **`ArtifactListViewTest`** — обновить под новый ctor (inline-`TaskExecutor`) и прокачивать
+   очередь FX после `refresh()`/выбора, т.к. результат приходит через `onSuccess`.
 
 ## Ссылки
 
@@ -82,11 +81,15 @@ grep -n "knowledgeService\.\|artifactService\.\|summaryService\." src/main/java/
 # только внутри лямбд, переданных в FxTasks.run
 ```
 
-Тесты: `KnowledgeListViewTest` (4 теста), обновлённые `ArtifactListViewTest`/`SummaryViewTest`,
-`ArchitectureTest` зелёный (`noNewExecutors`).
+Тесты: `KnowledgeListViewTest` (6 тестов), обновлённый `ArtifactListViewTest` (inline-executor
+плюс прокачка FX-очереди), `ArchitectureTest` зелёный (`noNewExecutors`).
+Отдельного `SummaryViewTest` в проекте нет и не заводится в этом шаге: `SummaryView` — самая
+старая панель, её покрытие остаётся на уровне `SummaryService`-тестов (см. «Что НЕ делается»).
 
 ## Что НЕ делается
 
 - Перевод `SessionListView`, `TopicTreeView`, `ChatCommandHandler`, `TopicPresenter` — follow-up
   (тот же дефект, но вне рамок аудита фазы 05).
 - Виртуализация списков, пагинация, кэширование каталога знаний.
+- `SummaryViewTest` — панель не имеет UI-теста ни до, ни после шага; дефект threading
+  в ней закрыт тем же `FxTasks`, проверка — ручная.

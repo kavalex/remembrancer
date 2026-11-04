@@ -24,7 +24,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -70,6 +72,13 @@ class ArtifactListViewTest {
     @BeforeEach
     void setUp() {
         lenient().when(i18n.get(anyString())).thenAnswer(call -> call.getArgument(0));
+        lenient().when(i18n.get(anyString(), any()))
+                .thenAnswer(call -> call.getArgument(0) + " " + call.getArgument(1));
+        lenient().doAnswer(invocation -> {
+            Runnable runnable = invocation.getArgument(0);
+            runnable.run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
         view = new ArtifactListView(i18n, artifactService, topicUiService, editCoordinator, executor);
     }
 
@@ -82,6 +91,7 @@ class ArtifactListViewTest {
         lenient().when(artifactService.findDetail("ar-1")).thenReturn(Optional.empty());
 
         view.refresh();
+        awaitJfx();
 
         ListView<ArtifactRef> list = (ListView<ArtifactRef>) field("list");
         Button delete = (Button) field("deleteButton");
@@ -91,6 +101,7 @@ class ArtifactListViewTest {
         assertThat(reassign.isDisabled()).isTrue();
 
         list.getSelectionModel().select(ref);
+        awaitJfx();
 
         assertThat(delete.isDisabled()).isFalse();
         assertThat(reassign.isDisabled()).isFalse();
@@ -101,9 +112,22 @@ class ArtifactListViewTest {
         when(artifactService.recent(ArtifactListView.RECENT_LIMIT)).thenReturn(List.of());
 
         view.refresh();
+        awaitJfx();
 
         assertThat(((Button) field("deleteButton")).isDisabled()).isTrue();
         assertThat(((Button) field("reassignButton")).isDisabled()).isTrue();
+    }
+
+    /**
+     * Прокачивает очередь FX-потока: {@link FxTasks} доставляет результат через
+     * {@code Platform.runLater} из обработчика {@link javafx.concurrent.Task}.
+     */
+    private void awaitJfx() throws InterruptedException {
+        for (int i = 0; i < 3; i++) {
+            CountDownLatch latch = new CountDownLatch(1);
+            Platform.runLater(latch::countDown);
+            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     private Object field(String name) throws Exception {

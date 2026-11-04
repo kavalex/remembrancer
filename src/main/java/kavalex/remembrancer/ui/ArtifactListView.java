@@ -77,17 +77,25 @@ public class ArtifactListView {
     }
 
     /**
-     * Перечитывает список артефактов.
+     * Перечитывает список артефактов в фоне (05-audit-fixup/05).
      */
     public void refresh() {
         ensureBuilt();
-        List<ArtifactRef> items = artifactService.recent(RECENT_LIMIT);
-        list.getItems().setAll(items);
-        detailArea.clear();
-        statusLabel.setText(items.isEmpty()
-                ? i18n.get("artifact.list.empty")
-                : items.size() + " " + i18n.get("artifact.count.suffix"));
-        updateButtons();
+        FxTasks.run(
+                executor,
+                () -> artifactService.recent(RECENT_LIMIT),
+                items -> {
+                    list.getItems().setAll(items);
+                    detailArea.clear();
+                    statusLabel.setText(items.isEmpty()
+                            ? i18n.get("artifact.list.empty")
+                            : items.size() + " " + i18n.get("artifact.count.suffix"));
+                    updateButtons();
+                },
+                error -> {
+                    log.error("Не удалось загрузить список артефактов", error);
+                    detailArea.setText(i18n.get("artifact.list.error", String.valueOf(error.getMessage())));
+                });
     }
 
     private void ensureBuilt() {
@@ -174,16 +182,20 @@ public class ArtifactListView {
             detailArea.clear();
             return;
         }
-        Optional<ArtifactDetail> detail = artifactService.findDetail(ref.artifactId());
-        if (detail.isEmpty()) {
-            detailArea.setText(i18n.get("artifact.detail.missing"));
-            return;
-        }
-        ArtifactDetail d = detail.get();
-        String header = i18n.get("artifact.detail.title", formatDate(d.created()))
-                + "\n" + i18n.get("artifact.detail.type", d.type())
-                + "\n\n";
-        detailArea.setText(header + d.content());
+        String artifactId = ref.artifactId();
+        detailArea.setText("");
+        FxTasks.run(
+                executor,
+                () -> artifactService.findDetail(artifactId),
+                detail -> detail.ifPresentOrElse(
+                        d -> detailArea.setText(i18n.get("artifact.detail.title", formatDate(d.created()))
+                                + "\n" + i18n.get("artifact.detail.type", d.type())
+                                + "\n\n" + d.content()),
+                        () -> detailArea.setText(i18n.get("artifact.detail.missing"))),
+                error -> {
+                    log.error("Не удалось прочитать артефакт {}", artifactId, error);
+                    detailArea.setText(i18n.get("artifact.list.error", String.valueOf(error.getMessage())));
+                });
     }
 
     /** Открывает выбранный артефакт в Markdown-редакторе (шаг 05-09). */
@@ -224,7 +236,18 @@ public class ArtifactListView {
         if (selected == null) {
             return;
         }
-        List<TopicSummary> topics = topicUiService.activeTopics();
+        String artifactId = selected.artifactId();
+        FxTasks.run(
+                executor,
+                topicUiService::activeTopics,
+                topics -> chooseAndReassign(artifactId, topics),
+                error -> {
+                    log.error("Не удалось получить список тем", error);
+                    showError(i18n.get("artifact.list.error", String.valueOf(error.getMessage())));
+                });
+    }
+
+    private void chooseAndReassign(String artifactId, List<TopicSummary> topics) {
         List<String> names = new ArrayList<>();
         names.add(i18n.get("artifact.list.reassign.none"));
         topics.forEach(t -> names.add(t.displayName()));
@@ -240,7 +263,6 @@ public class ArtifactListView {
 
         int index = names.indexOf(choice.get());
         String topicId = index <= 0 ? null : topics.get(index - 1).topicId();
-        String artifactId = selected.artifactId();
         executor.execute(() -> {
             try {
                 artifactService.reassign(artifactId, topicId);

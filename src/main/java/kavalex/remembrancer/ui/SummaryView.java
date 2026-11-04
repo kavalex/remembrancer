@@ -91,16 +91,25 @@ public class SummaryView {
      */
     public void refresh() {
         ensureBuilt();
-        List<SummaryRef> items = topicFilter == null
-                ? summaryService.recentSummaries(RECENT_LIMIT)
-                : summaryService.recentByTopic(topicFilter, RECENT_LIMIT);
-        list.getItems().setAll(items);
-        if (items.isEmpty()) {
-            statusLabel.setText(i18n.get("summary.list.empty"));
-        } else {
-            statusLabel.setText(items.size() + " " + i18n.get("summary.count.suffix"));
-        }
-        updateActionButtons();
+        String filter = topicFilter;
+        FxTasks.run(
+                executor,
+                () -> filter == null
+                        ? summaryService.recentSummaries(RECENT_LIMIT)
+                        : summaryService.recentByTopic(filter, RECENT_LIMIT),
+                items -> {
+                    list.getItems().setAll(items);
+                    if (items.isEmpty()) {
+                        statusLabel.setText(i18n.get("summary.list.empty"));
+                    } else {
+                        statusLabel.setText(items.size() + " " + i18n.get("summary.count.suffix"));
+                    }
+                    updateActionButtons();
+                },
+                error -> {
+                    log.error("Не удалось загрузить список саммари", error);
+                    statusLabel.setText(i18n.get("summary.list.error", String.valueOf(error.getMessage())));
+                });
     }
 
     /**
@@ -211,14 +220,19 @@ public class SummaryView {
             detailArea.clear();
             return;
         }
-        Optional<SummaryDetail> detail = summaryService.findDetail(ref.summaryId());
-        if (detail.isEmpty()) {
-            detailArea.setText(i18n.get("summary.detail.missing"));
-            return;
-        }
-        SummaryDetail d = detail.get();
-        String header = i18n.get("summary.detail.title", formatDate(d.created())) + "\n\n";
-        detailArea.setText(header + d.content());
+        String summaryId = ref.summaryId();
+        detailArea.setText("");
+        FxTasks.run(
+                executor,
+                () -> summaryService.findDetail(summaryId),
+                detail -> detail.ifPresentOrElse(
+                        d -> detailArea.setText(
+                                i18n.get("summary.detail.title", formatDate(d.created())) + "\n\n" + d.content()),
+                        () -> detailArea.setText(i18n.get("summary.detail.missing"))),
+                error -> {
+                    log.error("Не удалось прочитать саммари {}", summaryId, error);
+                    detailArea.setText(i18n.get("summary.list.error", String.valueOf(error.getMessage())));
+                });
     }
 
     /**
@@ -262,7 +276,18 @@ public class SummaryView {
         if (selected == null) {
             return;
         }
-        List<TopicSummary> topics = topicUiService.activeTopics();
+        String summaryId = selected.summaryId();
+        FxTasks.run(
+                executor,
+                topicUiService::activeTopics,
+                topics -> chooseAndReassign(summaryId, topics),
+                error -> {
+                    log.error("Не удалось получить список тем", error);
+                    showError(i18n.get("summary.reassign.error", String.valueOf(error.getMessage())));
+                });
+    }
+
+    private void chooseAndReassign(String summaryId, List<TopicSummary> topics) {
         if (topics.isEmpty()) {
             showError(i18n.get("summary.reassign.error", i18n.get("topic.command.empty")));
             return;
@@ -283,7 +308,6 @@ public class SummaryView {
 
         int index = names.indexOf(choice.get());
         String topicId = index <= 0 ? null : topics.get(index - 1).topicId();
-        String summaryId = selected.summaryId();
         executor.execute(() -> {
             try {
                 summaryService.reassignSummary(summaryId, topicId);
