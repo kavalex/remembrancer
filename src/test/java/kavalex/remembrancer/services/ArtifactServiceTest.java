@@ -110,6 +110,8 @@ class ArtifactServiceTest {
         runSupplierUnderLock();
         when(topicRepository.findById("payments"))
                 .thenReturn(Optional.of(TopicRow.active("payments", "Платежи", null)));
+        float[] vector = new float[768];
+        when(embeddingService.embed("Счёт за март\n\nОплатить до 10 числа")).thenReturn(vector);
 
         String artifactId = service.save("Счёт за март", "Оплатить до 10 числа",
                 null, "payments");
@@ -127,8 +129,21 @@ class ArtifactServiceTest {
         assertThat(row.content()).isEqualTo("Оплатить до 10 числа");
         assertThat(row.tags()).isNull();
         assertThat(row.created()).isNotNull().isEqualTo(row.updated());
-        verify(embeddingService, times(1))
-                .indexArtifact(artifactId, "Счёт за март\n\nОплатить до 10 числа");
+        verify(embeddingService, times(1)).storeArtifactEmbedding(artifactId, vector);
+    }
+
+    @Test
+    void save_computesVectorBeforeTakingWriteLock() {
+        float[] vector = new float[768];
+        when(embeddingService.embed(anyString())).thenReturn(vector);
+        when(concurrencyGuard.withWriteLock(any(Supplier.class))).thenAnswer(invocation -> {
+            verify(embeddingService).embed(anyString());
+            return ((Supplier<?>) invocation.getArgument(0)).get();
+        });
+
+        service.save("Заголовок", "тело", ArtifactRow.TYPE_NOTE, null);
+
+        verify(embeddingService).storeArtifactEmbedding(anyString(), eq(vector));
     }
 
     @Test

@@ -26,7 +26,9 @@ import java.util.Set;
  * ({@link TransactionTemplate}, D-CONCURRENCY). Чтения идут через read-pool без лока.
  *
  * <p>Индексация в {@code vec_embeddings} ({@code scope='artifact'}) выполняется в той же
- * транзакции, что и запись артефакта (шаг 05-02, I-17, D-VEC-UNIQUE-LOGICAL-KEY).
+ * транзакции, что и запись артефакта (шаг 05-02, I-17, D-VEC-UNIQUE-LOGICAL-KEY). Вектор
+ * считается до взятия writer-лока: {@link EmbeddingService#embed(String)} — HTTP-вызов, а
+ * writer-pool ограничен одним соединением (D-CONCURRENCY).
  */
 @Slf4j
 @Service
@@ -78,9 +80,11 @@ public class ArtifactService {
                 content,
                 ArtifactRow.SOURCE_DIALOG);
 
+        float[] vector = embeddingService.embed(indexText(row));
+
         concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
             artifactRepository.insert(row);
-            embeddingService.indexArtifact(row.artifactId(), indexText(row));
+            embeddingService.storeArtifactEmbedding(row.artifactId(), vector);
             return null;
         }));
 

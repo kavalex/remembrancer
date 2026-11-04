@@ -20,7 +20,8 @@ import java.util.List;
  *
  * <p>Инвариант — «для каждой индексируемой сущности ровно одна строка в {@code vec_embeddings}
  * со своим {@code scope}». Запись в индексе выполняется в той же транзакции, что и сущность
- * ({@code EmbeddingService.indexSummary}/{@code indexArtifact}), поэтому расхождение возможно
+ * ({@code EmbeddingService.storeSummaryEmbedding}/{@code storeArtifactEmbedding}), поэтому
+ * расхождение возможно
  * только после сбоя или ручного вмешательства — сервис его обнаруживает и закрывает.
  *
  * <p>SQL живёт в портах {@code storage}; бизнес-логика — здесь (ENGINEERING §1).

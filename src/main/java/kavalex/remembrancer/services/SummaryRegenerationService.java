@@ -37,6 +37,7 @@ public class SummaryRegenerationService {
     private final SummaryService summaryService;
     private final SummarizationService summarizationService;
     private final MessageRepository messageRepository;
+    private final EmbeddingService embeddingService;
     private final ConcurrencyGuard concurrencyGuard;
     private final TransactionTemplate transactionTemplate;
 
@@ -67,10 +68,13 @@ public class SummaryRegenerationService {
 
         SummaryContent content = summarizationService.summarize(transcript);
 
+        SummaryRow revision = summaryService.prepareRevision(old, content);
+        float[] vector = embeddingService.embed(revision.content());
+
         String newId = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
-            String created = summaryService.persistRevision(old, content);
-            summaryRepository.markSuperseded(old.summaryId(), created);
-            return created;
+            summaryService.persistRevision(revision, vector);
+            summaryRepository.markSuperseded(old.summaryId(), revision.summaryId());
+            return revision.summaryId();
         }));
 
         log.info("Саммари перегенерировано: old={}, new={}", old.summaryId(), newId);

@@ -21,7 +21,6 @@ import java.util.function.Supplier;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -48,6 +47,9 @@ class SummaryRegenerationServiceTest {
     private MessageRepository messageRepository;
 
     @Mock
+    private EmbeddingService embeddingService;
+
+    @Mock
     private ConcurrencyGuard concurrencyGuard;
 
     private SummaryRegenerationService service;
@@ -56,6 +58,13 @@ class SummaryRegenerationServiceTest {
             "old-1", "session-1", "payments", "L1", "saved", 1, "hash1",
             Instant.parse("2026-10-30T10:00:00Z"), "qwen2.5:7b-instruct",
             "## Суть\n\nстарое", null, null, null, null, null, null);
+
+    private static final SummaryRow NEW_ROW = new SummaryRow(
+            "new-1", "session-1", "payments", "L1", "saved", 2, "hash2",
+            Instant.parse("2026-10-30T11:00:00Z"), "qwen2.5:7b-instruct",
+            "## Суть\n\nновое", null, "[\"old-1\"]", null, null, null, null);
+
+    private static final float[] VECTOR = new float[768];
 
     @BeforeEach
     void setUp() {
@@ -66,9 +75,11 @@ class SummaryRegenerationServiceTest {
             }
         };
         service = new SummaryRegenerationService(summaryRepository, summaryService,
-                summarizationService, messageRepository, concurrencyGuard, transactionTemplate);
+                summarizationService, messageRepository, embeddingService,
+                concurrencyGuard, transactionTemplate);
         lenient().doAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get())
                 .when(concurrencyGuard).withWriteLock(any(Supplier.class));
+        lenient().when(embeddingService.embed(any())).thenReturn(VECTOR);
     }
 
     @Test
@@ -78,11 +89,13 @@ class SummaryRegenerationServiceTest {
                 .thenReturn(List.of(new MessageRow(1, "session-1", "user", "привет", Instant.now())));
         SummaryContent content = new SummaryContent("новое", List.of(), List.of(), List.of());
         when(summarizationService.summarize(any())).thenReturn(content);
-        when(summaryService.persistRevision(OLD, content)).thenReturn("new-1");
+        when(summaryService.prepareRevision(OLD, content)).thenReturn(NEW_ROW);
 
         String newId = service.regenerate("old-1");
 
         assertThat(newId).isEqualTo("new-1");
+        verify(embeddingService).embed(NEW_ROW.content());
+        verify(summaryService).persistRevision(NEW_ROW, VECTOR);
         verify(summaryRepository).markSuperseded("old-1", "new-1");
     }
 
@@ -135,14 +148,32 @@ class SummaryRegenerationServiceTest {
     }
 
     @Test
+    void regenerate_embedFailure_propagatesAndDoesNotMark() {
+        when(summaryRepository.findById("old-1")).thenReturn(Optional.of(OLD));
+        when(messageRepository.findBySessionId("session-1"))
+                .thenReturn(List.of(new MessageRow(1, "session-1", "user", "привет", Instant.now())));
+        SummaryContent content = new SummaryContent("новое", List.of(), List.of(), List.of());
+        when(summarizationService.summarize(any())).thenReturn(content);
+        when(summaryService.prepareRevision(OLD, content)).thenReturn(NEW_ROW);
+        when(embeddingService.embed(any())).thenThrow(new IllegalStateException("Ollama недоступна"));
+
+        assertThatThrownBy(() -> service.regenerate("old-1"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(summaryService, never()).persistRevision(any(), any());
+        verify(summaryRepository, never()).markSuperseded(any(), any());
+    }
+
+    @Test
     void regenerate_persistFailure_doesNotMarkOld() {
         when(summaryRepository.findById("old-1")).thenReturn(Optional.of(OLD));
         when(messageRepository.findBySessionId("session-1"))
                 .thenReturn(List.of(new MessageRow(1, "session-1", "user", "привет", Instant.now())));
         SummaryContent content = new SummaryContent("новое", List.of(), List.of(), List.of());
         when(summarizationService.summarize(any())).thenReturn(content);
+        when(summaryService.prepareRevision(OLD, content)).thenReturn(NEW_ROW);
         doThrow(new IllegalStateException("insert упал"))
-                .when(summaryService).persistRevision(eq(OLD), eq(content));
+                .when(summaryService).persistRevision(NEW_ROW, VECTOR);
 
         assertThatThrownBy(() -> service.regenerate("old-1"))
                 .isInstanceOf(IllegalStateException.class);

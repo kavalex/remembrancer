@@ -100,14 +100,15 @@ class ArtifactVectorIT {
     }
 
     @Test
-    void indexArtifact_repeatedForSameId_keepsSingleVector() {
+    void storeArtifactEmbedding_repeatedForSameId_keepsSingleVector() {
         String artifactId = artifactService.save("Заметка", "Текст", null, null);
 
         jdbc.update("DELETE FROM vec_embeddings");
 
+        float[] vector = embeddingService.embed("Заметка\n\nТекст");
         transactionTemplate.executeWithoutResult(status -> {
-            embeddingService.indexArtifact(artifactId, "Заметка\n\nТекст");
-            embeddingService.indexArtifact(artifactId, "Заметка\n\nТекст");
+            embeddingService.storeArtifactEmbedding(artifactId, vector);
+            embeddingService.storeArtifactEmbedding(artifactId, vector);
         });
 
         assertEquals(1L, embeddingRepository.countByScope(EmbeddingService.ARTIFACT_SCOPE));

@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -124,16 +125,21 @@ class SummaryServiceIT {
     }
 
     /**
-     * Аудит фазы 02 (FR-S-04 атомарность): сбой эмбеддинга внутри персиста
-     * откатывает транзакцию целиком — строки summaries и summaries_fts не появляются.
+     * Аудит фазы 05 (I-16/I-17): сбой записи вектора внутри транзакции персиста
+     * откатывает её целиком — строки summaries и summaries_fts не появляются.
+     *
+     * <p>Считается «до лока» и потому проверяется отдельно от падения модели: падение
+     * {@code embed} происходит до открытия транзакции, откатывать нечего.
      */
     @Test
-    void persistSessionSummary_embeddingFailure_rollsBack() {
+    void persistSessionSummary_vectorStoreFailure_rollsBack() {
         kavalex.remembrancer.services.EmbeddingService failingEmbedding =
                 mock(kavalex.remembrancer.services.EmbeddingService.class);
+        org.mockito.Mockito.when(failingEmbedding.embed(anyString()))
+                .thenReturn(new float[768]);
         org.mockito.Mockito.doThrow(new IllegalStateException("vec0 недоступен"))
                 .when(failingEmbedding)
-                .indexSummary(anyString(), anyString());
+                .storeSummaryEmbedding(anyString(), any());
 
         SummaryService failingService = new SummaryService(
                 applicationContext.getBean(kavalex.remembrancer.storage.SummaryRepository.class),
@@ -156,6 +162,38 @@ class SummaryServiceIT {
                 "строка summaries откатилась (FR-S-04)");
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries_fts", Integer.class),
                 "summaries_fts откатилась (I-18)");
+    }
+
+    /**
+     * Аудит фазы 05: падение модели эмбеддинга до открытия транзакции оставляет БД нетронутой
+     * (D-CONCURRENCY — {@code embed} вызывается вне writer-лока).
+     */
+    @Test
+    void persistSessionSummary_embedFailure_writesNothing() {
+        kavalex.remembrancer.services.EmbeddingService failingEmbedding =
+                mock(kavalex.remembrancer.services.EmbeddingService.class);
+        org.mockito.Mockito.when(failingEmbedding.embed(anyString()))
+                .thenThrow(new IllegalStateException("Ollama недоступна"));
+
+        SummaryService failingService = new SummaryService(
+                applicationContext.getBean(kavalex.remembrancer.storage.SummaryRepository.class),
+                applicationContext.getBean(kavalex.remembrancer.storage.TopicRepository.class),
+                applicationContext.getBean(kavalex.remembrancer.services.ConcurrencyGuard.class),
+                applicationContext.getBean(org.springframework.transaction.support.TransactionTemplate.class),
+                kavalex.remembrancer.properties.TestProperties.defaults(),
+                failingEmbedding);
+
+        SummaryContent content = new SummaryContent(
+                "Итог отказа",
+                List.of("Факт"),
+                List.of("Решение"),
+                List.of());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> failingService.persistSessionSummary("session-no-embed", content));
+
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries_fts", Integer.class));
     }
 
     /**
@@ -233,6 +271,7 @@ class SummaryServiceIT {
                         summaryService,
                         summarization,
                         applicationContext.getBean(kavalex.remembrancer.storage.MessageRepository.class),
+                        applicationContext.getBean(kavalex.remembrancer.services.EmbeddingService.class),
                         applicationContext.getBean(kavalex.remembrancer.services.ConcurrencyGuard.class),
                         applicationContext.getBean(org.springframework.transaction.support.TransactionTemplate.class));
 

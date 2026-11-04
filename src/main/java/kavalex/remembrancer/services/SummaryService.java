@@ -55,6 +55,10 @@ public class SummaryService {
     /**
      * Сохраняет саммари сессии в {@code summaries}.
      *
+     * <p>Вектор считается до взятия writer-лока: {@link EmbeddingService#embed(String)} —
+     * HTTP-вызов, а writer-pool ограничен одним соединением (D-CONCURRENCY). В транзакции
+     * остаются только {@code INSERT} и запись вектора (I-16).
+     *
      * @param sessionId идентификатор сессии
      * @param content   результат суммаризации
      * @return {@code summary_id} (16 hex)
@@ -82,9 +86,11 @@ public class SummaryService {
                 null,
                 null);
 
+        float[] vector = embeddingService.embed(row.content());
+
         return concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
             summaryRepository.insert(row);
-            embeddingService.indexSummary(row.summaryId(), row.content());
+            embeddingService.storeSummaryEmbedding(row.summaryId(), vector);
             return row.summaryId();
         }));
     }
@@ -216,20 +222,19 @@ public class SummaryService {
     }
 
     /**
-     * Вставляет новую ревизию существующего саммари (шаг 04-02, FR-M-05).
+     * Готовит строку новой ревизии саммари, не обращаясь к БД (шаг 04-02, FR-M-05).
      *
-     * <p>Открывать собственную транзакцию нельзя — вызывающий уже держит writer-lock и
-     * транзакцию ({@link #persistSessionSummary} вкладывать запрещено), поэтому метод
-     * помечен {@link Propagation#MANDATORY}.
+     * <p>Отделено от записи, чтобы вызывающий мог посчитать эмбеддинг
+     * ({@link EmbeddingService#embed(String)}) <em>до</em> взятия writer-лока
+     * (D-CONCURRENCY), а в транзакции выполнить только {@code INSERT} и запись вектора.
      *
      * @param old     устаревающая ревизия
      * @param content новое содержимое
-     * @return {@code summary_id} новой ревизии
+     * @return строка новой ревизии ({@code revision = old.revision() + 1})
      */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public String persistRevision(SummaryRow old, SummaryContent content) {
+    SummaryRow prepareRevision(SummaryRow old, SummaryContent content) {
         String markdown = renderMarkdown(content);
-        SummaryRow row = new SummaryRow(
+        return new SummaryRow(
                 generateSummaryId(),
                 old.sessionId(),
                 old.topicId(),
@@ -246,12 +251,25 @@ public class SummaryService {
                 old.sourceArchives(),
                 old.sourceSummaries(),
                 old.tags());
+    }
 
+    /**
+     * Вставляет новую ревизию существующего саммари и её вектор (шаг 04-02, FR-M-05).
+     *
+     * <p>Открывать собственную транзакцию нельзя — вызывающий уже держит writer-lock и
+     * транзакцию ({@link #persistSessionSummary} вкладывать запрещено), поэтому метод
+     * помечен {@link Propagation#MANDATORY}. Вектор считается вызывающим заранее
+     * (D-CONCURRENCY).
+     *
+     * @param row    строка новой ревизии из {@link #prepareRevision(SummaryRow, SummaryContent)}
+     * @param vector вектор размерности 768 от {@code row.content()}
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void persistRevision(SummaryRow row, float[] vector) {
         summaryRepository.insert(row);
-        embeddingService.indexSummary(row.summaryId(), row.content());
-        log.info("Создана ревизия саммари: old={}, new={}, revision={}",
-                old.summaryId(), row.summaryId(), row.revision());
-        return row.summaryId();
+        embeddingService.storeSummaryEmbedding(row.summaryId(), vector);
+        log.info("Создана ревизия саммари: new={}, revision={}",
+                row.summaryId(), row.revision());
     }
 
     /**

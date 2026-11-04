@@ -148,7 +148,8 @@ class SummaryServiceTest {
 
         service.reassignSummary("s-1", null);
 
-        verify(embeddingService, never()).indexSummary(any(), any());
+        verify(embeddingService, never()).storeSummaryEmbedding(any(), any());
+        verify(embeddingService, never()).embed(any());
     }
 
     @Test
@@ -201,20 +202,22 @@ class SummaryServiceTest {
         kavalex.remembrancer.storage.SummaryRow old = row("old-1", null);
         SummaryContent content = new SummaryContent("новое", List.of(), List.of(), List.of());
 
-        String newId = service.persistRevision(old, content);
+        kavalex.remembrancer.storage.SummaryRow inserted = service.prepareRevision(old, content);
+        float[] vector = new float[768];
+        service.persistRevision(inserted, vector);
 
         org.mockito.ArgumentCaptor<kavalex.remembrancer.storage.SummaryRow> captor =
                 org.mockito.ArgumentCaptor.forClass(kavalex.remembrancer.storage.SummaryRow.class);
         verify(summaryRepository).insert(captor.capture());
-        kavalex.remembrancer.storage.SummaryRow inserted = captor.getValue();
+        kavalex.remembrancer.storage.SummaryRow stored = captor.getValue();
 
-        assertThat(newId).isEqualTo(inserted.summaryId());
-        assertThat(inserted.revision()).isEqualTo(3);
-        assertThat(inserted.topicId()).isEqualTo("payments");
-        assertThat(inserted.level()).isEqualTo("L1");
-        assertThat(inserted.supersedes()).isEqualTo("[\"old-1\"]");
-        assertThat(inserted.contentHash()).isNotEqualTo("h");
-        verify(embeddingService).indexSummary(newId, inserted.content());
+        assertThat(stored.summaryId()).isEqualTo(inserted.summaryId());
+        assertThat(stored.revision()).isEqualTo(3);
+        assertThat(stored.topicId()).isEqualTo("payments");
+        assertThat(stored.level()).isEqualTo("L1");
+        assertThat(stored.supersedes()).isEqualTo("[\"old-1\"]");
+        assertThat(stored.contentHash()).isNotEqualTo("h");
+        verify(embeddingService).storeSummaryEmbedding(inserted.summaryId(), vector);
     }
 
     @Test

@@ -15,9 +15,17 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Использует локальную модель {@code nomic-embed-text} (768, D-EMBEDDINGS-LOCAL-ONLY, I-14)
  * через Spring AI {@link EmbeddingModel}.
  *
- * <p>Запись эмбеддинга саммари — в {@code vec_embeddings} ({@code scope='summary'}) в той же
- * транзакции, что и {@code INSERT} в {@code summaries} (I-16). Upsert — через {@code DELETE} +
+ * <p>Запись эмбеддинга — в {@code vec_embeddings} ({@code scope='summary'|'artifact'|'knowledge'})
+ * в той же транзакции, что и запись самой сущности (I-16, I-17). Upsert — через {@code DELETE} +
  * {@code INSERT} по {@code (scope, entity_id)} (D-VEC-UNIQUE-LOGICAL-KEY, I-13).
+ *
+ * <p><strong>Разделение «вычислить» и «записать» (D-CONCURRENCY).</strong> Здесь нет методов
+ * «индексировать сущность целиком»: {@link #embed(String)} — внешний HTTP-вызов модели, а
+ * {@code store*Embedding} — короткая транзакционная запись. Writer-pool ограничен одним
+ * соединением, поэтому вызывающий сервис обязан считать вектор <em>до</em> входа под
+ * {@code ConcurrencyGuard.withWriteLock}, а в транзакции вызывать только {@code store*}.
+ * Так I-17 («сущность и вектор атомарны») выполняется без удержания writer-лока на время
+ * сетевого вызова.
  */
 @Service
 @Slf4j
@@ -67,20 +75,6 @@ public class EmbeddingService {
     }
 
     /**
-     * Индексирует саммари: записывает эмбеддинг в {@code vec_embeddings} ({@code scope='summary'}).
-     *
-     * <p>Вызывается из {@code SummaryService.persistSessionSummary} в той же транзакции.
-     *
-     * @param summaryId идентификатор саммари
-     * @param content   текст саммари (Markdown)
-     */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void indexSummary(String summaryId, String content) {
-        embeddingRepository.upsert(SUMMARY_SCOPE, summaryId,
-                ollamaEmbeddingProperties.getModel(), embed(content));
-    }
-
-    /**
      * Удаляет эмбеддинг саммари из {@code vec_embeddings} (шаг 04-01, FR-M-05, I-13).
      *
      * <p>Единственная точка удаления: `services` не обращается к
@@ -94,11 +88,10 @@ public class EmbeddingService {
     }
 
     /**
-     * Записывает готовый вектор саммари в {@code vec_embeddings} (шаг 04-04, бэкфилл).
+     * Записывает готовый вектор саммари в {@code vec_embeddings} (шаги 04-04, 05-02).
      *
-     * <p>Отдельный метод от {@link #indexSummary(String, String)}, чтобы вызов модели
-     * (дорогой, внешний) не выполнялся внутри транзакции и под {@code ConcurrencyGuard}:
-     * бэкфилл сначала считает вектор, затем открывает короткую транзакцию записи.
+     * <p>Вызывается внутри транзакции записи саммари: вектор считается заранее
+     * ({@link #embed(String)}) вне writer-лока (D-CONCURRENCY).
      *
      * @param summaryId идентификатор саммари
      * @param vector    вектор размерности 768
@@ -107,20 +100,6 @@ public class EmbeddingService {
     public void storeSummaryEmbedding(String summaryId, float[] vector) {
         embeddingRepository.upsert(SUMMARY_SCOPE, summaryId,
                 ollamaEmbeddingProperties.getModel(), vector);
-    }
-
-    /**
-     * Индексирует артефакт: записывает эмбеддинг в {@code vec_embeddings}
-     * ({@code scope='artifact'}) в той же транзакции, что и {@code INSERT}/{@code UPDATE}
-     * артефакта (шаг 05-02, I-17).
-     *
-     * @param artifactId идентификатор артефакта
-     * @param content    текст для эмбеддинга (заголовок + тело)
-     */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void indexArtifact(String artifactId, String content) {
-        embeddingRepository.upsert(ARTIFACT_SCOPE, artifactId,
-                ollamaEmbeddingProperties.getModel(), embed(content));
     }
 
     /**
@@ -134,11 +113,10 @@ public class EmbeddingService {
     }
 
     /**
-     * Записывает готовый вектор артефакта (шаг 05-02, бэкфилл и пересчёт при редактировании).
+     * Записывает готовый вектор артефакта (шаги 05-02, 05-09).
      *
-     * <p>Отдельный метод от {@link #indexArtifact(String, String)} по той же причине, что и
-     * {@link #storeSummaryEmbedding}: вызов модели не должен выполняться под блокировкой
-     * writer'а (D-CONCURRENCY).
+     * <p>Вызывается внутри транзакции записи артефакта: вектор считается заранее
+     * ({@link #embed(String)}) вне writer-лока (D-CONCURRENCY).
      *
      * @param artifactId идентификатор артефакта
      * @param vector     вектор размерности 768
@@ -147,21 +125,6 @@ public class EmbeddingService {
     public void storeArtifactEmbedding(String artifactId, float[] vector) {
         embeddingRepository.upsert(ARTIFACT_SCOPE, artifactId,
                 ollamaEmbeddingProperties.getModel(), vector);
-    }
-
-    /**
-     * Индексирует знание: записывает эмбеддинг в {@code vec_embeddings}
-     * ({@code scope='knowledge'}) в той же транзакции, что и запись знания
-     * (шаг 05-08, I-17, FR-K-08).
-     *
-     * @param knowledgeId идентификатор знания
-     * @param content     текст для эмбеддинга (имя + содержимое, см.
-     *                    {@code KnowledgeService.indexText})
-     */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void indexKnowledge(String knowledgeId, String content) {
-        embeddingRepository.upsert(KNOWLEDGE_SCOPE, knowledgeId,
-                ollamaEmbeddingProperties.getModel(), embed(content));
     }
 
     /**
@@ -177,9 +140,8 @@ public class EmbeddingService {
     /**
      * Записывает готовый вектор знания (шаг 05-08).
      *
-     * <p>Отдельный метод от {@link #indexKnowledge(String, String)}: вызов модели не должен
-     * выполняться под блокировкой writer'а (D-CONCURRENCY), поэтому сервис знания считает
-     * вектор заранее и в транзакции вызывает только этот метод.
+     * <p>Вектор считается заранее ({@link #embed(String)}) вне writer-лока
+     * (D-CONCURRENCY), в транзакции выполняется только запись.
      *
      * @param knowledgeId идентификатор знания
      * @param vector      вектор размерности 768
