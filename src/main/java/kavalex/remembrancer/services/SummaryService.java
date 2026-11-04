@@ -182,15 +182,22 @@ public class SummaryService {
      * Применяет правку содержимого саммари из редактора (шаг 05-09, FR-EDIT-05,
      * D-EDIT-SERVICE-SUMMARY).
      *
-     * <p>Ветка зависит от уровня: L1/L2 меняют только {@code content} (номер ревизии
-     * остаётся прежним — это исправление опечатки, а не новая версия); L3 дополнительно
-     * увеличивает {@code revision} и пересчитывает {@code content_hash}. Историю правок
-     * L3 ведёт {@code reflection_runs.l3_history} (D-L3-HISTORY-LOCATION), у UI-правки нет
-     * {@code run_id}, поэтому запись истории отложена до Phase 8 (шаг 08-04).
+     * <p>Ветка зависит от уровня: L1/L2 меняют {@code content}, пересчитывают
+     * {@code content_hash} и <b>пересчитывают эмбеддинг</b> (номер ревизии остаётся прежним —
+     * это исправление опечатки, а не новая версия); L3 дополнительно увеличивает
+     * {@code revision} и пересчитывает {@code content_hash}, но вектор не трогает —
+     * L3 в индекс не входит ({@code EmbeddingIndexService.INDEXED_LEVELS = L1, L2}).
+     * Историю правок L3 ведёт {@code reflection_runs.l3_history} (D-L3-HISTORY-LOCATION),
+     * у UI-правки нет {@code run_id}, поэтому запись истории отложена до Phase 8 (шаг 08-04).
      *
-     * <p>FTS5 синхронизируется триггером {@code summaries_au} (I-18). Эмбеддинг не
-     * пересчитывается — правка касается Markdown-текста, а не смысла; к тому же
-     * {@code SummaryService} здесь не должен выполнять HTTP-вызовы внутри лока.
+     * <p>Хеш содержимого обновляется для всех уровней: {@code ArchiveProcessingService}
+     * опирается на {@code findBySessionAndHash} для идемпотентности повторной обработки
+     * сессии (итерация 05-audit-fixup, шаг 02).
+     *
+     * <p>Вектор считается <em>до</em> взятия writer-лока (D-CONCURRENCY: единственное
+     * writer-соединение не должно ждать HTTP-вызов модели), запись вектора — в той же
+     * транзакции, что и {@code UPDATE} строки (I-17). FTS5 синхронизируется триггером
+     * {@code summaries_au} (I-18).
      *
      * @param summaryId идентификатор саммари
      * @param content   новое Markdown-содержимое
@@ -205,19 +212,26 @@ public class SummaryService {
                         "Саммари не найдено: " + summaryId, 1));
 
         boolean level3 = LEVEL_L3.equals(row.level());
-        int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status ->
-                level3
-                        ? summaryRepository.updateContentAndRevision(
-                                summaryId, content, row.revision() + 1, sha256Hex(content))
-                        : summaryRepository.updateContent(summaryId, content)));
+        String hash = sha256Hex(content);
+        int revision = level3 ? row.revision() + 1 : row.revision();
+        float[] vector = level3 ? null : embeddingService.embed(content);
+
+        int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            int rows = summaryRepository.updateContentAndRevision(summaryId, content, revision, hash);
+            if (!level3) {
+                embeddingService.storeSummaryEmbedding(summaryId, vector);
+            }
+            return rows;
+        }));
         if (updated == 0) {
             throw new EmptyResultDataAccessException("Саммари не найдено: " + summaryId, 1);
         }
         if (level3) {
             log.info("Саммари L3 изменено через редактор: summaryId={}, revision={} → {}",
-                    summaryId, row.revision(), row.revision() + 1);
+                    summaryId, row.revision(), revision);
         } else {
-            log.info("Саммари {} изменено через редактор: summaryId={}", row.level(), summaryId);
+            log.info("Саммари {} изменено через редактор: summaryId={}, эмбеддинг пересчитан",
+                    row.level(), summaryId);
         }
     }
 

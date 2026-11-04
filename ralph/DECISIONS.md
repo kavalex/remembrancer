@@ -1260,9 +1260,9 @@ fail-fast. Отклонены.
    нет обращений к `l3_history`.
 4. Эмбеддинг артефакта при правке пересчитывается по тому же принципу, что и у знания
    (05-08): `embed(...)` до writer-лока, запись строки и вектора — в одной транзакции.
-5. `SummaryService.applyEdit` намеренно **не** пересчитывает эмбеддинг саммари: правка
-   из редактора меняет текст, но не смысл, а HTTP-вызов внутри writer-лока недопустим
-   (D-CONCURRENCY). Расхождение индекса лечится `/reindex`.
+5. `SummaryService.applyEdit` **пересчитывает** эмбеддинг для L1/L2 (см. запись `05-auditfix/02`):
+   `embed(...)` до writer-лока, запись строки и вектора — в одной транзакции. Для L3 вектор
+   не пересчитывается — L3 не входит в индекс (`EmbeddingIndexService.INDEXED_LEVELS = L1, L2`).
 6. FR-M-04 закрыт кнопкой «В редактор» в `SummaryView`, которая вызывает
    `EditCoordinator.open(SUMMARY, id)` — отдельного пути записи у саммари нет.
 
@@ -1281,3 +1281,57 @@ fail-fast. Отклонены.
 — пусто. `EditServiceIT` на реальном SQLite подтверждает: правка знания не меняет
 `review_after`, вектор остаётся один; L1-правка не меняет `revision`; L3-правка повышает
 `revision` и меняет `content_hash`; FTS синхронизируется триггером; версия души растёт.
+
+## 05-auditfix/02 — правка саммари пересчитывает вектор и `content_hash`
+
+**Дата:** 2026-11-05
+**Тип:** deviated (исправление дефекта шага 05-09)
+
+**Причина.** Аудит фазы 05 показал два связанных дефекта:
+1. `SummaryService.applyEdit` менял только `content`, поэтому вектор в `vec_embeddings`
+   оставался от старого текста. `/reindex` это не лечил: `EmbeddingIndexService.backfill()`
+   берёт `SummaryRepository.findWithoutEmbedding()`, а тот отбирает только строки **без**
+   вектора; `verifyConsistency()` сравнивает лишь счётчики, а не содержимое. Критерий
+   фазы 05 в `docs/INDEX.md` («пересчёт эмбеддингов, включая саммари») не выполнялся,
+   а запись `05/09` п.5 утверждала обратное.
+2. L1/L2-правка не обновляла `content_hash`. `ArchiveProcessingService.createSummary`
+   использует `findBySessionAndHash(sessionId, hash)` для идемпотентности повторной
+   обработки сессии — хеш, не совпадающий с текстом, приводит к дубликату L1-саммари.
+
+**Что изменено.**
+1. `SummaryService.applyEdit`: для L1/L2 — `embed(content)` до `withWriteLock`, затем
+   в одной транзакции `updateContentAndRevision(id, content, row.revision(), sha256Hex(content))`
+   + `storeSummaryEmbedding(id, vector)`. Ревизия не меняется (правка опечатки ≠ новая версия),
+   хеш и вектор — обновляются. Для L3 — только `updateContentAndRevision(id, content,
+   revision + 1, hash)`, без вектора.
+2. `storage/SummaryRepository.updateContent(String, String)` удалён; остался единственный
+   `updateContentAndRevision(id, content, revision, contentHash)` — иначе у L1/L2 оставался бы
+   путь записи без обновления хеша.
+3. Запись `05/09` п.5 исправлена: утверждение «расхождение лечится `/reindex`» удалено как
+   ложное.
+
+**L3 не индексируется** сознательно: `EmbeddingIndexService.INDEXED_LEVELS = List.of("L1","L2")`,
+`findWithoutEmbedding()` фильтрует `level IN ('L1','L2')`, `verifyConsistency()` сравнивает
+`countByLevels(L1,L2)` с `countByScope('summary')`. Индексация L3 навсегда рассогласовала бы
+счётчики и дала бы вечный WARN в `EmbeddingBackfillRunner`. L3-индексация — Phase 8 (`08-04`).
+
+**Остаточное ограничение.** Устаревание вектора нельзя обнаружить постфактум: `vec_embeddings`
+не хранит хеш текста, а `updated_at` — auxiliary-колонка `+`, недопустимая в KNN-`WHERE`.
+Расхождения, возникшие до этой правки, остаются; лечатся только пересчётом при записи.
+Миграция под хеш — будущая фаза.
+
+**Альтернативы:**
+- (а) индексировать L3 при правке — ломает `verifyConsistency()` навсегда;
+- (б) оставить `updateContent` и обновлять хеш вторым `UPDATE` — две записи в одной строке,
+  лишний риск рассинхронизации;
+- (в) добавить в `vec_embeddings` колонку `content_hash` и сравнивать при поиске — требует
+  миграции и меняет формат `vec0`, вне рамок аудита.
+
+**Проверка:** `./gradlew build` — SUCCESS, **555 тестов, 0 провалов**.
+`SummaryServiceTest` — `applyEdit_l1_recomputesHashAndEmbeddingWithoutRevisionChange`,
+`applyEdit_l1_embedsBeforeTakingWriteLock` (InOrder: `embed` → `withWriteLock` → `UPDATE`),
+`applyEdit_l1_embedFailure_writesNothing`, `applyEdit_l3_incrementsRevisionAndRecomputesHashWithoutEmbedding`.
+`EditServiceIT.save_l1Summary_keepsRevisionButRecomputesHashAndVector` — `content_hash` изменился,
+`revision` прежний, ровно один вектор у того же `entity_id`.
+`grep -rn "updateContent(" src/main/java/kavalex/remembrancer/storage/` — только
+`updateContentAndRevision`.

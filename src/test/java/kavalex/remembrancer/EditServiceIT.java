@@ -135,7 +135,7 @@ class EditServiceIT {
     }
 
     @Test
-    void save_l1Summary_keepsRevision() {
+    void save_l1Summary_keepsRevisionButRecomputesHashAndVector() {
         String summaryId = insertSummary("L1", "Старое саммари");
         Map<String, Object> before = row(summaryId);
 
@@ -144,6 +144,10 @@ class EditServiceIT {
         Map<String, Object> after = row(summaryId);
         assertEquals("Новое саммари", after.get("content"));
         assertEquals(before.get("revision"), after.get("revision"), "L1-правка не меняет ревизию");
+        assertNotEquals(before.get("content_hash"), after.get("content_hash"),
+                "content_hash обязан совпадать с текстом (идемпотентность архивной обработки)");
+        assertNotNull(after.get("content_hash"));
+        assertEquals(1, countVectors(summaryId), "вектор L1/L2 пересчитан (критерий фазы 05)");
     }
 
     @Test

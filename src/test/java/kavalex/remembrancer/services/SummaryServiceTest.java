@@ -221,20 +221,62 @@ class SummaryServiceTest {
     }
 
     @Test
-    void applyEdit_l1_updatesContentWithoutRevisionChange() {
+    void applyEdit_l1_recomputesHashAndEmbeddingWithoutRevisionChange() {
         runSupplierUnderLock();
         kavalex.remembrancer.storage.SummaryRow existing = row("l1-1", null);
         when(summaryRepository.findById("l1-1")).thenReturn(Optional.of(existing));
-        when(summaryRepository.updateContent("l1-1", "новый текст")).thenReturn(1);
+        when(embeddingService.embed("новый текст")).thenReturn(new float[768]);
+        when(summaryRepository.updateContentAndRevision(any(), any(), any(Integer.class).intValue(), any()))
+                .thenReturn(1);
 
         service.applyEdit("l1-1", "новый текст");
 
-        verify(summaryRepository).updateContent("l1-1", "новый текст");
-        verify(summaryRepository, never()).updateContentAndRevision(any(), any(), any(Integer.class).intValue(), any());
+        org.mockito.ArgumentCaptor<Integer> revision =
+                org.mockito.ArgumentCaptor.forClass(Integer.class);
+        org.mockito.ArgumentCaptor<String> hash =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(summaryRepository).updateContentAndRevision(
+                org.mockito.ArgumentMatchers.eq("l1-1"),
+                org.mockito.ArgumentMatchers.eq("новый текст"), revision.capture(), hash.capture());
+        assertThat(revision.getValue()).isEqualTo(existing.revision());
+        assertThat(hash.getValue()).isEqualTo(SummaryService.sha256Hex("новый текст"));
+        verify(embeddingService).storeSummaryEmbedding(
+                org.mockito.ArgumentMatchers.eq("l1-1"), any(float[].class));
     }
 
     @Test
-    void applyEdit_l3_incrementsRevisionAndRecomputesHash() {
+    void applyEdit_l1_embedsBeforeTakingWriteLock() {
+        runSupplierUnderLock();
+        kavalex.remembrancer.storage.SummaryRow existing = row("l1-1", null);
+        when(summaryRepository.findById("l1-1")).thenReturn(Optional.of(existing));
+        when(embeddingService.embed("новый текст")).thenReturn(new float[768]);
+        when(summaryRepository.updateContentAndRevision(any(), any(), any(Integer.class).intValue(), any()))
+                .thenReturn(1);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(
+                embeddingService, concurrencyGuard, summaryRepository);
+
+        service.applyEdit("l1-1", "новый текст");
+
+        order.verify(embeddingService).embed("новый текст");
+        order.verify(concurrencyGuard).withWriteLock(any(Supplier.class));
+        order.verify(summaryRepository).updateContentAndRevision(any(), any(), any(Integer.class).intValue(), any());
+    }
+
+    @Test
+    void applyEdit_l1_embedFailure_writesNothing() {
+        kavalex.remembrancer.storage.SummaryRow existing = row("l1-1", null);
+        when(summaryRepository.findById("l1-1")).thenReturn(Optional.of(existing));
+        when(embeddingService.embed("новый текст")).thenThrow(new IllegalStateException("Ollama недоступна"));
+
+        assertThatThrownBy(() -> service.applyEdit("l1-1", "новый текст"))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(summaryRepository, never()).updateContentAndRevision(any(), any(), any(Integer.class).intValue(), any());
+        verify(concurrencyGuard, never()).withWriteLock(any(Supplier.class));
+    }
+
+    @Test
+    void applyEdit_l3_incrementsRevisionAndRecomputesHashWithoutEmbedding() {
         runSupplierUnderLock();
         kavalex.remembrancer.storage.SummaryRow existing = new kavalex.remembrancer.storage.SummaryRow(
                 "l3-1", null, "payments", "L3", "saved", 5, "old-hash",
@@ -253,6 +295,8 @@ class SummaryServiceTest {
                 org.mockito.ArgumentMatchers.eq("новая сводка"), revision.capture(), hash.capture());
         assertThat(revision.getValue()).isEqualTo(6);
         assertThat(hash.getValue()).isEqualTo(SummaryService.sha256Hex("новая сводка"));
+        verify(embeddingService, never()).embed(any());
+        verify(embeddingService, never()).storeSummaryEmbedding(any(), any(float[].class));
     }
 
     @Test

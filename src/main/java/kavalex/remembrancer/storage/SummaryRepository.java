@@ -36,17 +36,15 @@ public interface SummaryRepository {
     List<SummaryRow> findRecent(int limit);
 
     /**
-     * Обновляет только содержимое саммари (шаг 05-09, FR-EDIT-05).
+     * Обновляет содержимое, ревизию и хеш содержимого саммари (шаг 05-09, FR-EDIT-05;
+     * слияние с {@code updateContent} — итерация 05-audit-fixup, шаг 02).
+     *
+     * <p>{@code content_hash} обязателен для всех уровней: {@code ArchiveProcessingService}
+     * использует {@code findBySessionAndHash} для идемпотентности повторной обработки
+     * сессии, и хеш, не совпадающий с текстом, приводит к дубликату L1-саммари.
      *
      * <p>Триггер {@code summaries_au} сам синхронизирует {@code summaries_fts} (I-18),
      * поэтому FTS5 отдельно не обновляется.
-     *
-     * @return число изменённых строк ({@code 0} — записи нет)
-     */
-    int updateContent(String summaryId, String content);
-
-    /**
-     * Обновляет содержимое, ревизию и хеш содержимого (L3-правка, шаг 05-09).
      *
      * @return число изменённых строк ({@code 0} — записи нет)
      */
