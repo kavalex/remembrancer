@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -249,6 +250,38 @@ public class RetrievalService implements DialogToolProvider {
             log.debug("readKnowledge: возврат знания {}", knowledgeId);
         }
         return detail;
+    }
+
+    /**
+     * Переносит артефакт в базу знаний (шаг 05-07, FR-A-09, WF-14).
+     *
+     * <p>Мутирующая операция, поэтому ошибки возвращаются <b>строкой</b>, а не исключением
+     * и не {@code null}: исключение ломает цикл tool-calling и показывает пользователю
+     * технический текст, а {@code null} LLM прочитает как успех.
+     */
+    @Tool(description = "Превращает артефакт в запись базы знаний. Возвращает id знания "
+            + "или текст ошибки.")
+    public String promoteToKnowledge(
+            @ToolParam(description = "Идентификатор артефакта (artifact_id)") String artifactId,
+            @ToolParam(description = "Категория: self, tool, repo или general") String category,
+            @ToolParam(description = "Отображаемое имя; по умолчанию — заголовок артефакта",
+                    required = false) String displayName) {
+        KnowledgeCategory knowledgeCategory;
+        try {
+            knowledgeCategory = KnowledgeCategory.fromDb(category);
+        } catch (IllegalArgumentException e) {
+            log.debug("promoteToKnowledge: неизвестная категория {}", category);
+            return "unknown category: " + category + "; allowed: self, tool, repo, general";
+        }
+        try {
+            String knowledgeId = knowledgeService.promoteFromArtifact(
+                    artifactId, knowledgeCategory, displayName);
+            log.debug("promoteToKnowledge: артефакт {} → знание {}", artifactId, knowledgeId);
+            return knowledgeId;
+        } catch (EmptyResultDataAccessException e) {
+            log.debug("promoteToKnowledge: артефакт {} не найден", artifactId);
+            return "artifact not found: " + artifactId;
+        }
     }
 
     /**

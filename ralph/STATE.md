@@ -1,10 +1,10 @@
 # Текущий шаг
 
 **Фаза:** 05
-**Шаг:** 05-07
+**Шаг:** 05-08
 **STATUS:** in_progress
 **Начат:** 2026-11-04T10:00:00+03:00
-**Обновлён:** 2026-11-04T22:00:00+03:00
+**Обновлён:** 2026-11-05T00:00:00+03:00
 
 ## Прогресс (фаза 05)
 
@@ -14,7 +14,7 @@
 - [x] 05-04 — `KnowledgeInitializer`: `self` из шаблонов, `commit_hash`
 - [x] 05-05 — `@Tool listKnowledge/readKnowledge/getProfile`
 - [x] 05-06 — Команда `/knowledge` (add/self/tools/stale/open/verify/postpone/refresh)
-- [ ] 05-07 — Promotion артефакта в знание
+- [x] 05-07 — Promotion артефакта в знание
 - [ ] 05-08 — Векторизация знаний, `/reindex` с третьей стадией
 - [ ] 05-09 — UI-редактор Markdown (`EditService`, FR-M-04)
 
@@ -71,3 +71,4 @@
 - 2026-11-04 — завершён шаг 05-04 (инициализация знаний из шаблонов, `GitCommitReader`), начат шаг 05-05
 - 2026-11-04 — завершён шаг 05-05 (`ProfileRepository`, `ProfileService`, `@Tool` знаний и профиля), начат шаг 05-06
 - 2026-11-04 — завершён шаг 05-06 (команда `/knowledge`, `KnowledgeCommandHandler`, паритет бандлов), начат шаг 05-07
+- 2026-11-05 — завершён шаг 05-07 (promotion артефакта в знание, `@Tool promoteToKnowledge`), начат шаг 05-08

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.dao.EmptyResultDataAccessException;
 
 import java.lang.reflect.Method;
 import java.time.Instant;
@@ -33,8 +34,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -387,12 +391,46 @@ class RetrievalServiceTest {
     }
 
     @Test
+    void promoteToKnowledge_successReturnsKnowledgeId() {
+        when(knowledgeService.promoteFromArtifact("ar-1", KnowledgeCategory.SELF, "Моя роль"))
+                .thenReturn("kn-1");
+
+        assertEquals("kn-1", retrievalService.promoteToKnowledge("ar-1", "self", "Моя роль"));
+    }
+
+    @Test
+    void promoteToKnowledge_nullDisplayNamePassedThrough() {
+        when(knowledgeService.promoteFromArtifact("ar-1", KnowledgeCategory.GENERAL, null))
+                .thenReturn("kn-2");
+
+        assertEquals("kn-2", retrievalService.promoteToKnowledge("ar-1", "general", null));
+    }
+
+    @Test
+    void promoteToKnowledge_missingArtifactReturnsErrorString() {
+        when(knowledgeService.promoteFromArtifact("ar-missing", KnowledgeCategory.GENERAL, null))
+                .thenThrow(new EmptyResultDataAccessException(1));
+
+        String result = retrievalService.promoteToKnowledge("ar-missing", "general", null);
+
+        assertEquals("artifact not found: ar-missing", result);
+    }
+
+    @Test
+    void promoteToKnowledge_unknownCategoryReturnsErrorString() {
+        String result = retrievalService.promoteToKnowledge("ar-1", "nope", null);
+
+        assertTrue(result.startsWith("unknown category: nope"));
+        verify(knowledgeService, never()).promoteFromArtifact(anyString(), any(), any());
+    }
+
+    @Test
     void noToolMethodReturnsOptional() {
         List<Method> tools = Arrays.stream(RetrievalService.class.getDeclaredMethods())
                 .filter(method -> method.isAnnotationPresent(Tool.class))
                 .toList();
 
-        assertEquals(10, tools.size(), "ожидалось 10 @Tool-методов");
+        assertEquals(11, tools.size(), "ожидалось 11 @Tool-методов");
         for (Method tool : tools) {
             assertTrue(!Optional.class.equals(tool.getReturnType()),
                     "@Tool-метод не должен возвращать Optional: " + tool.getName());

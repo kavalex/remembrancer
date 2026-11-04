@@ -1,6 +1,7 @@
 package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
 import kavalex.remembrancer.storage.KnowledgeRepository;
 import kavalex.remembrancer.storage.KnowledgeRow;
 import kavalex.remembrancer.storage.TopicRepository;
@@ -25,12 +26,14 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -48,6 +51,8 @@ class KnowledgeServiceTest {
     private KnowledgeRepository knowledgeRepository;
     @Mock
     private TopicRepository topicRepository;
+    @Mock
+    private ArtifactService artifactService;
     @Mock
     private RemembrancerProperties properties;
     @Mock
@@ -69,8 +74,8 @@ class KnowledgeServiceTest {
             Supplier<Object> supplier = invocation.getArgument(0);
             return supplier.get();
         }).when(concurrencyGuard).withWriteLock(any(Supplier.class));
-        service = new KnowledgeService(
-                knowledgeRepository, topicRepository, properties, concurrencyGuard, transactionTemplate);
+        service = new KnowledgeService(knowledgeRepository, topicRepository, artifactService,
+                properties, concurrencyGuard, transactionTemplate);
     }
 
     // --- create ---
@@ -348,5 +353,102 @@ class KnowledgeServiceTest {
     private static KnowledgeRow row(String knowledgeId, String displayName) {
         return new KnowledgeRow(knowledgeId, "general", "global", displayName, "slug", "x", "1",
                 null, Instant.now(), null, null, null, false, "user");
+    }
+
+    // --- promotion (шаг 05-07) ---
+
+    private static ArtifactDetail artifact(String artifactId, String topicId, String content) {
+        return new ArtifactDetail(artifactId, topicId, "note", "Заголовок артефакта", content,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:00:00Z"));
+    }
+
+    @Test
+    void promoteFromArtifact_missingArtifactThrows() {
+        when(artifactService.findDetail("ar-missing")).thenReturn(Optional.empty());
+
+        assertThrows(EmptyResultDataAccessException.class,
+                () -> service.promoteFromArtifact("ar-missing", KnowledgeCategory.GENERAL, "X"));
+        verify(knowledgeRepository, never()).insert(any());
+    }
+
+    @Test
+    void promoteFromArtifact_inheritsTopicAndMarksNeedsReview() {
+        when(artifactService.findDetail("ar-1"))
+                .thenReturn(Optional.of(artifact("ar-1", "payments", "текст без ссылок")));
+        when(topicRepository.findById("payments")).thenReturn(Optional.of(
+                new kavalex.remembrancer.storage.TopicRow("payments", "Оплата",
+                        null, Instant.parse("2026-01-01T00:00:00Z"), "active")));
+        when(knowledgeRepository.findBySlug(eq("payments"), anyString())).thenReturn(Optional.empty());
+
+        String knowledgeId = service.promoteFromArtifact("ar-1", KnowledgeCategory.REPO, "Моё знание");
+
+        ArgumentCaptor<KnowledgeRow> captor = ArgumentCaptor.forClass(KnowledgeRow.class);
+        verify(knowledgeRepository).insert(captor.capture());
+        KnowledgeRow row = captor.getValue();
+        assertTrue(knowledgeId.startsWith("kn-"));
+        assertEquals("payments", row.scope());
+        assertEquals("Моё знание", row.displayName());
+        assertEquals("artifact:ar-1", row.source());
+        assertTrue(row.needsReview());
+        assertNotNull(row.reviewAfter());
+        assertNull(row.sources());
+        assertEquals("текст без ссылок", row.content());
+    }
+
+    @Test
+    void promoteFromArtifact_nullDisplayNameUsesArtifactTitle() {
+        when(artifactService.findDetail("ar-1"))
+                .thenReturn(Optional.of(artifact("ar-1", null, "текст")));
+        when(knowledgeRepository.findBySlug(eq("global"), anyString())).thenReturn(Optional.empty());
+
+        service.promoteFromArtifact("ar-1", KnowledgeCategory.GENERAL, null);
+
+        ArgumentCaptor<KnowledgeRow> captor = ArgumentCaptor.forClass(KnowledgeRow.class);
+        verify(knowledgeRepository).insert(captor.capture());
+        assertEquals("Заголовок артефакта", captor.getValue().displayName());
+        assertEquals("global", captor.getValue().scope());
+    }
+
+    @Test
+    void promoteFromArtifact_extractsDedupedUrls() {
+        when(artifactService.findDetail("ar-1")).thenReturn(Optional.of(artifact("ar-1", null,
+                "см. https://a.example/1 и https://b.example/2, повтор https://a.example/1.")));
+        when(knowledgeRepository.findBySlug(eq("global"), anyString())).thenReturn(Optional.empty());
+
+        service.promoteFromArtifact("ar-1", KnowledgeCategory.GENERAL, "X");
+
+        ArgumentCaptor<KnowledgeRow> captor = ArgumentCaptor.forClass(KnowledgeRow.class);
+        verify(knowledgeRepository).insert(captor.capture());
+        assertEquals("[\"https://a.example/1\",\"https://b.example/2\"]", captor.getValue().sources());
+    }
+
+    @Test
+    void promoteFromArtifact_doesNotTouchArtifact() {
+        when(artifactService.findDetail("ar-1")).thenReturn(Optional.of(artifact("ar-1", null, "текст")));
+        when(knowledgeRepository.findBySlug(eq("global"), anyString())).thenReturn(Optional.empty());
+
+        service.promoteFromArtifact("ar-1", KnowledgeCategory.GENERAL, "X");
+
+        verify(artifactService, never()).delete(anyString());
+        verify(artifactService, never()).reassign(anyString(), any());
+    }
+
+    @Test
+    void extractSources_returnsNullWithoutUrls() {
+        assertNull(KnowledgeService.extractSources("нет ссылок"));
+        assertNull(KnowledgeService.extractSources(""));
+        assertNull(KnowledgeService.extractSources(null));
+    }
+
+    @Test
+    void extractSources_capsAtTwenty() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 30; i++) {
+            sb.append("https://example.com/").append(i).append(' ');
+        }
+
+        String sources = KnowledgeService.extractSources(sb.toString());
+
+        assertEquals(20, sources.split(",").length);
     }
 }

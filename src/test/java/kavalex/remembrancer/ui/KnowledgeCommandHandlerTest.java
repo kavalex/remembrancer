@@ -314,10 +314,61 @@ class KnowledgeCommandHandlerTest {
     }
 
     @Test
-    void from_showsNotReadyUntilPromotionStep() {
-        handler.handle(parts("/knowledge from ar-1 self X"));
+    void from_missingArguments_showsUsage() {
+        handler.handle(parts("/knowledge from ar-1"));
 
-        verify(chatView).showInfo("knowledge.from.notReady");
+        verify(chatView).showError("knowledge.usage.from");
+    }
+
+    @Test
+    void from_unknownCategory_showsUsage() {
+        handler.handle(parts("/knowledge from ar-1 nope X"));
+
+        verify(chatView).showError("knowledge.usage.from");
+    }
+
+    @Test
+    void from_success_showsPromotedId() throws InterruptedException {
+        when(knowledgeService.promoteFromArtifact(eq("ar-1"), eq(KnowledgeCategory.SELF), eq("Моя роль")))
+                .thenReturn("kn-42");
+        executeInlineAndAwaitJfx();
+
+        handler.handle(parts("/knowledge from ar-1 self Моя роль"));
+
+        verify(chatView).showInfo("knowledge.promoted:kn-42");
+    }
+
+    @Test
+    void from_withoutDisplayName_passesNull() throws InterruptedException {
+        when(knowledgeService.promoteFromArtifact("ar-1", KnowledgeCategory.REPO, null))
+                .thenReturn("kn-43");
+        executeInlineAndAwaitJfx();
+
+        handler.handle(parts("/knowledge from ar-1 repo"));
+
+        verify(chatView).showInfo("knowledge.promoted:kn-43");
+    }
+
+    @Test
+    void from_missingArtifact_showsNotFound() throws InterruptedException {
+        when(knowledgeService.promoteFromArtifact("ar-1", KnowledgeCategory.GENERAL, "X"))
+                .thenThrow(new EmptyResultDataAccessException(1));
+        executeInlineAndAwaitJfx();
+
+        handler.handle(parts("/knowledge from ar-1 general X"));
+
+        verify(chatView).showError("knowledge.notFound:ar-1");
+    }
+
+    @Test
+    void from_serviceFailure_showsError() throws InterruptedException {
+        when(knowledgeService.promoteFromArtifact("ar-1", KnowledgeCategory.GENERAL, "X"))
+                .thenThrow(new IllegalArgumentException("плохое имя"));
+        executeInlineAndAwaitJfx();
+
+        handler.handle(parts("/knowledge from ar-1 general X"));
+
+        verify(chatView).showError("knowledge.from.error:плохое имя");
     }
 
     @Test

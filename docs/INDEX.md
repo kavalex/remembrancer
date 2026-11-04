@@ -163,7 +163,7 @@
 | ✅ 05-04 | `step-04-knowledge-initializer.md` | `KnowledgeInitializer` — первичная инициализация (D-F5, I-33). Категория `self` из шаблонов, `commit_hash = git rev-parse HEAD` (или NULL вне git, D-COMMIT-HASH-NULLABLE). Выполняется в pre-flight при первом запуске | средняя | обязательный |
 | ✅ 05-05 | `step-05-knowledge-tools.md` | `@Tool`: `listKnowledge`, `readKnowledge`, **`getProfile`** (D-D1 — читает seed-строку `user_profile`, созданную Flyway Phase 0); автодополнение `/knowledge` | средняя | обязательный |
 | ✅ 05-06 | `step-06-knowledge-commands.md` | Команды: `/knowledge add|self|tools|stale|open|verify|postpone|refresh [id|self|all]` | высокая | обязательный |
-| ⬜ 05-07 | `step-07-knowledge-promotion.md` | **`/knowledge from`**, `@Tool promoteToKnowledge` | средняя | обязательный |
+| ✅ 05-07 | `step-07-knowledge-promotion.md` | **`/knowledge from`**, `@Tool promoteToKnowledge` | средняя | обязательный |
 | ⬜ 05-08 | `step-08-knowledge-vector.md` | Индексация знаний в `vec_embeddings` (`scope='knowledge'`, I-17); `rebuildIndex` | средняя | обязательный |
 | ⬜ 05-09 | `step-09-ui-editor.md` | `MarkdownEditorDialog` (RichTextFX + commonmark + WebView); `EditService`; `/edit`; экспорт/импорт markdown (опционально). **`EditService` покрывает душу, профиль, знания, артефакты, саммари — включая L3** (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY). **`/edit soul` для души** (D-SOUL-EDIT-COMMAND). **FR-M-04** (кнопка «В редактор» для саммари) — реализуется здесь. **L3-ветка реализуется здесь, но end-to-end тестируется в `08-04`** — до появления L3 (`08-02`) её нельзя проверить. **Душа и профиль доступны благодаря seed-строкам Flyway Phase 0** | высокая | обязательный |
 

@@ -1,6 +1,7 @@
 package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.storage.EntityIds;
 import kavalex.remembrancer.storage.KnowledgeRepository;
 import kavalex.remembrancer.storage.KnowledgeRow;
 import kavalex.remembrancer.storage.TopicIds;
@@ -13,8 +14,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Курируемая база знаний: создание, оглавление, чтение, ревью (шаг 05-03, FR-K-01..04).
@@ -38,8 +42,15 @@ public class KnowledgeService {
 
     private static final int MAX_SLUG_ATTEMPTS = 1000;
 
+    /** Сколько URL максимум попадает в {@code sources} при promotion (FR-A-09). */
+    private static final int MAX_SOURCES = 20;
+
+    /** URL в тексте артефакта: до первого пробела/перевода строки. */
+    private static final Pattern URL_PATTERN = Pattern.compile("https?://\\S+");
+
     private final KnowledgeRepository knowledgeRepository;
     private final TopicRepository topicRepository;
+    private final ArtifactService artifactService;
     private final RemembrancerProperties properties;
     private final ConcurrencyGuard concurrencyGuard;
     private final TransactionTemplate transactionTemplate;
@@ -87,6 +98,113 @@ public class KnowledgeService {
         log.info("Знание создано: id={}, category={}, scope={}, slug={}",
                 row.knowledgeId(), row.category(), row.scope(), row.slug());
         return row;
+    }
+
+    /**
+     * Переносит артефакт в базу знаний (шаг 05-07, FR-A-09, WF-14).
+     *
+     * <p>Знание наследует область артефакта ({@code topic_id}), имя — из аргумента или
+     * заголовка артефакта, {@code source = "artifact:<id>"}, {@code needs_review = true}:
+     * перенос текста в курируемую базу — повышение статуса источника, человек должен
+     * подтвердить его командой {@code /knowledge verify}.
+     *
+     * <p>URL, найденные в содержимом артефакта, попадают в {@code sources} (JSON-массив,
+     * дедуплицированный, не больше {@value #MAX_SOURCES}); при их отсутствии —
+     * {@code null}. Отдельной колонки ссылок у артефактов нет (схема Phase 0), поэтому
+     * извлечение идёт регуляркой по тексту — компромисс без миграции.
+     *
+     * <p>Сам артефакт не изменяется и не удаляется: WF-14 не требует обратной связи.
+     *
+     * <p>Индексация в {@code vec_embeddings} появится в шаге 05-08 — здесь вставка идёт
+     * без неё (единственное место в фазе, где I-17 временно не выполняется; критерий фазы
+     * проверяется после 05-08).
+     *
+     * @throws EmptyResultDataAccessException если артефакта нет
+     */
+    public String promoteFromArtifact(String artifactId, KnowledgeCategory category, String displayName) {
+        if (category == null) {
+            throw new IllegalArgumentException("Категория знания не может быть пустой");
+        }
+        ArtifactService.ArtifactDetail artifact = artifactService.findDetail(artifactId)
+                .orElseThrow(() -> new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1));
+        String name = (displayName == null || displayName.isBlank()) ? artifact.title() : displayName.trim();
+        String scope = (artifact.topicId() == null || artifact.topicId().isBlank())
+                ? KnowledgeRow.SCOPE_GLOBAL
+                : artifact.topicId();
+        String sources = extractSources(artifact.content());
+        String source = "artifact:" + artifactId;
+
+        String resolvedScope = resolveScope(scope);
+        String display = name;
+        if (display == null || display.isBlank()) {
+            throw new IllegalArgumentException("Имя знания не может быть пустым");
+        }
+        String slug = uniqueSlug(resolvedScope, display);
+        KnowledgeRow row = new KnowledgeRow(
+                EntityIds.knowledge(),
+                category.dbValue(),
+                resolvedScope,
+                display,
+                slug,
+                artifact.content(),
+                "1",
+                sources,
+                Instant.now(),
+                defaultReviewAfter(),
+                null,
+                null,
+                true,
+                source);
+
+        concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            knowledgeRepository.insert(row);
+            return null;
+        }));
+        log.info("Знание создано из артефакта: id={}, artifactId={}, category={}, scope={}",
+                row.knowledgeId(), artifactId, row.category(), row.scope());
+        return row.knowledgeId();
+    }
+
+    /**
+     * Извлекает URL из текста артефакта: дедупликация с сохранением порядка,
+     * не больше {@value #MAX_SOURCES}.
+     *
+     * @return JSON-массив или {@code null}, если URL нет
+     */
+    static String extractSources(String content) {
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        LinkedHashSet<String> urls = new LinkedHashSet<>();
+        Matcher matcher = URL_PATTERN.matcher(content);
+        while (matcher.find() && urls.size() < MAX_SOURCES) {
+            urls.add(trimTrailingPunctuation(matcher.group()));
+        }
+        if (urls.isEmpty()) {
+            return null;
+        }
+        StringBuilder json = new StringBuilder("[");
+        boolean first = true;
+        for (String url : urls) {
+            if (!first) {
+                json.append(',');
+            }
+            first = false;
+            json.append('"').append(escapeJson(url)).append('"');
+        }
+        return json.append(']').toString();
+    }
+
+    private static String trimTrailingPunctuation(String url) {
+        int end = url.length();
+        while (end > 0 && ".,;:)\"'>]}".indexOf(url.charAt(end - 1)) >= 0) {
+            end--;
+        }
+        return url.substring(0, end);
+    }
+
+    private static String escapeJson(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /**

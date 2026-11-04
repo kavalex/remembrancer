@@ -238,7 +238,29 @@ public class KnowledgeCommandHandler {
             chatView.showError(i18n.get("knowledge.usage.from"));
             return;
         }
-        chatView.showInfo(i18n.get("knowledge.from.notReady"));
+        String artifactId = parts[2];
+        KnowledgeCategory category;
+        try {
+            category = KnowledgeCategory.fromDb(parts[3]);
+        } catch (IllegalArgumentException e) {
+            chatView.showError(i18n.get("knowledge.usage.from"));
+            return;
+        }
+        String displayName = parts.length > 4 ? joinFrom(parts, 4) : null;
+        submit(() -> {
+            String knowledgeId;
+            try {
+                knowledgeId = knowledgeService.promoteFromArtifact(artifactId, category, displayName);
+            } catch (EmptyResultDataAccessException e) {
+                Platform.runLater(() -> chatView.showError(i18n.get("knowledge.notFound", artifactId)));
+                return;
+            } catch (IllegalArgumentException e) {
+                Platform.runLater(() -> chatView.showError(
+                        i18n.get("knowledge.from.error", String.valueOf(e.getMessage()))));
+                return;
+            }
+            Platform.runLater(() -> chatView.showInfo(i18n.get("knowledge.promoted", knowledgeId)));
+        });
     }
 
     private String renderList(String titleKey, List<KnowledgeRef> refs, String marker) {
