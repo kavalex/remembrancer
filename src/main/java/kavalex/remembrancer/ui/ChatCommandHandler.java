@@ -2,6 +2,7 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.ReindexService;
 import kavalex.remembrancer.services.SearchService;
 import kavalex.remembrancer.services.SearchService.SearchHit;
@@ -25,6 +26,9 @@ import java.util.List;
  * {@code stale}, {@code open}, {@code verify}, {@code postpone}, {@code refresh}, {@code from})
  * делегируется {@link KnowledgeCommandHandler} (шаг 05-06, FR-K-09..FR-K-16).
  *
+ * <p>Команда {@code /edit <entity> <id>} открывает Markdown-редактор (шаг 05-09,
+ * FR-EDIT-01); для души и профиля идентификатор не нужен — это одиночные строки.
+ *
  * <p>Команды <b>не</b> персистятся (I-22): ни реплика пользователя, ни ответ ассистента
  * для строки-команды не записываются. Неизвестная команда — ошибка ввода пользователя,
  * отображается через {@link ChatView#showError(String)} (не ERROR в лог).
@@ -46,6 +50,7 @@ public class ChatCommandHandler {
     private static final String SEARCH_COMMAND = "/search";
     private static final String REINDEX_COMMAND = "/reindex";
     private static final String KNOWLEDGE_COMMAND = "/knowledge";
+    private static final String EDIT_COMMAND = "/edit";
 
     /** Сколько результатов выводит команда {@code /search}. */
     private static final int SEARCH_LIMIT = 10;
@@ -60,6 +65,7 @@ public class ChatCommandHandler {
     private final ChatView chatView;
     private final I18n i18n;
     private final KnowledgeCommandHandler knowledgeCommandHandler;
+    private final EditCoordinator editCoordinator;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -103,6 +109,10 @@ public class ChatCommandHandler {
         if (KNOWLEDGE_COMMAND.equals(cmd)) {
             return knowledgeCommandHandler.handle(parts);
         }
+        if (EDIT_COMMAND.equals(cmd)) {
+            handleEditCommand(parts);
+            return true;
+        }
         if (NEW_COMMAND.equals(cmd)) {
             chatView.setTopicHeader(null);
             chatView.hideTopicChoice();
@@ -111,6 +121,36 @@ public class ChatCommandHandler {
         }
         chatView.showError(i18n.get("command.unknown", cmd));
         return true;
+    }
+
+    /**
+     * {@code /edit <entity> [id]} — открыть сущность в Markdown-редакторе (шаг 05-09).
+     *
+     * <p>Душа и профиль — одиночные строки ({@code id = 1}, I-3), идентификатор для них
+     * не требуется. Неизвестная сущность или отсутствующий обязательный идентификатор
+     * считаются ошибкой ввода и показываются подсказкой {@code edit.usage}.
+     */
+    private void handleEditCommand(String[] parts) {
+        if (parts.length < 2) {
+            chatView.showError(i18n.get("edit.usage"));
+            return;
+        }
+        EditEntity entity;
+        try {
+            entity = EditEntity.parse(parts[1]);
+        } catch (IllegalArgumentException e) {
+            chatView.showError(i18n.get("edit.usage"));
+            return;
+        }
+        boolean needsId = entity == EditEntity.KNOWLEDGE
+                || entity == EditEntity.ARTIFACT
+                || entity == EditEntity.SUMMARY;
+        if (needsId && parts.length < 3) {
+            chatView.showError(i18n.get("edit.usage"));
+            return;
+        }
+        String entityId = parts.length >= 3 ? parts[2] : null;
+        editCoordinator.open(entity, entityId);
     }
 
     private void handleTopicCommand(String[] parts) {

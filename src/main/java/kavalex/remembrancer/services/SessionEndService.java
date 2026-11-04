@@ -48,8 +48,14 @@ public class SessionEndService {
     /** Период проверки таймаута неактивности (WF-2 §4.1). */
     private static final long TIMEOUT_CHECK_PERIOD_SECONDS = 60;
 
-    private static final String STEP_ARCHIVE = "archive";
-    private static final String STEP_SUMMARIZE = "summarize";
+    /** Шаг «архивация сырого диалога» (I-23: правка заблокирована). */
+    public static final String STEP_ARCHIVE = "archive";
+
+    /** Шаг «суммаризация» (I-23: правка заблокирована). */
+    public static final String STEP_SUMMARIZE = "summarize";
+
+    /** Шаг «сохранение результата» (I-23: правка заблокирована). */
+    public static final String STEP_PERSIST = "persist";
 
     private final SessionRepository sessionRepository;
     private final SessionService sessionService;

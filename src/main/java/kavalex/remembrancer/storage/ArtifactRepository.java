@@ -1,5 +1,6 @@
 package kavalex.remembrancer.storage;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -43,6 +44,13 @@ public interface ArtifactRepository {
      * @return число удалённых строк ({@code 0} — записи не было)
      */
     int deleteById(String artifactId);
+
+    /**
+     * Обновляет содержимое артефакта (шаг 05-09, FR-EDIT-05).
+     *
+     * @return число изменённых строк ({@code 0} — записи нет)
+     */
+    int updateContent(String artifactId, String content, Instant updated);
 
     /**
      * Меняет привязку артефакта к теме.

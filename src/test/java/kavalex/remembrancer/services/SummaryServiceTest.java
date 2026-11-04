@@ -216,4 +216,53 @@ class SummaryServiceTest {
         assertThat(inserted.contentHash()).isNotEqualTo("h");
         verify(embeddingService).indexSummary(newId, inserted.content());
     }
+
+    @Test
+    void applyEdit_l1_updatesContentWithoutRevisionChange() {
+        runSupplierUnderLock();
+        kavalex.remembrancer.storage.SummaryRow existing = row("l1-1", null);
+        when(summaryRepository.findById("l1-1")).thenReturn(Optional.of(existing));
+        when(summaryRepository.updateContent("l1-1", "новый текст")).thenReturn(1);
+
+        service.applyEdit("l1-1", "новый текст");
+
+        verify(summaryRepository).updateContent("l1-1", "новый текст");
+        verify(summaryRepository, never()).updateContentAndRevision(any(), any(), any(Integer.class).intValue(), any());
+    }
+
+    @Test
+    void applyEdit_l3_incrementsRevisionAndRecomputesHash() {
+        runSupplierUnderLock();
+        kavalex.remembrancer.storage.SummaryRow existing = new kavalex.remembrancer.storage.SummaryRow(
+                "l3-1", null, "payments", "L3", "saved", 5, "old-hash",
+                Instant.parse("2026-10-30T10:00:00Z"), "m", "c",
+                null, null, null, null, null, null);
+        when(summaryRepository.findById("l3-1")).thenReturn(Optional.of(existing));
+        when(summaryRepository.updateContentAndRevision(any(), any(), any(Integer.class).intValue(), any()))
+                .thenReturn(1);
+
+        service.applyEdit("l3-1", "новая сводка");
+
+        org.mockito.ArgumentCaptor<Integer> revision = org.mockito.ArgumentCaptor.forClass(Integer.class);
+        org.mockito.ArgumentCaptor<String> hash = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(summaryRepository).updateContentAndRevision(
+                org.mockito.ArgumentMatchers.eq("l3-1"),
+                org.mockito.ArgumentMatchers.eq("новая сводка"), revision.capture(), hash.capture());
+        assertThat(revision.getValue()).isEqualTo(6);
+        assertThat(hash.getValue()).isEqualTo(SummaryService.sha256Hex("новая сводка"));
+    }
+
+    @Test
+    void applyEdit_missingRowThrows() {
+        when(summaryRepository.findById("missing")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.applyEdit("missing", "текст"))
+                .isInstanceOf(EmptyResultDataAccessException.class);
+    }
+
+    @Test
+    void applyEdit_blankContentRejected() {
+        assertThatThrownBy(() -> service.applyEdit("l1-1", "  "))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

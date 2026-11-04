@@ -121,6 +121,35 @@ public class ArtifactService {
     }
 
     /**
+     * Заменяет содержимое артефакта и пересчитывает эмбеддинг (шаг 05-09, FR-EDIT-05, I-17).
+     *
+     * <p>Вектор считается <strong>до</strong> взятия writer-лока: {@code embed(...)} — HTTP-вызов
+     * к Ollama, а writer-pool ограничен одним соединением (D-CONCURRENCY). В транзакции остаётся
+     * только запись строки и сохранение вектора, поэтому I-17 («сущность и вектор атомарны»)
+     * сохраняется по смыслу.
+     *
+     * @throws EmptyResultDataAccessException если артефакта нет
+     */
+    public void updateContent(String artifactId, String content) {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("Содержимое артефакта не может быть пустым");
+        }
+        ArtifactRow row = artifactRepository.findById(artifactId)
+                .orElseThrow(() -> new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1));
+        float[] vector = embeddingService.embed(row.title() + "\n\n" + content);
+
+        int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            int rows = artifactRepository.updateContent(artifactId, content, Instant.now());
+            embeddingService.storeArtifactEmbedding(artifactId, vector);
+            return rows;
+        }));
+        if (updated == 0) {
+            throw new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1);
+        }
+        log.info("Артефакт изменён: artifactId={}, длина={}", artifactId, content.length());
+    }
+
+    /**
      * Меняет привязку артефакта к теме.
      *
      * @param topicId новая тема; {@code null}/пустая строка — «без темы»
@@ -148,7 +177,8 @@ public class ArtifactService {
         return row.title() + "\n\n" + row.content();
     }
 
-    private String validateTopic(String topicId) {        if (topicId == null || topicId.isBlank()) {
+    private String validateTopic(String topicId) {
+        if (topicId == null || topicId.isBlank()) {
             return null;
         }
         String trimmed = topicId.trim();

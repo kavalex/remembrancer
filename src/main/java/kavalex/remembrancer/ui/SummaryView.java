@@ -14,6 +14,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.SummaryDetail;
 import kavalex.remembrancer.services.SummaryRef;
 import kavalex.remembrancer.services.SummaryRegenerationService;
@@ -40,6 +41,9 @@ import java.util.Optional;
  * в read-only {@code TextArea}. Под списком — кнопки «Удалить» и «Перепривязать»,
  * доступные только при выбранном элементе.
  *
+ * <p>Кнопка «В редактор» (шаг 05-09, FR-M-04) открывает {@link EditCoordinator}; сам
+ * диалог и сохранение живут вне панели, чтобы не дублировать путь записи.
+ *
  * <p>Все обращения к сервисам выполняются на {@code chatExecutor}, обновление UI —
  * через {@link Platform#runLater} (ENGINEERING §3.5). UI получает только DTO из
  * {@code services}-слоя (граница {@code ui ∤ storage}, ENGINEERING §1).
@@ -59,6 +63,7 @@ public class SummaryView {
     private final SummaryService summaryService;
     private final SummaryRegenerationService regenerationService;
     private final TopicUiService topicUiService;
+    private final EditCoordinator editCoordinator;
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
 
@@ -69,6 +74,7 @@ public class SummaryView {
     private Button deleteButton;
     private Button reassignButton;
     private Button regenerateButton;
+    private Button editButton;
     private String topicFilter;
     private boolean built;
 
@@ -147,11 +153,14 @@ public class SummaryView {
         regenerateButton = new Button(i18n.get("summary.regenerate"));
         regenerateButton.setOnAction(e -> onRegenerate());
 
+        editButton = new Button(i18n.get("summary.edit"));
+        editButton.setOnAction(e -> onEdit());
+
         HBox topBar = new HBox(title, refreshButton);
         topBar.setSpacing(8);
         HBox.setHgrow(title, Priority.ALWAYS);
 
-        HBox actions = new HBox(regenerateButton, deleteButton, reassignButton);
+        HBox actions = new HBox(regenerateButton, editButton, deleteButton, reassignButton);
         actions.setSpacing(8);
 
         detailArea = new TextArea();
@@ -180,6 +189,21 @@ public class SummaryView {
         deleteButton.setDisable(none);
         reassignButton.setDisable(none);
         regenerateButton.setDisable(none);
+        editButton.setDisable(none);
+    }
+
+    /**
+     * Открывает выбранное саммари в Markdown-редакторе (шаг 05-09, FR-M-04).
+     *
+     * <p>Редактор открывается на FX-потоке; загрузка и сохранение идут в
+     * {@link EditCoordinator} на {@code chatExecutor}.
+     */
+    private void onEdit() {
+        SummaryRef selected = list.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        editCoordinator.open(EditEntity.SUMMARY, selected.summaryId());
     }
 
     private void showDetail(SummaryRef ref) {

@@ -36,6 +36,23 @@ public interface SummaryRepository {
     List<SummaryRow> findRecent(int limit);
 
     /**
+     * Обновляет только содержимое саммари (шаг 05-09, FR-EDIT-05).
+     *
+     * <p>Триггер {@code summaries_au} сам синхронизирует {@code summaries_fts} (I-18),
+     * поэтому FTS5 отдельно не обновляется.
+     *
+     * @return число изменённых строк ({@code 0} — записи нет)
+     */
+    int updateContent(String summaryId, String content);
+
+    /**
+     * Обновляет содержимое, ревизию и хеш содержимого (L3-правка, шаг 05-09).
+     *
+     * @return число изменённых строк ({@code 0} — записи нет)
+     */
+    int updateContentAndRevision(String summaryId, String content, int revision, String contentHash);
+
+    /**
      * Удаляет саммари по идентификатору (шаг 04-01, FR-M-05).
      *
      * <p>FTS5 чистится триггером {@code summaries_ad} (I-18). Эмбеддинг удаляется

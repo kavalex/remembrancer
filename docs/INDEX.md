@@ -17,7 +17,7 @@
 | 2. Суммаризация | 6 | ✅ завершена (6/6) |
 | 3. Темы, guardrails и confidence (rules + LLM judge) | 8 | ✅ завершена (переработана, D-GLINER-RETIRED) |
 | 4. Управление саммари + vector | 7 | ✅ завершена (7/7, с шагом 04-00) |
-| 5. Артефакты, знания, promotion, UI-редактор | 9 | ⬜ не начата |
+| 5. Артефакты, знания, promotion, UI-редактор | 9 | ✅ завершена (9/9) |
 | 6. Pre-flight, очередь, конкурентность | 6 | ⬜ не начата |
 | 7. Рефлексия, профиль, душа | 10 | ⬜ не начата |
 | 8. L3-обзоры | 4 | ⬜ не начата |
@@ -165,7 +165,7 @@
 | ✅ 05-06 | `step-06-knowledge-commands.md` | Команды: `/knowledge add|self|tools|stale|open|verify|postpone|refresh [id|self|all]` | высокая | обязательный |
 | ✅ 05-07 | `step-07-knowledge-promotion.md` | **`/knowledge from`**, `@Tool promoteToKnowledge` | средняя | обязательный |
 | ✅ 05-08 | `step-08-knowledge-vector.md` | Индексация знаний в `vec_embeddings` (`scope='knowledge'`, I-17); `rebuildIndex` | средняя | обязательный |
-| ⬜ 05-09 | `step-09-ui-editor.md` | `MarkdownEditorDialog` (RichTextFX + commonmark + WebView); `EditService`; `/edit`; экспорт/импорт markdown (опционально). **`EditService` покрывает душу, профиль, знания, артефакты, саммари — включая L3** (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY). **`/edit soul` для души** (D-SOUL-EDIT-COMMAND). **FR-M-04** (кнопка «В редактор» для саммари) — реализуется здесь. **L3-ветка реализуется здесь, но end-to-end тестируется в `08-04`** — до появления L3 (`08-02`) её нельзя проверить. **Душа и профиль доступны благодаря seed-строкам Flyway Phase 0** | высокая | обязательный |
+| ✅ 05-09 | `step-09-ui-editor.md` | `MarkdownEditorDialog` (RichTextFX + commonmark + WebView); `EditService`; `/edit`; экспорт/импорт markdown (опционально). **`EditService` покрывает душу, профиль, знания, артефакты, саммари — включая L3** (D-UI-EDITOR, D-EDIT-SERVICE-SUMMARY). **`/edit soul` для души** (D-SOUL-EDIT-COMMAND). **FR-M-04** (кнопка «В редактор» для саммари) — реализуется здесь. **L3-ветка реализуется здесь, но end-to-end тестируется в `08-04`** — до появления L3 (`08-02`) её нельзя проверить. **Душа и профиль доступны благодаря seed-строкам Flyway Phase 0** | высокая | обязательный |
 
 **Критерий завершения:** артефакты и знания работают; promotion; `KnowledgeInitializer` создаёт категорию `self`; retrieval через `@Tool` (`listKnowledge`, `readKnowledge`, `getProfile`); `/knowledge *` работают; UI-редактор сохраняет правки с пересчётом эмбеддингов, включая саммари, **душу и профиль** (через seed-строки); **FR-M-04 реализован**.
 

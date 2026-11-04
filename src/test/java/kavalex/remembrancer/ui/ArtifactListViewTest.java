@@ -47,6 +47,8 @@ class ArtifactListViewTest {
     private TopicUiService topicUiService;
     @Mock
     private TaskExecutor executor;
+    @Mock
+    private EditCoordinator editCoordinator;
 
     private ArtifactListView view;
 
@@ -68,7 +70,7 @@ class ArtifactListViewTest {
     @BeforeEach
     void setUp() {
         lenient().when(i18n.get(anyString())).thenAnswer(call -> call.getArgument(0));
-        view = new ArtifactListView(i18n, artifactService, topicUiService, executor);
+        view = new ArtifactListView(i18n, artifactService, topicUiService, editCoordinator, executor);
     }
 
     @Test

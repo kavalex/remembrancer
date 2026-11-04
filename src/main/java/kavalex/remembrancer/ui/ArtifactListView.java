@@ -17,6 +17,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.ArtifactService;
+import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
 import kavalex.remembrancer.services.ArtifactService.ArtifactRef;
 import kavalex.remembrancer.services.TopicSummary;
@@ -57,6 +58,7 @@ public class ArtifactListView {
     private final I18n i18n;
     private final ArtifactService artifactService;
     private final TopicUiService topicUiService;
+    private final EditCoordinator editCoordinator;
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
 
@@ -66,6 +68,7 @@ public class ArtifactListView {
     private Label statusLabel;
     private Button deleteButton;
     private Button reassignButton;
+    private Button editButton;
     private boolean built;
 
     public BorderPane getRoot() {
@@ -122,11 +125,14 @@ public class ArtifactListView {
         reassignButton = new Button(i18n.get("artifact.list.reassign"));
         reassignButton.setOnAction(e -> onReassign());
 
+        editButton = new Button(i18n.get("artifact.list.edit"));
+        editButton.setOnAction(e -> onEdit());
+
         HBox topBar = new HBox(title, refreshButton);
         topBar.setSpacing(8);
         HBox.setHgrow(title, Priority.ALWAYS);
 
-        HBox actions = new HBox(deleteButton, reassignButton);
+        HBox actions = new HBox(editButton, deleteButton, reassignButton);
         actions.setSpacing(8);
 
         VBox left = new VBox(topBar, list, actions);
@@ -160,6 +166,7 @@ public class ArtifactListView {
         boolean none = list == null || list.getSelectionModel().getSelectedItem() == null;
         deleteButton.setDisable(none);
         reassignButton.setDisable(none);
+        editButton.setDisable(none);
     }
 
     private void showDetail(ArtifactRef ref) {
@@ -177,6 +184,15 @@ public class ArtifactListView {
                 + "\n" + i18n.get("artifact.detail.type", d.type())
                 + "\n\n";
         detailArea.setText(header + d.content());
+    }
+
+    /** Открывает выбранный артефакт в Markdown-редакторе (шаг 05-09). */
+    private void onEdit() {
+        ArtifactRef selected = list.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        editCoordinator.open(EditEntity.ARTIFACT, selected.artifactId());
     }
 
     private void onDelete() {

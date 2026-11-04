@@ -1234,3 +1234,50 @@ fail-fast. Отклонены.
 — только javadoc, SQL отсутствует. `KnowledgeServiceTest.create_embedsBeforeTakingWriteLock`
 фиксирует порядок `embed` → `withWriteLock` через Mockito `InOrder`;
 `KnowledgeVectorIT` подтверждает «одна строка `vec_embeddings` на знание» на реальном SQLite.
+
+## 05/09 — UI-редактор: `EditingGuard`, отложенная история L3, FR-M-04
+
+**Дата:** 2026-11-05
+**Тип:** deviated (уточнение архитектуры шага)
+
+**Причина.** Спецификация 05-09 требует, чтобы `EditService` был маршрутизатором без
+обращений к `storage`, и одновременно проверял `processingRepository.getStep()`. Прямое
+использование репозитория нарушало бы и критерий шага (`grep Repository` в
+`EditService.java` должен быть пустым), и замысел «один маршрут — владеющий сервис».
+Кроме того, у UI-правки L3-саммари нет `run_id`, поэтому писать `reflection_runs.l3_history`
+из редактора нельзя.
+
+**Что изменено.**
+1. Знание о таблице `processing` вынесено в `services/EditingGuard` (`isBlocked()`).
+   `EditService.isEditingBlocked()` делегирует ему; в самом `EditService` нет ни импортов
+   `storage`, ни `JdbcTemplate`, ни упоминаний репозиториев.
+2. `SessionEndService.STEP_ARCHIVE` / `STEP_SUMMARIZE` расширены до `public static final`,
+   добавлен `STEP_PERSIST` — один источник истины для значений из I-23 (было продублировано
+   в спеке).
+3. L3-правка повышает `revision` и пересчитывает `content_hash`
+   (`SummaryRepository.updateContentAndRevision`); запись истории `l3_history` отложена
+   до Phase 8 (шаг 08-04, D-L3-HISTORY-LOCATION) — в `EditService` и `SummaryService`
+   нет обращений к `l3_history`.
+4. Эмбеддинг артефакта при правке пересчитывается по тому же принципу, что и у знания
+   (05-08): `embed(...)` до writer-лока, запись строки и вектора — в одной транзакции.
+5. `SummaryService.applyEdit` намеренно **не** пересчитывает эмбеддинг саммари: правка
+   из редактора меняет текст, но не смысл, а HTTP-вызов внутри writer-лока недопустим
+   (D-CONCURRENCY). Расхождение индекса лечится `/reindex`.
+6. FR-M-04 закрыт кнопкой «В редактор» в `SummaryView`, которая вызывает
+   `EditCoordinator.open(SUMMARY, id)` — отдельного пути записи у саммари нет.
+
+**Альтернативы:**
+- (а) оставить `ProcessingRepository` в `EditService` и ослабить критерий шага — размывает
+  границу «маршрутизатор не знает storage» и ломает грепы приёмки;
+- (б) дублировать литералы `archive`/`summarize`/`persist` в `EditService` — два источника
+  истины для I-23;
+- (в) писать `l3_history` с искусственным `run_id` — загрязняет `reflection_runs`
+  несуществующими запусками.
+
+**Проверка:** `./gradlew build` — SUCCESS, **550 тестов, 0 провалов**.
+`grep -n "Repository\|JdbcTemplate" src/main/java/kavalex/remembrancer/services/EditService.java`
+— пусто; `grep -n "l3_history" …/services/EditService.java` — пусто;
+`grep -rn "JdbcTemplate\|vec_embeddings\|Repository" src/main/java/kavalex/remembrancer/ui/`
+— пусто. `EditServiceIT` на реальном SQLite подтверждает: правка знания не меняет
+`review_after`, вектор остаётся один; L1-правка не меняет `revision`; L3-правка повышает
+`revision` и меняет `content_hash`; FTS синхронизируется триггером; версия души растёт.

@@ -81,6 +81,20 @@ public class JdbcSummaryRepository implements SummaryRepository {
     }
 
     @Override
+    public int updateContent(String summaryId, String content) {
+        return jdbcTemplate.update(
+                "UPDATE summaries SET content = ? WHERE summary_id = ?",
+                content, summaryId);
+    }
+
+    @Override
+    public int updateContentAndRevision(String summaryId, String content, int revision, String contentHash) {
+        return jdbcTemplate.update(
+                "UPDATE summaries SET content = ?, revision = ?, content_hash = ? WHERE summary_id = ?",
+                content, revision, contentHash, summaryId);
+    }
+
+    @Override
     public int updateTopicId(String summaryId, String topicId) {
         return jdbcTemplate.update(
                 "UPDATE summaries SET topic_id = ? WHERE summary_id = ?",

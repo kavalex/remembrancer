@@ -77,6 +77,13 @@ public class JdbcArtifactRepository implements ArtifactRepository {
     }
 
     @Override
+    public int updateContent(String artifactId, String content, Instant updated) {
+        return jdbcTemplate.update(
+                "UPDATE artifacts SET content = ?, updated = ? WHERE artifact_id = ?",
+                content, updated.toString(), artifactId);
+    }
+
+    @Override
     public int updateTopicId(String artifactId, String topicId) {
         return jdbcTemplate.update(
                 "UPDATE artifacts SET topic_id = ? WHERE artifact_id = ?",

@@ -23,8 +23,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -255,5 +257,40 @@ class ArtifactServiceTest {
 
         verify(artifactRepository).updateTopicId("ar-1", null);
         verify(topicRepository, never()).findById(anyString());
+    }
+
+    @Test
+    void updateContent_recomputesVectorInsideOneTransaction() {
+        runSupplierUnderLock();
+        ArtifactRow existing = new ArtifactRow("ar-1", null, ArtifactRow.TYPE_NOTE,
+                "Заголовок", "Старое тело", ArtifactRow.SOURCE_DIALOG, null,
+                Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:00:00Z"));
+        float[] vector = new float[768];
+        when(artifactRepository.findById("ar-1")).thenReturn(Optional.of(existing));
+        when(embeddingService.embed(anyString())).thenReturn(vector);
+        when(artifactRepository.updateContent(eq("ar-1"), anyString(), any(Instant.class)))
+                .thenReturn(1);
+
+        service.updateContent("ar-1", "Новое тело");
+
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(embeddingService, artifactRepository);
+        inOrder.verify(embeddingService).embed("Заголовок\n\nНовое тело");
+        inOrder.verify(artifactRepository).updateContent(eq("ar-1"), eq("Новое тело"), any(Instant.class));
+        inOrder.verify(embeddingService).storeArtifactEmbedding("ar-1", vector);
+    }
+
+    @Test
+    void updateContent_missingArtifactFailsFast() {
+        when(artifactRepository.findById("ar-missing")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.updateContent("ar-missing", "тело"))
+                .isInstanceOf(EmptyResultDataAccessException.class);
+        verifyNoInteractions(embeddingService);
+    }
+
+    @Test
+    void updateContent_blankContentRejected() {
+        assertThatThrownBy(() -> service.updateContent("ar-1", "   "))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

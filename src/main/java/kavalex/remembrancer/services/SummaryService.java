@@ -41,6 +41,9 @@ public class SummaryService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** Уровень «сводка по темам» — единственный, у которого правка повышает ревизию (05-09). */
+    private static final String LEVEL_L3 = "L3";
+
     private final SummaryRepository summaryRepository;
     private final TopicRepository topicRepository;
     private final ConcurrencyGuard concurrencyGuard;
@@ -167,6 +170,49 @@ public class SummaryService {
                     "Саммари не найдено: " + summaryId, 1);
         }
         log.info("Саммари перепривязано: summaryId={}, topicId={}", summaryId, topicId);
+    }
+
+    /**
+     * Применяет правку содержимого саммари из редактора (шаг 05-09, FR-EDIT-05,
+     * D-EDIT-SERVICE-SUMMARY).
+     *
+     * <p>Ветка зависит от уровня: L1/L2 меняют только {@code content} (номер ревизии
+     * остаётся прежним — это исправление опечатки, а не новая версия); L3 дополнительно
+     * увеличивает {@code revision} и пересчитывает {@code content_hash}. Историю правок
+     * L3 ведёт {@code reflection_runs.l3_history} (D-L3-HISTORY-LOCATION), у UI-правки нет
+     * {@code run_id}, поэтому запись истории отложена до Phase 8 (шаг 08-04).
+     *
+     * <p>FTS5 синхронизируется триггером {@code summaries_au} (I-18). Эмбеддинг не
+     * пересчитывается — правка касается Markdown-текста, а не смысла; к тому же
+     * {@code SummaryService} здесь не должен выполнять HTTP-вызовы внутри лока.
+     *
+     * @param summaryId идентификатор саммари
+     * @param content   новое Markdown-содержимое
+     * @throws EmptyResultDataAccessException если записи нет
+     */
+    public void applyEdit(String summaryId, String content) {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("Содержимое саммари не может быть пустым");
+        }
+        SummaryRow row = summaryRepository.findById(summaryId)
+                .orElseThrow(() -> new EmptyResultDataAccessException(
+                        "Саммари не найдено: " + summaryId, 1));
+
+        boolean level3 = LEVEL_L3.equals(row.level());
+        int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status ->
+                level3
+                        ? summaryRepository.updateContentAndRevision(
+                                summaryId, content, row.revision() + 1, sha256Hex(content))
+                        : summaryRepository.updateContent(summaryId, content)));
+        if (updated == 0) {
+            throw new EmptyResultDataAccessException("Саммари не найдено: " + summaryId, 1);
+        }
+        if (level3) {
+            log.info("Саммари L3 изменено через редактор: summaryId={}, revision={} → {}",
+                    summaryId, row.revision(), row.revision() + 1);
+        } else {
+            log.info("Саммари {} изменено через редактор: summaryId={}", row.level(), summaryId);
+        }
     }
 
     /**
