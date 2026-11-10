@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -171,6 +172,37 @@ class ChatStreamCoordinatorTest {
         verify(rawPersistService, timeout(5_000))
                 .persistAssistant(eq("s1"), eq("Ответ"), any(Instant.class));
         verify(chatView, never()).showError(anyString());
+    }
+
+    /**
+     * Инвариант 05-audit-42: запись реплики в SQLite никогда не выполняется под
+     * монитором {@code streamLock}. Синхронный поток ({@code Flux.just}) доставляет
+     * чанки и терминальное событие прямо внутри {@code subscribe()}, поэтому без выноса
+     * подписки из {@code synchronized} запись попала бы под монитор и вернула фриз UI
+     * при закрытии окна.
+     *
+     * <p>Проверка идёт через рефлексию: тестовый API в продакшн-класс не добавляется.
+     */
+    @Test
+    void persistAssistant_neverRunsWhileHoldingStreamLock() throws Exception {
+        Object streamLock = streamLockOf(coordinator);
+        givenStreamContent(Flux.just("При", "вет"));
+
+        doAnswer(invocation -> {
+            assertThat(Thread.holdsLock(streamLock)).isFalse();
+            return null;
+        }).when(rawPersistService).persistAssistant(anyString(), anyString(), any(Instant.class));
+
+        coordinator.startStream("s1", "привет", new StringBuffer());
+
+        verify(rawPersistService, timeout(5_000))
+                .persistAssistant(eq("s1"), eq("Привет"), any(Instant.class));
+    }
+
+    private static Object streamLockOf(ChatStreamCoordinator target) throws Exception {
+        var field = ChatStreamCoordinator.class.getDeclaredField("streamLock");
+        field.setAccessible(true);
+        return field.get(target);
     }
 
     @Test

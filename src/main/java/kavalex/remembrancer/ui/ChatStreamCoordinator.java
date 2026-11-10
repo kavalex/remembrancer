@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -64,6 +65,13 @@ public class ChatStreamCoordinator implements DialogStreamControl {
      * вне {@code synchronized}: иначе поток LLM держал бы монитор на время записи,
      * а {@link #abortAndPersistPartial()} на FX-потоке (закрытие окна) ждал бы его —
      * остаточный фриз UI того же класса, что устранён в 05-audit-19.
+     *
+     * <p>Подписка создаётся внутри монитора (чтобы {@code abortAndPersistPartial} не
+     * промахнулся мимо ещё не присвоенной подписки, 05-audit-20). Теоретически из этого
+     * следует, что синхронно завершившийся поток выполнил бы терминальный callback на
+     * удерживающем монитор потоке — но такие потоки приходят с пустым текстом (отказ
+     * guardrail'а до модели, пустой ответ), а запись при пустом тексте не выполняется.
+     * Для живого стрима чанки и терминальные события приходят с потоков Reactor.
      */
     private final Object streamLock = new Object();
 
@@ -81,6 +89,12 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     private String activeSessionId;
 
     /**
+     * Поколение стрима: увеличивается при старте и при отмене. «Опоздавшая» подписка
+     * сверяет своё поколение с текущим и отменяется, если сессия уже закрыта.
+     */
+    private long streamGeneration;
+
+    /**
      * Право на единственную запись реплики ассистента (05-audit-42).
      *
      * <p>Заменяет {@code boolean} под {@code streamLock}: {@code CAS} даёт ту же
@@ -96,47 +110,67 @@ public class ChatStreamCoordinator implements DialogStreamControl {
      * Полный текст накапливается в {@code answer} реактивным потоком; реплика
      * ассистента записывается ровно один раз — в терминальном callback или в
      * {@link #abortAndPersistPartial()} (порт закрытия сессии).
+     *
+     * <p><b>Почему подписка вне монитора (05-audit-42).</b> Синхронный поток
+     * ({@code Flux.just}, отказ guardrail'а до модели) доставляет чанки и терминальное
+     * событие прямо внутри {@code subscribe()}. Если подписываться под монитором, запись
+     * реплики в SQLite попадает внутрь {@code synchronized}, и FX-поток при закрытии окна
+     * ждёт её в {@link #abortAndPersistPartial()}.
+     *
+     * <p>Гонка «подписка ещё не присвоена» (05-audit-20), из-за которой раньше подписка
+     * создавалась под локом, закрывается поколением: {@link #abortAndPersistPartial()}
+     * увеличивает {@code streamGeneration}, а «опоздавшая» подписка при присваивании
+     * видит чужое поколение и сразу отменяется.
      */
     public void startStream(String sessionId, String text, StringBuffer answer) {
         log.debug("Старт генерации ответа (sessionId={})", sessionId);
         try {
             // Новый стрим — новое право на запись; busy-guard не допускает параллельных стримов.
             assistantPersisted.set(false);
-            // Подписка создаётся и присваивается под одним локом: иначе abortAndPersistPartial()
-            // в микро-окне между subscribe() и присваиванием не увидит подписку и не отменит её
-            // (05-audit-20). Лок реентрантный, поэтому синхронная доставка чанков тем же
-            // потоком не блокирует.
+            Flux<String> content = dialogChatClient.prompt()
+                    .user(text)
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
+                    .stream()
+                    .content();
+
+            long generation;
             synchronized (streamLock) {
                 activeSessionId = sessionId;
                 activeAnswer = answer;
                 pendingChunks.setLength(0);
                 flushScheduled = false;
-                activeSubscription = dialogChatClient.prompt()
-                        .user(text)
-                        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
-                        .stream()
-                        .content()
-                        .subscribe(
-                                chunk -> {
-                                    answer.append(chunk);
-                                    enqueueChunk(chunk);
-                                },
-                                error -> {
-                                    String partial = answer.toString();
-                                    // Запись — вне монитора: см. правило streamLock (05-audit-42).
-                                    if (!partial.isEmpty() && claimPersist()) {
-                                        persistAssistantSafely(sessionId, partial);
-                                    }
-                                    String forUi = partial;
-                                    Platform.runLater(() -> onStreamError(error, forUi, sessionId));
-                                },
-                                () -> {
-                                    String full = answer.toString();
-                                    if (!full.isEmpty() && claimPersist()) {
-                                        persistAssistantSafely(sessionId, full);
-                                    }
-                                    Platform.runLater(() -> onStreamComplete(full, sessionId, text));
-                                });
+                activeSubscription = null;
+                generation = ++streamGeneration;
+            }
+
+            Disposable subscription = content.subscribe(
+                    chunk -> {
+                        answer.append(chunk);
+                        enqueueChunk(chunk);
+                    },
+                    error -> {
+                        String partial = answer.toString();
+                        if (!partial.isEmpty() && claimPersist()) {
+                            persistAssistantSafely(sessionId, partial);
+                        }
+                        String forUi = partial;
+                        Platform.runLater(() -> onStreamError(error, forUi, sessionId));
+                    },
+                    () -> {
+                        String full = answer.toString();
+                        if (!full.isEmpty() && claimPersist()) {
+                            persistAssistantSafely(sessionId, full);
+                        }
+                        Platform.runLater(() -> onStreamComplete(full, sessionId, text));
+                    });
+
+            synchronized (streamLock) {
+                if (generation == streamGeneration) {
+                    activeSubscription = subscription;
+                } else {
+                    // Пока подписывались, сессию закрыли: подписка не нужна (05-audit-20).
+                    subscription.dispose();
+                }
             }
         } catch (RuntimeException ex) {
             log.error("Ошибка запуска стриминга LLM: {}", ex.getMessage(), ex);
@@ -218,6 +252,8 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     public void abortAndPersistPartial() {
         String partial = null;
         synchronized (streamLock) {
+            // Инвалидируем «опоздавшую» подписку: она отменится при присваивании.
+            streamGeneration++;
             Disposable subscription = activeSubscription;
             if (subscription != null && !subscription.isDisposed()) {
                 subscription.dispose();
