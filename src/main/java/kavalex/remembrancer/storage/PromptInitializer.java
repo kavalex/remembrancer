@@ -59,7 +59,47 @@ public class PromptInitializer {
         copyTemplates(KNOWLEDGE_LOCATION, knowledgeDir, KNOWLEDGE_TEMPLATES);
     }
 
+    /**
+     * Возвращает путь к файлу промпта задачи и, если файла нет, материализует шаблон.
+     *
+     * <p><b>Зачем этот метод (05-audit-55).</b> Раньше {@code PromptLoader} держал
+     * зависимость на этот бин мёртвым полем — только чтобы контейнер создал шаблоны
+     * раньше. Порядок это гарантировало, но зависимость была фиктивной: удаление «мусора»
+     * сломало бы инициализацию. Теперь загрузчик действительно спрашивает здесь путь,
+     * то есть порядок выражен данными, а не намерением.
+     *
+     * <p>Отличие от {@link #init}: там отсутствие шаблона в classpath — дефект поставки
+     * и повод прервать старт. Здесь файл мог быть удалён пользователем уже в рабочей
+     * сессии; такой случай не должен ронять приложение, поэтому ошибка копирования
+     * только логируется, а вызывающий получает путь и уходит на встроенный дефолт.
+     *
+     * @param task имя задачи без расширения ({@code dialog}, {@code summarize}, …)
+     * @return путь к файлу промпта; файл может отсутствовать, если шаблона нет
+     */
+    public Path promptPath(String task) {
+        Path promptsDir = workspaceInitializer.getWorkspaceRoot().resolve("prompts");
+        Path target = promptsDir.resolve(task + ".md");
+        if (Files.isRegularFile(target) || !TASKS.contains(task)) {
+            return target;
+        }
+        try {
+            copyTemplates(TEMPLATES_LOCATION, promptsDir, List.of(task));
+        } catch (IllegalStateException e) {
+            log.warn("Не удалось восстановить шаблон промпта {}: {}", target, e.getMessage());
+        }
+        return target;
+    }
+
     private void copyTemplates(String location, Path targetDir, List<String> names) {
+        try {
+            // Каталог создаём здесь же: слой не должен зависеть от того, что кто-то
+            // снаружи успел его подготовить (05-audit-55).
+            Files.createDirectories(targetDir);
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                    "Не удалось создать каталог " + targetDir
+                            + " — проверьте права на запись", e);
+        }
         for (String name : names) {
             Path target = targetDir.resolve(name + ".md");
             if (Files.exists(target)) {

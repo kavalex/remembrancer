@@ -1,7 +1,6 @@
 package kavalex.remembrancer.llm;
 
 import kavalex.remembrancer.storage.PromptInitializer;
-import kavalex.remembrancer.storage.WorkspaceInitializer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -23,29 +22,24 @@ import java.nio.file.Path;
  * здесь пользователь мог удалить или испортить файл в своём workspace, и такой случай
  * не должен превращаться в отказ старта.
  *
- * <p>Выделено из {@code ChatClientConfig}, где чтение дублировалось для диалога и
- * суммаризации; судья добавляет ещё два промпта.
+ * <p><b>Два источника текста (05-audit-55).</b> Канонические дефолты лежат в
+ * {@code src/main/resources/prompts-templates/*.md} — их и материализует
+ * {@link PromptInitializer#promptPath} (в том числе повторно, если файл удалили в ходе
+ * сессии). Встроенные тексты в аргументе {@code fallback} — <b>последний рубеж</b>:
+ * они срабатывают, только если файла нет и шаблон из classpath восстановить не удалось
+ * (повреждённая сборка, каталог только для чтения). Поэтому они короткие и не обязаны
+ * совпадать с каноническими шаблонами.
  *
- * <p><b>Порядок инициализации (05-audit-49).</b> Зависимость на {@link PromptInitializer}
- * объявлена как параметр конструктора, а не {@code @DependsOn} на бинах
- * {@code ChatClient}: контейнер создаёт шаблоны раньше, потому что они нужны самому
- * загрузчику. Так порядок выражен <em>данными</em> — переименование класса или
- * константы имени бина не сломает старт, и ни один бин не получает неиспользуемый
- * параметр ради очерёдности.
+ * <p><b>Порядок инициализации (05-audit-49, 05-audit-55).</b> Зависимость на
+ * {@link PromptInitializer} — настоящая: путь к файлу берётся у него
+ * ({@link PromptInitializer#promptPath}), поэтому контейнер не может создать загрузчик
+ * раньше шаблонов. Ни {@code @DependsOn}, ни неиспользуемых параметров ради очерёдности.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class PromptLoader {
 
-    private static final String PROMPTS_DIR = "prompts";
-
-    private final WorkspaceInitializer workspaceInitializer;
-
-    /**
-     * Шаблоны промптов должны быть материализованы до первого {@link #load}: поле не
-     * используется, но его наличие задаёт порядок создания бинов.
-     */
     private final PromptInitializer promptInitializer;
 
     /**
@@ -56,7 +50,7 @@ public class PromptLoader {
      * @return содержимое файла либо {@code fallback}
      */
     public String load(String task, String fallback) {
-        Path path = workspaceInitializer.getWorkspaceRoot().resolve(PROMPTS_DIR).resolve(task + ".md");
+        Path path = promptInitializer.promptPath(task);
         if (Files.isRegularFile(path)) {
             try {
                 return Files.readString(path, StandardCharsets.UTF_8);

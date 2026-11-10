@@ -4,6 +4,7 @@ import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.RawPersistService;
 import kavalex.remembrancer.services.SessionService;
 import kavalex.remembrancer.services.TopicRouter;
+import kavalex.remembrancer.services.TopicSummary;
 import kavalex.remembrancer.services.TopicUiService;
 import javafx.application.Platform;
 import org.junit.jupiter.api.BeforeAll;
@@ -115,6 +116,69 @@ class ChatControllerTest {
                 sessionLifecycle,
                 i18n,
                 executor);
+    }
+
+    /**
+     * 05-audit-56: ветка создания темы — единственное место, где {@code createAndAssign}
+     * доходит до UI. Заголовок обязан показывать {@code displayName()} фактически
+     * привязанной темы (05-audit-45): при совпадении имени сервис возвращает
+     * существующую тему, и её название может отличаться от введённого.
+     */
+    @Test
+    void createTopic_success_showsDisplayNameOfAssignedTopic() throws Exception {
+        when(sessionService.getOrCreateActiveAtomicId()).thenReturn("session-1");
+        when(topicUiService.createAndAssign("работа", "session-1"))
+                .thenReturn(new TopicSummary("rabota", "Работа (проект)"));
+
+        controller.registerSendHandler();
+        topicCreateRequest().accept("работа", () -> { });
+        awaitJfx();
+
+        verify(topicUiService).createAndAssign("работа", "session-1");
+        verify(chatView).setTopicHeader("Работа (проект)");
+        verify(chatView).hideTopicChoice();
+        verify(topicPresenter).refreshTree();
+    }
+
+    /**
+     * 05-audit-56: сбой создания темы обязан дойти до формы — иначе пользователь
+     * не узнает, что тема не создана, и диалог выбора останется в неопределённом виде.
+     */
+    @Test
+    void createTopic_failure_invokesErrorCallbackAndLeavesHeaderIntact() {
+        when(sessionService.getOrCreateActiveAtomicId()).thenReturn("session-1");
+        when(topicUiService.createAndAssign("работа", "session-1"))
+                .thenThrow(new IllegalStateException("БД недоступна"));
+        AtomicBoolean errorShown = new AtomicBoolean(false);
+
+        controller.registerSendHandler();
+        topicCreateRequest().accept("работа", () -> errorShown.set(true));
+
+        assertThat(errorShown).isTrue();
+        verify(chatView, never()).setTopicHeader(any());
+        verify(chatView, never()).hideTopicChoice();
+        verify(topicPresenter, never()).refreshTree();
+    }
+
+    /**
+     * Дожидается выполнения отложенных задач FX-потока: успешная ветка показывает
+     * заголовок через {@code Platform.runLater}.
+     */
+    private static void awaitJfx() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            CountDownLatch latch = new CountDownLatch(1);
+            Platform.runLater(latch::countDown);
+            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    /** Обработчик, который контроллер передал в форму создания темы. */
+    @SuppressWarnings("unchecked")
+    private java.util.function.BiConsumer<String, Runnable> topicCreateRequest() {
+        org.mockito.ArgumentCaptor<java.util.function.BiConsumer<String, Runnable>> captor =
+                org.mockito.ArgumentCaptor.forClass(java.util.function.BiConsumer.class);
+        verify(chatView).setTopicCreateRequest(captor.capture());
+        return captor.getValue();
     }
 
     @Test

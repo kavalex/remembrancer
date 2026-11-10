@@ -692,11 +692,10 @@ remembrancer/
 │   ├── tasks/              # задачи
 │   ├── services/           # сервисы, EditService, ConcurrencyGuard, FileAccessValidator
 │   ├── storage/            # репозитории, DataSource/пулы, инфраструктура доступа к данным
-│   ├── llm/                # LLM-клиент (ChatClient, ChatClientConfig)
+│   ├── llm/                # LLM: ChatClient-бины, стрим, судья, промпты, health
 │   ├── nli/                # ONNX Runtime (NLI)
 │   ├── media/              # PlantUML, JFreeChart, Images
 │   ├── voice/              # Whisper, Voices
-│   ├── web/                # Web Search, URL Fetch, MediaFetcher
 │   ├── external/           # внешние инструменты
 │   ├── scheduler/          # Spring Scheduler
 │   ├── config/             # @Configuration-классы (конфигурация, раннеры, пулы)
@@ -714,6 +713,28 @@ remembrancer/
 │
 └── docs/
 ```
+
+### 20.1 Пакет `llm/` — публичный API слоя
+
+Вендорные типы Spring AI и Reactor не выходят за границы этого пакета (проверяется
+`ArchitectureTest.uiDoesNotDependOnSpringAiOrReactor`). Что слой предоставляет наружу:
+
+| Тип | Роль | Кто использует |
+|---|---|---|
+| `AssistantStreamer` | запуск потокового ответа: `start(conversationId, userText, listener)` | `ui.ChatStreamCoordinator` |
+| `AssistantStream` | управление потоком: `accumulated()`, идемпотентный `cancel()` | `ui.ChatStreamCoordinator` |
+| `AssistantStreamListener` | события потока: `onChunk`, `onComplete`, `onError` | `ui.ChatStreamCoordinator` (внутренний класс) |
+| `JudgeService` | вердикты судьи: `judgeInput`, `judgeAnswer` | `services.ConfidenceService`, `LlmJudgeGuardAdvisor` |
+| `JudgeVerdict`, `ConfidenceVerdict` | чистые records, без вендорных типов | `llm`, тесты |
+| `GuardrailDeniedException` | типизированный отказ защиты | `ui`, `llm` |
+| `PromptLoader` | чтение промпта задачи из workspace с fallback | `llm.ChatClientConfig`, `JudgeService` |
+| `LlmRuntimeInfo` | имя chat/embedding-модели и `baseUrl` для отображения | `ui.MainWindow`, `services.StartupChecker`, `services.SessionService`, `services.EmbeddingService` |
+| `OllamaTags`, `OllamaTagsClient` | health-check моделей Ollama | `services.StartupChecker` |
+| `ChatClientConfig`, `ChatMemoryConfig`, `RulesGuardAdvisor`, `LlmJudgeGuardAdvisor` | конфигурация и советники | контейнер Spring |
+
+**Почему `ui` может обращаться к `llm` напрямую** — решение `D-UI-USES-LLM-API`:
+порт в `services` дал бы цикл `llm ↔ services`. Условие легальности — отсутствие
+вендорных типов в публичном API пакета, и оно закодировано тестом.
 
 **Разделение владения:** `§20` — владелец раскладки пакетов. Инженерные правила (направления зависимостей, идиомы Spring Boot, Lombok, тесты, гейты качества) — в `ENGINEERING.md`.
 
