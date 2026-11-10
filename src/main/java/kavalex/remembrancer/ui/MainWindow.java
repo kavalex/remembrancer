@@ -124,6 +124,12 @@ public class MainWindow {
      *
      * <p>Событие приходит с фонового потока {@code chatExecutor} или из планировщика
      * (watchdog), поэтому {@code hide}/{@code exit} маршалятся в JavaFX-поток.
+     *
+     * <p><b>Почему выход вынесен в {@link #exitApplication()} (05-audit-51).</b>
+     * {@code Platform.exit()} гасит JavaFX для всего JVM и необратим, поэтому тест
+     * главного окна не может вызвать его напрямую, не сломав остальные UI-тесты.
+     * Отдельный метод — минимальный шов, который делает проверяемым контракт
+     * «слушатель факта закрывает окно и просит выход».
      */
     @EventListener
     public void onShutdownCompleted(ShutdownCompletedEvent event) {
@@ -131,7 +137,12 @@ public class MainWindow {
             if (stage != null) {
                 stage.hide();
             }
-            Platform.exit();
+            exitApplication();
         });
+    }
+
+    /** Останавливает JavaFX. Отдельный метод — точка подмены в тестах (см. {@link #onShutdownCompleted}). */
+    void exitApplication() {
+        Platform.exit();
     }
 }
