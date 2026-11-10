@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Координация LLM-стрима и персиста реплик (выделено из {@code ChatController}, FX-10):
@@ -55,7 +56,15 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
 
-    /** Защита состояния активного стрима: подписка, буфер, флаг сохранения. */
+    /**
+     * Защита состояния активного стрима: подписка, буфер, ответ.
+     *
+     * <p><b>Правило (05-audit-42):</b> монитор защищает только поля состояния и
+     * <b>никогда</b> не переживает блокирующий I/O. Запись реплики в SQLite идёт
+     * вне {@code synchronized}: иначе поток LLM держал бы монитор на время записи,
+     * а {@link #abortAndPersistPartial()} на FX-потоке (закрытие окна) ждал бы его —
+     * остаточный фриз UI того же класса, что устранён в 05-audit-19.
+     */
     private final Object streamLock = new Object();
 
     /**
@@ -70,7 +79,17 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     private Disposable activeSubscription;
     private StringBuffer activeAnswer;
     private String activeSessionId;
-    private boolean assistantPersisted;
+
+    /**
+     * Право на единственную запись реплики ассистента (05-audit-42).
+     *
+     * <p>Заменяет {@code boolean} под {@code streamLock}: {@code CAS} даёт ту же
+     * гарантию «ровно одна запись», но проверка не требует удерживать монитор на
+     * время записи в SQLite. При сбое записи право возвращается
+     * ({@link #persistAssistantSafely}), поэтому повтор в терминальном callback
+     * сохраняется.
+     */
+    private final AtomicBoolean assistantPersisted = new AtomicBoolean();
 
     /**
      * Запускает поток ответа ({@code stream().content()}) и оформляет подписку.
@@ -81,6 +100,8 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     public void startStream(String sessionId, String text, StringBuffer answer) {
         log.debug("Старт генерации ответа (sessionId={})", sessionId);
         try {
+            // Новый стрим — новое право на запись; busy-guard не допускает параллельных стримов.
+            assistantPersisted.set(false);
             // Подписка создаётся и присваивается под одним локом: иначе abortAndPersistPartial()
             // в микро-окне между subscribe() и присваиванием не увидит подписку и не отменит её
             // (05-audit-20). Лок реентрантный, поэтому синхронная доставка чанков тем же
@@ -88,7 +109,6 @@ public class ChatStreamCoordinator implements DialogStreamControl {
             synchronized (streamLock) {
                 activeSessionId = sessionId;
                 activeAnswer = answer;
-                assistantPersisted = false;
                 pendingChunks.setLength(0);
                 flushScheduled = false;
                 activeSubscription = dialogChatClient.prompt()
@@ -103,20 +123,17 @@ public class ChatStreamCoordinator implements DialogStreamControl {
                                 },
                                 error -> {
                                     String partial = answer.toString();
-                                    synchronized (streamLock) {
-                                        if (!assistantPersisted && !partial.isEmpty()) {
-                                            persistAssistantSafely(sessionId, partial);
-                                        }
+                                    // Запись — вне монитора: см. правило streamLock (05-audit-42).
+                                    if (!partial.isEmpty() && claimPersist()) {
+                                        persistAssistantSafely(sessionId, partial);
                                     }
                                     String forUi = partial;
                                     Platform.runLater(() -> onStreamError(error, forUi, sessionId));
                                 },
                                 () -> {
                                     String full = answer.toString();
-                                    synchronized (streamLock) {
-                                        if (!assistantPersisted && !full.isEmpty()) {
-                                            persistAssistantSafely(sessionId, full);
-                                        }
+                                    if (!full.isEmpty() && claimPersist()) {
+                                        persistAssistantSafely(sessionId, full);
                                     }
                                     Platform.runLater(() -> onStreamComplete(full, sessionId, text));
                                 });
@@ -163,11 +180,25 @@ public class ChatStreamCoordinator implements DialogStreamControl {
         }
     }
 
+    /**
+     * Берёт право на запись реплики ассистента.
+     *
+     * @return {@code true}, если вызывающий обязан выполнить запись; ровно один из
+     *         конкурирующих вызовов (терминальный callback, abort) получит {@code true}
+     */
+    private boolean claimPersist() {
+        return assistantPersisted.compareAndSet(false, true);
+    }
+
+    /**
+     * Сохраняет реплику ассистента; при сбое возвращает право на запись, чтобы
+     * следующая точка (терминальный callback) повторила попытку — реплика не теряется.
+     */
     private void persistAssistantSafely(String sessionId, String content) {
         try {
             rawPersistService.persistAssistant(sessionId, content, Instant.now());
-            assistantPersisted = true;
         } catch (RuntimeException ex) {
+            assistantPersisted.set(false);
             log.error("Не удалось сохранить ответ ассистента (sessionId={}): {}",
                     sessionId, ex.getMessage(), ex);
         }
@@ -178,30 +209,35 @@ public class ChatStreamCoordinator implements DialogStreamControl {
      * ответ (шаг 01-04, риск 5: cancel-then-end для любого триггера закрытия
      * сессии). Вызывается из {@code SessionEndService} до снапшота сообщений
      * и при shutdown; работает на вызывающем потоке под writer-lock (реентерантно).
+     *
+     * <p>Запись выполняется <b>после</b> выхода из {@code synchronized} (05-audit-42):
+     * вызывающий — FX-поток при закрытии окна, и держать монитор на время записи
+     * в SQLite означало бы вернуть остаточный фриз UI.
      */
     @Override
     public void abortAndPersistPartial() {
+        String partial = null;
         synchronized (streamLock) {
             Disposable subscription = activeSubscription;
             if (subscription != null && !subscription.isDisposed()) {
                 subscription.dispose();
                 log.info("Активная подписка стриминга отменена (закрытие сессии)");
             }
-            if (!assistantPersisted && activeAnswer != null && activeAnswer.length() > 0) {
-                persistAssistantSafely(activeSessionId, activeAnswer.toString());
+            if (activeAnswer != null && activeAnswer.length() > 0) {
+                partial = activeAnswer.toString();
             }
+        }
+        if (partial != null && claimPersist()) {
+            persistAssistantSafely(activeSessionId, partial);
         }
     }
 
     private void onStreamComplete(String full, String sessionId, String question) {
         flushPendingChunks();
         chatView.endAssistant();
-        if (!full.isEmpty() && !assistantPersisted) {
-            synchronized (streamLock) {
-                if (!assistantPersisted) {
-                    persistAssistantSafely(sessionId, full);
-                }
-            }
+        if (!full.isEmpty() && claimPersist()) {
+            // Ретрай после сбоя в терминальном callback: запись вне монитора (05-audit-42).
+            persistAssistantSafely(sessionId, full);
         }
         if (!full.isEmpty()) {
             executor.execute(() -> applyConfidenceGating(question, full));
@@ -236,13 +272,9 @@ public class ChatStreamCoordinator implements DialogStreamControl {
             return;
         }
         log.error("Ошибка стриминга LLM (sessionId={}): {}", sessionId, error.getMessage(), error);
-        if (!partial.isEmpty() && !assistantPersisted) {
-            synchronized (streamLock) {
-                if (!assistantPersisted) {
-                    // WF-1 §3.3: при обрыве сохраняем частичный ответ.
-                    persistAssistantSafely(sessionId, partial);
-                }
-            }
+        if (!partial.isEmpty() && claimPersist()) {
+            // WF-1 §3.3: при обрыве сохраняем частичный ответ (вне монитора, 05-audit-42).
+            persistAssistantSafely(sessionId, partial);
         }
         chatView.endAssistant();
         chatView.showError(String.valueOf(error.getMessage()));
