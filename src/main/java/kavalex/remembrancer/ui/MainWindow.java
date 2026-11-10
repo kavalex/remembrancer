@@ -49,6 +49,12 @@ public class MainWindow {
         SplitPane leftColumn = new SplitPane(topicTreeView.getRoot(), summaryView.getRoot());
         leftColumn.setOrientation(Orientation.VERTICAL);
         leftColumn.setDividerPositions(0.4);
+        // 05-audit-57: SplitPane складывает минимальные высоты детей (TreeView 437 + ListView 557),
+        // и BorderPane растягивал центр до 1003 при сцене 800 — панель ввода уезжала за границу
+        // окна. Сброс mins у детей и у самой колонки позволяет центру ужиматься под окно.
+        leftColumn.setMinHeight(0);
+        topicTreeView.getRoot().setMinHeight(0);
+        summaryView.getRoot().setMinHeight(0);
 
         BorderPane chatContent = new BorderPane();
         chatContent.setLeft(leftColumn);

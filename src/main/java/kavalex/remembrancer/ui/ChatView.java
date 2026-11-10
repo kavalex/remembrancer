@@ -271,6 +271,10 @@ public class ChatView {
         historyArea.setEditable(false);
         historyArea.setWrapText(true);
         historyArea.setPrefRowCount(24);
+        // TextArea по умолчанию имеет minHeight = предпочтительной высоте (24 строки), поэтому
+        // BorderPane не может урезать центр: при окне 1280x800 (минус заголовок таба и статус-бар)
+        // панель ввода уезжала за нижнюю границу сцены и была не видна (05-audit-57).
+        historyArea.setMinHeight(0);
 
         inputField = new TextField();
         inputField.setPromptText(i18n.get("chat.input.placeholder"));
@@ -297,6 +301,9 @@ public class ChatView {
 
         centerBox = new VBox(4, topicHeaderLabel, historyArea);
         VBox.setVgrow(historyArea, Priority.ALWAYS);
+        // VBox.minHeight вычисляется из детей; без сброса центр не сжимается и выдавливает
+        // нижнюю панель с полем ввода за границу окна (05-audit-57).
+        centerBox.setMinHeight(0);
 
         root = new BorderPane();
         root.setTop(topicHeaderLabel);
