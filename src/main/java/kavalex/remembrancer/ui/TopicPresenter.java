@@ -1,7 +1,8 @@
 package kavalex.remembrancer.ui;
 
-import kavalex.remembrancer.services.SessionService;
+import javafx.application.Platform;
 import kavalex.remembrancer.services.TopicDecision;
+import kavalex.remembrancer.services.TopicSummary;
 import kavalex.remembrancer.services.TopicUiService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,8 +17,13 @@ import java.util.List;
  *
  * <p>Переводит контракт сервисного слоя ({@link kavalex.remembrancer.services.TopicChoice})
  * в UI-модель {@link TopicOption}; так {@code ui} не зависит от {@code decision}
- * (ENGINEERING §1). Все обновления JavaFX — на FX-потоке (вызывается из
- * {@code Platform.runLater}).
+ * (ENGINEERING §1).
+ *
+ * <p><b>Поток.</b> Все методы, читающие сервисы ({@link #applyTopicDecision},
+ * {@link #showTopicHeader}), вызываются с фонового {@code chatExecutor} и сами
+ * маршалят обновления UI через {@link Platform#runLater}. На FX-потоке ни одного
+ * обращения к БД не остаётся (ENGINEERING §3.5); {@link #refreshTree()} безопасен
+ * с любого потока, потому что {@code TopicTreeView.refresh()} асинхронен внутри.
  */
 @Slf4j
 @Component
@@ -27,29 +33,36 @@ public class TopicPresenter {
     private final ChatView chatView;
     private final TopicTreeView topicTreeView;
     private final TopicUiService topicUiService;
-    private final SessionService sessionService;
 
-    /** Применяет решение маршрутизатора: привязка темы и/или показ выбора темы. */
+    /**
+     * Применяет решение маршрутизатора: привязка темы и/или показ выбора темы.
+     * Вызывается с фонового потока.
+     */
     public void applyTopicDecision(TopicDecision decision) {
         switch (decision) {
-            case TopicDecision.KeepExisting ignored -> showTopicHeader(sessionService.currentTopicId());
+            case TopicDecision.KeepExisting kept -> showTopicHeader(kept.topicId());
             case TopicDecision.NeedsSelection needs -> {
                 List<TopicOption> options = needs.options().stream()
                         .map(choice -> new TopicOption(choice.topicId(), choice.displayName()))
                         .toList();
-                chatView.showTopicChoice(options);
+                Platform.runLater(() -> chatView.showTopicChoice(options));
             }
         }
     }
 
-    /** Обновляет заголовок темы по её идентификатору; {@code null} — «Без темы». */
+    /**
+     * Обновляет заголовок темы по её идентификатору; {@code null} — «Без темы».
+     * Вызывается с фонового потока: чтение имени темы уходит в БД вне FX-потока.
+     */
     public void showTopicHeader(String topicId) {
-        if (topicId != null) {
-            topicUiService.findById(topicId)
-                    .ifPresent(row -> chatView.setTopicHeader(row.displayName()));
-        } else {
-            chatView.setTopicHeader(null);
+        if (topicId == null) {
+            Platform.runLater(() -> chatView.setTopicHeader(null));
+            return;
         }
+        String displayName = topicUiService.findById(topicId)
+                .map(TopicSummary::displayName)
+                .orElse(null);
+        Platform.runLater(() -> chatView.setTopicHeader(displayName));
     }
 
     /** Перестраивает дерево тем; сбой обновления дерева не должен ломать сценарий. */

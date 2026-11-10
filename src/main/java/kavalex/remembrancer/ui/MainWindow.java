@@ -1,5 +1,6 @@
 package kavalex.remembrancer.ui;
 
+import javafx.application.Platform;
 import javafx.geometry.Orientation;
 import javafx.scene.Scene;
 import javafx.scene.control.SplitPane;
@@ -10,6 +11,7 @@ import javafx.stage.Stage;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.llm.LlmRuntimeInfo;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -19,6 +21,7 @@ import org.springframework.stereotype.Component;
  * экран знаний — 05-09). Открывается только после
  * успешного pre-flight — по событию {@link MainWindowReadyEvent}.
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class MainWindow {
@@ -32,6 +35,9 @@ public class MainWindow {
     private final ArtifactListView artifactListView;
     private final KnowledgeListView knowledgeListView;
     private final LlmRuntimeInfo llmRuntimeInfo;
+
+    /** Защита от повторной публикации события завершения при повторном закрытии окна. */
+    private boolean shuttingDown;
 
     @EventListener
     public void onMainWindowReady(MainWindowReadyEvent event) {
@@ -88,8 +94,23 @@ public class MainWindow {
         stage.setScene(new Scene(root, 1280, 800));
         stage.setMinWidth(800);
         stage.setMinHeight(600);
-        stage.setOnCloseRequest(e -> event.getContext().publishEvent(
-                new ApplicationShutdownEvent(this)));
+        // Закрытие окна — не мгновенный выход, а «сохрани сессию и выйди» (05-audit-19):
+        // окно остаётся видимым с индикатором прогресса, пока идёт суммаризация.
+        stage.setOnCloseRequest(e -> {
+            if (shuttingDown) {
+                // Повторное закрытие = принудительный выход. Сессия закроется как crash
+                // при следующем старте — штатный сценарий восстановления (FR-RP-05).
+                log.warn("Повторное закрытие окна — принудительный выход без завершения сессии");
+                Platform.exit();
+                return;
+            }
+            shuttingDown = true;
+            e.consume();
+            event.getContext().publishEvent(new ApplicationShutdownEvent(this, () -> {
+                stage.hide();
+                Platform.exit();
+            }));
+        });
 
         // Шаг 02-05: первичная загрузка саммари после показа окна.
         summaryView.refresh();

@@ -68,16 +68,32 @@ public class SessionListView {
 
     /**
      * Перечитывает список сессий.
+     *
+     * <p>Чтение выполняется на {@code chatExecutor} через {@link FxTasks}: панель
+     * открывается при выборе таба, и синхронный SQLite-запрос на FX-потоке подвешивал
+     * отрисовку (05-audit-17).
      */
     public void refresh() {
         ensureBuilt();
-        List<SessionRef> items = sessionListService.recent(RECENT_LIMIT);
+        FxTasks.run(
+                executor,
+                () -> sessionListService.recent(RECENT_LIMIT),
+                this::showSessions,
+                this::showRefreshError);
+    }
+
+    private void showSessions(List<SessionRef> items) {
         sessionList.getItems().setAll(items);
         summaryList.getItems().clear();
         summaryStatus.setText(items.isEmpty()
                 ? i18n.get("session.list.empty")
                 : items.size() + " " + i18n.get("session.count.suffix"));
         updateButtons();
+    }
+
+    private void showRefreshError(Throwable error) {
+        log.error("Не удалось загрузить список сессий: {}", error.getMessage(), error);
+        showError(i18n.get("session.list.error", String.valueOf(error.getMessage())));
     }
 
     private void ensureBuilt() {
@@ -173,12 +189,24 @@ public class SessionListView {
             updateButtons();
             return;
         }
-        List<SummaryRef> items = archiveProcessingService.summariesOf(session.sessionId());
+        FxTasks.run(
+                executor,
+                () -> archiveProcessingService.summariesOf(session.sessionId()),
+                this::showSummaries,
+                this::showSummariesError);
+    }
+
+    private void showSummaries(List<SummaryRef> items) {
         summaryList.getItems().setAll(items);
         summaryStatus.setText(items.isEmpty()
                 ? i18n.get("session.list.summaries.empty")
                 : items.size() + " " + i18n.get("summary.count.suffix"));
         updateButtons();
+    }
+
+    private void showSummariesError(Throwable error) {
+        log.error("Не удалось загрузить саммари сессии: {}", error.getMessage(), error);
+        showError(i18n.get("session.list.error", String.valueOf(error.getMessage())));
     }
 
     private void onCreate() {

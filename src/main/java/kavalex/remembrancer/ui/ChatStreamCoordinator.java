@@ -58,6 +58,15 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     /** Защита состояния активного стрима: подписка, буфер, флаг сохранения. */
     private final Object streamLock = new Object();
 
+    /**
+     * Буфер чанков для коалесирования (05-audit-20): модель отдаёт десятки токенов в
+     * секунду, и по одному {@code Platform.runLater} на токен очередь FX-потока
+     * захлёбывается микрозадачами. Чанки накапливаются здесь и сбрасываются в
+     * {@code ChatView} раз на FX-пульс (~16 мс).
+     */
+    private final StringBuilder pendingChunks = new StringBuilder();
+
+    private boolean flushScheduled;
     private Disposable activeSubscription;
     private StringBuffer activeAnswer;
     private String activeSessionId;
@@ -72,42 +81,45 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     public void startStream(String sessionId, String text, StringBuffer answer) {
         log.debug("Старт генерации ответа (sessionId={})", sessionId);
         try {
+            // Подписка создаётся и присваивается под одним локом: иначе abortAndPersistPartial()
+            // в микро-окне между subscribe() и присваиванием не увидит подписку и не отменит её
+            // (05-audit-20). Лок реентрантный, поэтому синхронная доставка чанков тем же
+            // потоком не блокирует.
             synchronized (streamLock) {
                 activeSessionId = sessionId;
                 activeAnswer = answer;
                 assistantPersisted = false;
-            }
-            Disposable subscription = dialogChatClient.prompt()
-                    .user(text)
-                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
-                    .stream()
-                    .content()
-                    .subscribe(
-                            chunk -> {
-                                answer.append(chunk);
-                                Platform.runLater(() -> chatView.appendAssistantChunk(chunk));
-                            },
-                            error -> {
-                                String partial = answer.toString();
-                                synchronized (streamLock) {
-                                    if (!assistantPersisted && !partial.isEmpty()) {
-                                        persistAssistantSafely(sessionId, partial);
+                pendingChunks.setLength(0);
+                flushScheduled = false;
+                activeSubscription = dialogChatClient.prompt()
+                        .user(text)
+                        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, sessionId))
+                        .stream()
+                        .content()
+                        .subscribe(
+                                chunk -> {
+                                    answer.append(chunk);
+                                    enqueueChunk(chunk);
+                                },
+                                error -> {
+                                    String partial = answer.toString();
+                                    synchronized (streamLock) {
+                                        if (!assistantPersisted && !partial.isEmpty()) {
+                                            persistAssistantSafely(sessionId, partial);
+                                        }
                                     }
-                                }
-                                String forUi = partial;
-                                Platform.runLater(() -> onStreamError(error, forUi, sessionId));
-                            },
-                            () -> {
-                                String full = answer.toString();
-                                synchronized (streamLock) {
-                                    if (!assistantPersisted && !full.isEmpty()) {
-                                        persistAssistantSafely(sessionId, full);
+                                    String forUi = partial;
+                                    Platform.runLater(() -> onStreamError(error, forUi, sessionId));
+                                },
+                                () -> {
+                                    String full = answer.toString();
+                                    synchronized (streamLock) {
+                                        if (!assistantPersisted && !full.isEmpty()) {
+                                            persistAssistantSafely(sessionId, full);
+                                        }
                                     }
-                                }
-                                Platform.runLater(() -> onStreamComplete(full, sessionId, text));
-                            });
-            synchronized (streamLock) {
-                activeSubscription = subscription;
+                                    Platform.runLater(() -> onStreamComplete(full, sessionId, text));
+                                });
             }
         } catch (RuntimeException ex) {
             log.error("Ошибка запуска стриминга LLM: {}", ex.getMessage(), ex);
@@ -117,6 +129,37 @@ public class ChatStreamCoordinator implements DialogStreamControl {
                 statusBar.setLlmError(ex.getMessage());
                 chatView.setBusy(false);
             });
+        }
+    }
+
+    /**
+     * Кладёт чанк в буфер и просит один сброс на FX-пульс (коалесирование, 05-audit-20).
+     */
+    private void enqueueChunk(String chunk) {
+        boolean schedule;
+        synchronized (streamLock) {
+            pendingChunks.append(chunk);
+            schedule = !flushScheduled;
+            flushScheduled = true;
+        }
+        if (schedule) {
+            Platform.runLater(this::flushPendingChunks);
+        }
+    }
+
+    /**
+     * Переносит накопленные чанки в {@code ChatView} одним вызовом. Вызывается на FX-потоке
+     * и дополнительно — перед терминальными событиями, чтобы последние токены не потерялись.
+     */
+    private void flushPendingChunks() {
+        String chunk;
+        synchronized (streamLock) {
+            chunk = pendingChunks.toString();
+            pendingChunks.setLength(0);
+            flushScheduled = false;
+        }
+        if (!chunk.isEmpty()) {
+            chatView.appendAssistantChunk(chunk);
         }
     }
 
@@ -151,6 +194,7 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     }
 
     private void onStreamComplete(String full, String sessionId, String question) {
+        flushPendingChunks();
         chatView.endAssistant();
         if (!full.isEmpty() && !assistantPersisted) {
             synchronized (streamLock) {
@@ -183,6 +227,7 @@ public class ChatStreamCoordinator implements DialogStreamControl {
     }
 
     private void onStreamError(Throwable error, String partial, String sessionId) {
+        flushPendingChunks();
         if (error instanceof GuardrailDeniedException denied) {
             log.info("Запрос отклонён input guardrail ({}): {}", denied.reason(), denied.getMessage());
             chatView.endAssistant();

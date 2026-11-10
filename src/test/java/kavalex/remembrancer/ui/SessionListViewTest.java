@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
@@ -68,7 +69,26 @@ class SessionListViewTest {
     @BeforeEach
     void setUp() {
         lenient().when(i18n.get(anyString())).thenAnswer(call -> call.getArgument(0));
+        // 05-audit-17: чтения переведены на FxTasks — исполняем задачи синхронно,
+        // чтобы тест оставался детерминированным без реального пула.
+        lenient().doAnswer(invocation -> {
+            Runnable runnable = invocation.getArgument(0);
+            runnable.run();
+            return null;
+        }).when(executor).execute(any(Runnable.class));
         view = new SessionListView(i18n, sessionListService, archiveProcessingService, executor);
+    }
+
+    /**
+     * Прокачивает очередь FX-потока: {@link javafx.concurrent.Task} доставляет
+     * {@code onSucceeded} через {@code Platform.runLater}.
+     */
+    private static void awaitJfx() throws InterruptedException {
+        for (int i = 0; i < 3; i++) {
+            CountDownLatch latch = new CountDownLatch(1);
+            Platform.runLater(latch::countDown);
+            assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     @Test
@@ -83,6 +103,7 @@ class SessionListViewTest {
         when(archiveProcessingService.summariesOf("s-1")).thenReturn(List.of(summary));
 
         view.refresh();
+        awaitJfx();
 
         ListView<SessionRef> sessions = (ListView<SessionRef>) field("sessionList");
         ListView<SummaryRef> summaries = (ListView<SummaryRef>) field("summaryList");
@@ -93,6 +114,7 @@ class SessionListViewTest {
         assertThat(delete.isDisabled()).isTrue();
 
         sessions.getSelectionModel().select(session);
+        awaitJfx();
         assertThat(summaries.getItems()).hasSize(1);
         assertThat(regenerate.isDisabled()).isTrue();
 
@@ -107,6 +129,7 @@ class SessionListViewTest {
         when(sessionListService.recent(SessionListView.RECENT_LIMIT)).thenReturn(List.of());
 
         view.refresh();
+        awaitJfx();
 
         Button create = (Button) field("createButton");
         assertThat(create.isDisabled()).isTrue();

@@ -11,9 +11,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.task.TaskExecutor;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.Optional;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Жизненный цикл сессии диалога на стороне UI (выделено из {@code ChatController}, FX-10):
@@ -39,6 +43,25 @@ public class SessionLifecycleCoordinator {
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
+
+    /**
+     * Планировщик для страховки завершения (05-audit-19). Переиспользуется, а не
+     * {@code CompletableFuture.delayedExecutor}: ENGINEERING §3.5 требует именованных пулов.
+     */
+    @Qualifier("sessionTimeoutScheduler")
+    private final TaskScheduler scheduler;
+
+    /**
+     * Страховка от зависшего HTTP: суммаризации даётся {@value #SHUTDOWN_WATCHDOG_SECONDS} с.
+     * Это не «таймаут на суммаризацию» (локальная модель на CPU легко уходит за минуту),
+     * а выход из клинча, когда Ollama не отвечает вовсе.
+     */
+    private static final long SHUTDOWN_WATCHDOG_SECONDS = 120;
+
+    /** Завершение выполняется ровно один раз: либо нормальный путь, либо watchdog. */
+    private final AtomicBoolean shutdownCompleted = new AtomicBoolean(false);
+
+    private ScheduledFuture<?> shutdownWatchdog;
 
     /**
      * Запускает завершение сессии в фоновом потоке {@code chat-llm-} (не в JavaFX Thread,
@@ -81,19 +104,56 @@ public class SessionLifecycleCoordinator {
     }
 
     /**
-     * Отменяет активную подписку и завершает сессию при закрытии приложения
-     * (шаг 01-04, WF-2 §4.1, {@code end_reason = shutdown}). Отмена стрима и
-     * сохранение частичного ответа идут через порт {@link ChatStreamCoordinator#abortAndPersistPartial()};
-     * {@code endActiveSession} вызовет его ещё раз (идемпотентно). Если процесс
-     * будет убит — сессия закроется как {@code crash} при следующем старте (FR-RP-05).
+     * Завершает сессию при закрытии приложения (шаг 01-04, WF-2 §4.1,
+     * {@code end_reason = shutdown}).
+     *
+     * <p><b>Асинхронно (05-audit-19).</b> Раньше {@code endActiveSession} выполнялся прямо
+     * на FX-потоке, включая LLM-суммаризацию: окно замирало на десятки секунд, а JavaFX
+     * не успевал закрыться — либо, наоборот, {@code context.close()} обрывал незавершённое
+     * завершение (пулы демонические, без {@code awaitTermination}).
+     *
+     * <p>Теперь на FX-потоке остаётся только то, что обязано быть там: отмена стрима,
+     * сохранение частичного ответа, индикация прогресса. Само завершение идёт на
+     * {@code chatExecutor}, а выход — из его {@code finally}, то есть строго после записи.
+     * Жёсткого таймаута на суммаризацию нет; страховка — watchdog
+     * {@value #SHUTDOWN_WATCHDOG_SECONDS} с на случай зависшего HTTP.
      */
     @EventListener
     public void onShutdown(ApplicationShutdownEvent event) {
+        // Отмена подписки и сохранение частичного ответа — быстрые операции под writer-lock.
         streamCoordinator.abortAndPersistPartial();
-        try {
-            sessionEndService.endActiveSession("shutdown");
-        } catch (RuntimeException ex) {
-            log.error("Не удалось завершить сессию при shutdown: {}", ex.getMessage(), ex);
+        chatView.showInfo(i18n.get("session.end.inprogress"));
+        chatView.setBusy(true);
+
+        shutdownWatchdog = scheduler.schedule(
+                () -> {
+                    log.error("Завершение сессии при закрытии не уложилось в {} с — принудительный выход",
+                            SHUTDOWN_WATCHDOG_SECONDS);
+                    completeShutdown(event);
+                },
+                Instant.now().plusSeconds(SHUTDOWN_WATCHDOG_SECONDS));
+
+        executor.execute(() -> {
+            try {
+                sessionEndService.endActiveSession("shutdown");
+            } catch (RuntimeException ex) {
+                log.error("Не удалось завершить сессию при shutdown: {}", ex.getMessage(), ex);
+            } finally {
+                completeShutdown(event);
+            }
+        });
+    }
+
+    /** Скрывает окно и останавливает JavaFX — ровно один раз (05-audit-19). */
+    private void completeShutdown(ApplicationShutdownEvent event) {
+        if (!shutdownCompleted.compareAndSet(false, true)) {
+            return;
         }
+        ScheduledFuture<?> watchdog = shutdownWatchdog;
+        if (watchdog != null) {
+            watchdog.cancel(false);
+        }
+        // Обработчик события приходит с фонового потока или планировщика — маршалим в FX.
+        Platform.runLater(event::onComplete);
     }
 }

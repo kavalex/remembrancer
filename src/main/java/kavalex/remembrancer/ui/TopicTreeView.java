@@ -1,6 +1,5 @@
 package kavalex.remembrancer.ui;
 
-import javafx.application.Platform;
 import javafx.scene.control.Label;
 import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
@@ -12,6 +11,8 @@ import kavalex.remembrancer.services.TopicSummary;
 import kavalex.remembrancer.services.TopicUiService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -24,8 +25,10 @@ import java.util.function.Consumer;
  * Выбор сообщается наружу через {@link #setTopicSelectedHandler}, чтобы {@link MainWindow}
  * связал дерево с панелью саммари, не заводя зависимости {@code services → ui}.
  *
- * <p>Чтение тем идёт через {@link TopicUiService} (граница {@code ui ∤ storage}), обновление
- * дерева — через {@link Platform#runLater} (ENGINEERING §3.5).
+ * <p>Чтение тем идёт через {@link TopicUiService} (граница {@code ui ∤ storage}); сам запрос
+ * выполняется на {@code chatExecutor}, а перестройка дерева — на FX-потоке через
+ * {@link FxTasks} (ENGINEERING §3.5). Синхронное чтение на FX-потоке подвешивало отрисовку
+ * при каждом обновлении темы (05-audit-18).
  */
 @Slf4j
 @Component
@@ -34,6 +37,8 @@ public class TopicTreeView {
 
     private final I18n i18n;
     private final TopicUiService topicUiService;
+    @Qualifier("chatExecutor")
+    private final TaskExecutor executor;
 
     private BorderPane root;
     private TreeView<TopicNode> treeView;
@@ -54,17 +59,22 @@ public class TopicTreeView {
 
     public void refresh() {
         ensureBuilt();
-        List<TopicSummary> topics = topicUiService.activeTopics();
-        Platform.runLater(() -> {
-            TreeItem<TopicNode> rootItem = new TreeItem<>(null);
-            rootItem.setExpanded(true);
-            rootItem.getChildren().add(new TreeItem<>(new TopicNode(null, i18n.get("topic.tree.all"))));
-            for (TopicSummary topic : topics) {
-                rootItem.getChildren().add(
-                        new TreeItem<>(new TopicNode(topic.topicId(), topic.displayName())));
-            }
-            treeView.setRoot(rootItem);
-        });
+        FxTasks.run(
+                executor,
+                topicUiService::activeTopics,
+                this::rebuildTree,
+                error -> log.warn("Не удалось обновить дерево тем: {}", error.getMessage()));
+    }
+
+    private void rebuildTree(List<TopicSummary> topics) {
+        TreeItem<TopicNode> rootItem = new TreeItem<>(null);
+        rootItem.setExpanded(true);
+        rootItem.getChildren().add(new TreeItem<>(new TopicNode(null, i18n.get("topic.tree.all"))));
+        for (TopicSummary topic : topics) {
+            rootItem.getChildren().add(
+                    new TreeItem<>(new TopicNode(topic.topicId(), topic.displayName())));
+        }
+        treeView.setRoot(rootItem);
     }
 
     private void ensureBuilt() {

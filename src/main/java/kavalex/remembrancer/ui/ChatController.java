@@ -57,10 +57,9 @@ public class ChatController {
         chatView.setTopicAssignRequest(topicId -> executor.execute(() -> {
             String sessionId = sessionService.getOrCreateActiveAtomicId();
             topicUiService.assignTopic(sessionId, topicId);
-            Platform.runLater(() -> {
-                topicPresenter.showTopicHeader(topicId);
-                topicPresenter.refreshTree();
-            });
+            // Заголовок читается из БД и обновляется уже здесь — на chatExecutor (C3).
+            topicPresenter.showTopicHeader(topicId);
+            topicPresenter.refreshTree();
         }));
         chatView.setTopicClearRequest(() -> executor.execute(() -> {
             String sessionId = sessionService.getOrCreateActiveAtomicId();
@@ -95,39 +94,55 @@ public class ChatController {
             return;
         }
 
-        String sessionId = sessionService.getOrCreateActiveAtomicId();
-        sessionService.touch();
-        Platform.runLater(() -> topicPresenter.showTopicHeader(sessionService.currentTopicId()));
-
         chatView.clearError();
         chatView.appendUser(text);
         chatView.setBusy(true);
 
+        // Весь пайплайн отправки — на chatExecutor (ENGINEERING §3.5): FX-поток не должен
+        // ждать SQLite. Пул однопоточный, поэтому порядок «сессия → touch → persist →
+        // роутер темы → стрим» сохраняется и после выноса с FX-потока.
+        executor.execute(() -> sendOnWorker(text));
+    }
+
+    /**
+     * Отправка реплики на фоновом потоке: сессия, запись реплики, маршрутизация темы и
+     * запуск стрима — в исходном порядке.
+     *
+     * @param text текст реплики пользователя (уже добавлен в UI)
+     */
+    private void sendOnWorker(String text) {
+        String sessionId;
         try {
+            sessionId = sessionService.getOrCreateActiveAtomicId();
+            sessionService.touch();
+
             // Реплика пользователя пишется до вызова LLM: при сбое LLM она остаётся
             // (I-22 / WF-1 §3.3). Ответ ассистента — после успешного завершения стрима.
             // Обе записи транзакционны и инкрементируют message_count (RawPersistService,
             // шаг 01-03). Ошибка записи → ERROR в UI, без очереди (WF-1 §3.3, D-FAIL-FAST).
             rawPersistService.persistUser(sessionId, text, Instant.now());
         } catch (RuntimeException ex) {
-            log.error("Не удалось сохранить реплику пользователя (sessionId={}): {}",
-                    sessionId, ex.getMessage(), ex);
-            chatView.showError(String.valueOf(ex.getMessage()));
-            chatView.setBusy(false);
+            log.error("Не удалось сохранить реплику пользователя: {}", ex.getMessage(), ex);
+            Platform.runLater(() -> {
+                chatView.showError(String.valueOf(ex.getMessage()));
+                chatView.setBusy(false);
+            });
             return;
         }
 
+        topicPresenter.showTopicHeader(sessionService.currentTopicId());
+
         // Роутер первого сообщения (шаг 03-05): тема определяется по первому сообщению
-        // сессии. Выполняется на executor, а не на FX-потоке. Сбой роутера не блокирует
-        // генерацию — реплика уже сохранена, пользователь получает сообщение об ошибке и
-        // обычный ответ ассистента (FR-G-07 «не блокирует», FR-D-06 «ошибка не блокирует»).
-        executor.execute(() -> routeTopic(sessionId, text));
+        // сессии. Сбой роутера не блокирует генерацию — реплика уже сохранена,
+        // пользователь получает сообщение об ошибке и обычный ответ ассистента
+        // (FR-G-07 «не блокирует», FR-D-06 «ошибка не блокирует»).
+        routeTopic(sessionId, text);
 
         // Input guardrails выполняются в цепочке советников dialogChatClient — до вызова
         // модели (D-GUARDRAILS-IN-CHAIN). При отказе стрим завершается
         // GuardrailDeniedException, и координатор показывает отказ вместо ответа.
         StringBuffer answer = new StringBuffer();
-        executor.execute(() -> streamCoordinator.startStream(sessionId, text, answer));
+        streamCoordinator.startStream(sessionId, text, answer);
     }
 
     /**
@@ -140,7 +155,8 @@ public class ChatController {
         try {
             String currentTopicId = sessionService.currentTopicId();
             TopicDecision decision = topicRouter.route(currentTopicId);
-            Platform.runLater(() -> topicPresenter.applyTopicDecision(decision));
+            // Решение применяется здесь же (фоновый поток); UI-обновления — внутри presenter'а.
+            topicPresenter.applyTopicDecision(decision);
         } catch (RuntimeException ex) {
             log.error("Не удалось определить тему сессии (sessionId={}): {}",
                     sessionId, ex.getMessage(), ex);
