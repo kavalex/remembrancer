@@ -17,8 +17,16 @@ import java.util.List;
  * запуске (шаг 00-06, D-A3, DATA_MODEL §5).
  *
  * <p>Существующие файлы не перезаписываются (пользовательские правки сохраняются).
- * На этом шаге создаётся только {@code dialog.md}; остальные задачи — по мере разработки.
- * Зависит от {@link WorkspaceInitializer} (инъекция конструктора задаёт порядок без
+ * Копируются все задачи диалога ({@code dialog}, {@code summarize}, {@code guard},
+ * {@code confidence}) и шаблоны знаний ({@code self}, {@code tools}, {@code repo},
+ * {@code general}).
+ *
+ * <p><b>Fail-fast.</b> Отсутствие шаблона в classpath или ошибка записи — это дефект
+ * поставки, а не пользовательская ситуация: слой инициализации обязан прервать старт
+ * ({@link WorkspaceInitializer}, {@link FlywayRunner} ведут себя так же). Тихий WARN
+ * здесь означал бы, что правки промптов пользователя молча игнорируются.
+ *
+ * <p>Зависит от {@link WorkspaceInitializer} (инъекция конструктора задаёт порядок без
  * {@code @Order}).
  */
 @Slf4j
@@ -60,14 +68,14 @@ public class PromptInitializer {
             }
             ClassPathResource resource = new ClassPathResource(location + name + ".md");
             if (!resource.exists()) {
-                log.warn("Шаблон {} не найден в classpath", resource.getPath());
-                continue;
+                throw new IllegalStateException(
+                        "Шаблон " + resource.getPath() + " отсутствует в classpath — сборка повреждена");
             }
             try (InputStream in = resource.getInputStream()) {
                 Files.copy(in, target);
                 log.info("Создан дефолтный файл {}", target);
             } catch (IOException e) {
-                log.warn("Не удалось создать файл {}: {}", target, e.getMessage());
+                throw new IllegalStateException("Не удалось создать файл " + target, e);
             }
         }
     }

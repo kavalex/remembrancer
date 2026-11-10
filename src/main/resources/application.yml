@@ -8,18 +8,16 @@ spring:
       - org.springframework.ai.model.chat.memory.repository.jdbc.autoconfigure.JdbcChatMemoryRepositoryAutoConfiguration
       # Пул соединений управляется вручную (Writer/Read, шаг 00-05).
       - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
-  datasource:
-    # Phase 12 — migrations
-    url: jdbc:sqlite:${user.home}/.remembrancer/remembrancer.db
-    driver-class-name: org.sqlite.JDBC
-  sql:
-    init:
-      mode: never
+  # spring.datasource.* и spring.sql.init.* здесь намеренно отсутствуют: при исключённой
+  # DataSourceAutoConfiguration они не биндятся. Источники истины:
+  #  - путь к БД          → WorkspaceInitializer.getDbPath()
+  #  - пулы writer/read   → WriterDataSourceConfig / ReadDataSourceConfig
+  #  - миграции           → FlywayRunner (locations/baseline/validate задаются кодом)
   flyway:
+    # НЕ мёртвая настройка: spring-boot-starter-flyway в classpath, и без этого флага
+    # FlywayAutoConfiguration применил бы миграции сам, вне порядка StartupInitializer.
+    # locations/baseline/validate здесь не указываем — они заданы кодом в FlywayRunner.
     enabled: false
-    locations: classpath:db/migration
-    baseline-on-migrate: false
-    validate-on-migrate: true
   ai:
     # ChatModel создаётся Spring AI Ollama starter'ом из spring.ai.ollama.* (шаг 00-06).
     # ChatClient создаём вручную (ChatClientConfig), поэтому автоконфигурация ChatClient отключена (D-A6).

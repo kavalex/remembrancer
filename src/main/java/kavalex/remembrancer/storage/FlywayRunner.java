@@ -3,6 +3,7 @@ package kavalex.remembrancer.storage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.output.MigrateResult;
 import org.springframework.stereotype.Component;
 
@@ -62,13 +63,35 @@ public class FlywayRunner {
 
     /**
      * Текущая версия схемы по истории Flyway (0, если нет применённых).
+     *
+     * <p>В {@code schema_version.version} — колонка {@code INTEGER}, поэтому пишется только
+     * мажорная часть. Если появится версионированная подверсия ({@code V2_1__…}), полный
+     * номер остаётся доступен через {@code flyway.info().current().getVersion().getVersion()},
+     * а факт потери точности фиксируется WARN в логе — иначе расхождение будет незаметным.
      */
-    private int currentVersion(Flyway flyway) {
+    int currentVersion(Flyway flyway) {
         var current = flyway.info().current();
         if (current == null || current.getVersion() == null) {
             return 0;
         }
-        return Integer.parseInt(current.getVersion().getVersion());
+        return schemaVersion(current.getVersion());
+    }
+
+    /**
+     * Извлекает мажорную часть версии миграции для записи в {@code schema_version}.
+     *
+     * @param version версия применённой миграции
+     * @return мажорная часть (например, {@code 2} для {@code V2} и {@code V2_1})
+     */
+    static int schemaVersion(MigrationVersion version) {
+        String full = version.getVersion();
+        if (full != null && full.contains(".")) {
+            int major = version.getMajor().intValueExact();
+            log.warn("Flyway: схема V{}, в schema_version пишется major={} (полная версия — через flyway.info())",
+                    full, major);
+            return major;
+        }
+        return version.getMajor().intValueExact();
     }
 
     /**
