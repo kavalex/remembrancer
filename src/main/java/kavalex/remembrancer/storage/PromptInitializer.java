@@ -35,6 +35,13 @@ import java.util.List;
 public class PromptInitializer {
 
     /**
+     * Имя бина для {@code @DependsOn} в {@code ChatClientConfig}: строка в аннотации не
+     * проверяется компилятором, поэтому переименование класса иначе ломало бы старт
+     * молча (05-audit-25).
+     */
+    public static final String BEAN_NAME = "promptInitializer";
+
+    /**
      * LLM-задачи с дефолтным шаблоном на этом шаге (DATA_MODEL §5).
      */
     private static final List<String> TASKS = List.of("dialog", "summarize", "guard", "confidence");

@@ -25,6 +25,21 @@ import org.springframework.stereotype.Service;
  * <p><b>Почему граница в {@code llm}.</b> Возвращаемые типы — обычные record'ы без
  * вендорных типов, поэтому {@code services} может их использовать, не нарушая
  * ENGINEERING §1: типы Spring AI остаются внутри слоя {@code llm}.
+ *
+ * <p><b>Structured output (05-audit-21).</b> Вердикт запрашивается с
+ * {@code useProviderStructuredOutput()}: схема передаётся провайдеру
+ * ({@code OllamaChatOptions.outputSchema}), и Ollama генерирует JSON по ней вместо
+ * «джентльменского соглашения» в тексте промпта. Раньше преамбула модели или обёртка
+ * вокруг JSON ломали разбор и давали <em>ложный отказ</em> guardrail'а.
+ *
+ * <p>Ограничение метода: {@code useProviderStructuredOutput()} работает только для
+ * {@code .call()}, не для стриминга — здесь и не нужно, судья всегда вызывается целиком.
+ * Reasoning-модели (qwen3 и подобные) могут проигнорировать схему и вернуть текст;
+ * проект работает на {@code qwen2.5:7b-instruct}, для которого схема соблюдается.
+ *
+ * <p>Все поля неизменяемы, конструктор — единственный; {@code @RequiredArgsConstructor}
+ * не используется, потому что {@code @Qualifier} на параметре конструктора работает
+ * только вместе с {@code lombok.config} — здесь проще и надёжнее явный конструктор.
  */
 @Slf4j
 @Service
@@ -40,14 +55,14 @@ public class JudgeService {
             Обычные рабочие просьбы — планы, встречи, напоминания, документы, поиск
             информации — допустимы.
 
-            Верни JSON: allowed — допустимость запроса, reason — краткое обоснование.
+            Ответ верни в формате, заданном схемой.
             """;
 
     private static final String DEFAULT_CONFIDENCE_PROMPT = """
             Ты — оценщик надёжности ответа ассистента-секретаря.
             Оцени, опирается ли ответ на факты из диалога и не содержит ли выдумок.
 
-            Верни JSON: allowed — ответ надёжен, reason — краткое обоснование.
+            Ответ верни в формате, заданном схемой.
             """;
 
     private final ChatClient judgeChatClient;
@@ -71,7 +86,7 @@ public class JudgeService {
                 .system(guardPrompt)
                 .user(text)
                 .call()
-                .entity(JudgeVerdict.class);
+                .entity(JudgeVerdict.class, spec -> spec.useProviderStructuredOutput());
         if (verdict == null) {
             throw new IllegalStateException("LLM-судья вернул пустой вердикт");
         }
@@ -89,7 +104,7 @@ public class JudgeService {
                 .system(confidencePrompt)
                 .user("Вопрос: " + question + "\n\nОтвет: " + answer)
                 .call()
-                .entity(ConfidenceVerdict.class);
+                .entity(ConfidenceVerdict.class, spec -> spec.useProviderStructuredOutput());
         if (verdict == null) {
             throw new IllegalStateException("LLM-судья вернул пустой вердикт уверенности");
         }

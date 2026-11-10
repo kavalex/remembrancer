@@ -1,6 +1,7 @@
 package kavalex.remembrancer.llm;
 
 import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.storage.PromptInitializer;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -40,7 +41,7 @@ public class ChatClientConfig {
             "Ты — суммаризатор диалогов. Выдели summary (1 абзац), facts, decisions, open_questions.";
 
     @Bean
-    @DependsOn("promptInitializer")
+    @DependsOn(PromptInitializer.BEAN_NAME)
     public ChatClient dialogChatClient(ChatModel chatModel,
                                        ChatMemory chatMemory,
                                        PromptLoader promptLoader,
@@ -56,14 +57,16 @@ public class ChatClientConfig {
     }
 
     @Bean
-    @DependsOn("promptInitializer")
+    @DependsOn(PromptInitializer.BEAN_NAME)
     public ChatClient summarizeChatClient(ChatModel chatModel,
                                           PromptLoader promptLoader,
                                           RemembrancerProperties properties) {
         var settings = properties.tasks().summarize();
         OllamaChatOptions.Builder options = OllamaChatOptions.builder()
                 .model(settings.model())
-                .temperature(settings.temperature());
+                .temperature(settings.temperature())
+                // 05-audit-23: контекст под задачу, а не общий 16k на каждый вызов.
+                .numCtx(settings.contextTokens());
         return ChatClient.builder(chatModel)
                 .defaultSystem(promptLoader.load("summarize", DEFAULT_SUMMARIZE_PROMPT))
                 .defaultOptions(options)
@@ -79,12 +82,13 @@ public class ChatClientConfig {
      * оценку уверенности.
      */
     @Bean
-    @DependsOn("promptInitializer")
+    @DependsOn(PromptInitializer.BEAN_NAME)
     public ChatClient judgeChatClient(ChatModel chatModel, RemembrancerProperties properties) {
         var settings = properties.judge();
         OllamaChatOptions.Builder options = OllamaChatOptions.builder()
                 .model(settings.model())
-                .temperature(settings.temperature());
+                .temperature(settings.temperature())
+                .numCtx(settings.contextTokens());
         return ChatClient.builder(chatModel)
                 .defaultOptions(options)
                 .build();

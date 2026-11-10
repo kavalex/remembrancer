@@ -67,7 +67,7 @@ public record RemembrancerProperties(
         reflection = reflection == null ? new Reflection(true, "0 0 2 * * *") : reflection;
         knowledge = knowledge == null ? new Knowledge("3m") : knowledge;
         guardrails = guardrails == null ? new Guardrails(4_000, List.of()) : guardrails;
-        judge = judge == null ? new Judge("qwen2.5:7b-instruct", 0.0, true) : judge;
+        judge = judge == null ? new Judge("qwen2.5:7b-instruct", 0.0, true, 4096) : judge;
         confidence = confidence == null ? new Confidence(0.6) : confidence;
         topics = topics == null ? new Topics(List.of()) : topics;
         preflight = preflight == null ? new Preflight(new Preflight.Checks(true, true)) : preflight;
@@ -79,7 +79,9 @@ public record RemembrancerProperties(
         images = images == null
                 ? new Images(10, List.of("png", "jpg", "jpeg", "gif", "webp", "svg"))
                 : images;
-        tasks = tasks == null ? new Tasks(new Tasks.Summarize("qwen2.5:7b-instruct", 0.1, 12_000)) : tasks;
+        tasks = tasks == null
+                ? new Tasks(new Tasks.Summarize("qwen2.5:7b-instruct", 0.1, 12_000, 8192))
+                : tasks;
     }
 
     public record Llm(
@@ -153,7 +155,15 @@ public record RemembrancerProperties(
              * Включить LLM-судью в input guardrail. Выключение оставляет только
              * детерминированные правила ({@link Guardrails}).
              */
-            @DefaultValue("true") boolean inputGuardEnabled
+            @DefaultValue("true") boolean inputGuardEnabled,
+
+            /**
+             * Размер контекстного окна для судьи (05-audit-23). Судья получает короткий
+             * текст (запрос или пару «вопрос/ответ»), поэтому 16k из
+             * {@code spring.ai.ollama.chat.num-ctx} — избыточный резерв памяти на каждый
+             * вызов. Ollama выделяет контекст под запрос целиком.
+             */
+            @DefaultValue("4096") @Positive int contextTokens
     ) {
     }
 
@@ -263,7 +273,9 @@ public record RemembrancerProperties(
             @Valid Summarize summarize
     ) {
         public Tasks {
-            summarize = summarize == null ? new Summarize("qwen2.5:7b-instruct", 0.1, 12_000) : summarize;
+            summarize = summarize == null
+                    ? new Summarize("qwen2.5:7b-instruct", 0.1, 12_000, 8192)
+                    : summarize;
         }
 
         public record Summarize(
@@ -271,9 +283,16 @@ public record RemembrancerProperties(
                 @DefaultValue("0.1") double temperature,
 
                 /**
-                 * Бюджет символов транскрипта для LLM (запас ниже num-ctx 16384; Step 02-01).
+                 * Бюджет символов транскрипта для LLM (Step 02-01).
                  */
-                @DefaultValue("12000") @Positive int transcriptMaxChars
+                @DefaultValue("12000") @Positive int transcriptMaxChars,
+
+                /**
+                 * Размер контекстного окна суммаризатора (05-audit-23): транскрипт
+                 * ограничен {@code transcriptMaxChars} (≈3–4k токенов), поэтому 8k
+                 * достаточно и вдвое экономнее общего дефолта 16384.
+                 */
+                @DefaultValue("8192") @Positive int contextTokens
         ) {
         }
     }
