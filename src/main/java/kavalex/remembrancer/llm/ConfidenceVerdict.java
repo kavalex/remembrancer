@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 /**
  * Оценка надёжности ответа ассистента от LLM-судьи (WF-21 точка №10, FR-JEV-07).
  *
- * <p>Structured output для {@code judgeChatClient}: {@code BeanOutputConverter}
+ * <p>Structured output для {@code judgeAnswerChatClient}: {@code BeanOutputConverter}
  * разбирает ответ модели в этот record ({@code .entity(ConfidenceVerdict.class)}).
  *
  * <p>Живёт в {@code llm}, а не в {@code services}: тип возвращает {@link JudgeService},

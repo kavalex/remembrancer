@@ -19,23 +19,33 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Тесты {@link JudgeService} (05-audit-21).
+ * Тесты {@link JudgeService} (05-audit-21, 05-audit-43).
  *
  * <p>Проверяется контракт structured output: вердикт запрашивается с
  * {@code useProviderStructuredOutput()} (схема уходит провайдеру, а не «в текст промпта»),
- * и пустой ответ модели трактуется как fail-fast {@link IllegalStateException}.
+ * пустой ответ модели трактуется как fail-fast {@link IllegalStateException}, а каждая
+ * задача идёт через свой клиент — у них разный резерв контекста.
  */
 @ExtendWith(MockitoExtension.class)
 class JudgeServiceTest {
 
     @Mock
-    private ChatClient judgeChatClient;
+    private ChatClient judgeInputChatClient;
 
     @Mock
-    private ChatClient.ChatClientRequestSpec requestSpec;
+    private ChatClient judgeAnswerChatClient;
 
     @Mock
-    private ChatClient.CallResponseSpec callSpec;
+    private ChatClient.ChatClientRequestSpec inputRequestSpec;
+
+    @Mock
+    private ChatClient.ChatClientRequestSpec answerRequestSpec;
+
+    @Mock
+    private ChatClient.CallResponseSpec inputCallSpec;
+
+    @Mock
+    private ChatClient.CallResponseSpec answerCallSpec;
 
     @Mock
     private ChatClient.EntityParamSpec entityParamSpec;
@@ -44,44 +54,80 @@ class JudgeServiceTest {
         PromptLoader promptLoader = mock(PromptLoader.class);
         when(promptLoader.load(anyString(), anyString()))
                 .thenAnswer(call -> call.getArgument(1));
-        return new JudgeService(judgeChatClient, promptLoader);
+        return new JudgeService(judgeInputChatClient, judgeAnswerChatClient, promptLoader);
     }
 
-    private void stubChain() {
-        when(judgeChatClient.prompt()).thenReturn(requestSpec);
-        when(requestSpec.system(anyString())).thenReturn(requestSpec);
-        when(requestSpec.user(anyString())).thenReturn(requestSpec);
-        when(requestSpec.call()).thenReturn(callSpec);
+    private void stubInputChain() {
+        when(judgeInputChatClient.prompt()).thenReturn(inputRequestSpec);
+        when(inputRequestSpec.system(anyString())).thenReturn(inputRequestSpec);
+        when(inputRequestSpec.user(anyString())).thenReturn(inputRequestSpec);
+        when(inputRequestSpec.call()).thenReturn(inputCallSpec);
+    }
+
+    private void stubAnswerChain() {
+        when(judgeAnswerChatClient.prompt()).thenReturn(answerRequestSpec);
+        when(answerRequestSpec.system(anyString())).thenReturn(answerRequestSpec);
+        when(answerRequestSpec.user(anyString())).thenReturn(answerRequestSpec);
+        when(answerRequestSpec.call()).thenReturn(answerCallSpec);
     }
 
     @Test
     void judgeInput_usesProviderStructuredOutput() {
-        stubChain();
-        when(callSpec.entity(eq(JudgeVerdict.class), any()))
+        stubInputChain();
+        when(inputCallSpec.entity(eq(JudgeVerdict.class), any()))
                 .thenReturn(new JudgeVerdict(true, "рабочий запрос"));
 
         JudgeVerdict verdict = service().judgeInput("Составь план на неделю");
 
         assertThat(verdict.allowed()).isTrue();
-        assertProviderStructuredOutputRequested(JudgeVerdict.class);
+        assertProviderStructuredOutputRequested(inputCallSpec, JudgeVerdict.class);
     }
 
     @Test
     void judgeAnswer_usesProviderStructuredOutput() {
-        stubChain();
-        when(callSpec.entity(eq(ConfidenceVerdict.class), any()))
+        stubAnswerChain();
+        when(answerCallSpec.entity(eq(ConfidenceVerdict.class), any()))
                 .thenReturn(new ConfidenceVerdict(0.9, "опирается на диалог"));
 
         ConfidenceVerdict verdict = service().judgeAnswer("Вопрос", "Ответ");
 
         assertThat(verdict.score()).isEqualTo(0.9);
-        assertProviderStructuredOutputRequested(ConfidenceVerdict.class);
+        assertProviderStructuredOutputRequested(answerCallSpec, ConfidenceVerdict.class);
+    }
+
+    /**
+     * 05-audit-43: входной фильтр и оценка уверенности идут через разные клиенты —
+     * у них разный {@code num_ctx}, а делить один клиент значит либо жечь память,
+     * либо молча обрезать длинный ответ.
+     */
+    @Test
+    void judgeInput_doesNotUseAnswerClient() {
+        stubInputChain();
+        when(inputCallSpec.entity(eq(JudgeVerdict.class), any()))
+                .thenReturn(new JudgeVerdict(true, "ок"));
+
+        service().judgeInput("текст");
+
+        verify(judgeInputChatClient).prompt();
+        verify(judgeAnswerChatClient, org.mockito.Mockito.never()).prompt();
+    }
+
+    @Test
+    void judgeAnswer_doesNotUseInputClient() {
+        stubAnswerChain();
+        when(answerCallSpec.entity(eq(ConfidenceVerdict.class), any()))
+                .thenReturn(new ConfidenceVerdict(0.9, "ок"));
+
+        service().judgeAnswer("вопрос", "ответ");
+
+        verify(judgeAnswerChatClient).prompt();
+        verify(judgeInputChatClient, org.mockito.Mockito.never()).prompt();
     }
 
     @Test
     void judgeInput_nullVerdict_failsFast() {
-        stubChain();
-        when(callSpec.entity(eq(JudgeVerdict.class), any())).thenReturn(null);
+        stubInputChain();
+        when(inputCallSpec.entity(eq(JudgeVerdict.class), any())).thenReturn(null);
 
         assertThatThrownBy(() -> service().judgeInput("текст"))
                 .isInstanceOf(IllegalStateException.class)
@@ -90,8 +136,8 @@ class JudgeServiceTest {
 
     @Test
     void judgeAnswer_nullVerdict_failsFast() {
-        stubChain();
-        when(callSpec.entity(eq(ConfidenceVerdict.class), any())).thenReturn(null);
+        stubAnswerChain();
+        when(answerCallSpec.entity(eq(ConfidenceVerdict.class), any())).thenReturn(null);
 
         assertThatThrownBy(() -> service().judgeAnswer("вопрос", "ответ"))
                 .isInstanceOf(IllegalStateException.class)
@@ -99,7 +145,8 @@ class JudgeServiceTest {
     }
 
     @SuppressWarnings("unchecked")
-    private void assertProviderStructuredOutputRequested(Class<?> verdictType) {
+    private void assertProviderStructuredOutputRequested(ChatClient.CallResponseSpec callSpec,
+                                                         Class<?> verdictType) {
         ArgumentCaptor<Consumer<ChatClient.EntityParamSpec>> captor =
                 ArgumentCaptor.forClass(Consumer.class);
         verify(callSpec).entity(eq(verdictType), captor.capture());

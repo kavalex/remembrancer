@@ -69,7 +69,7 @@ public record RemembrancerProperties(
         knowledge = knowledge == null ? new Knowledge("3m") : knowledge;
         guardrails = guardrails == null ? new Guardrails(4_000, List.of()) : guardrails;
         judge = judge == null ? new Judge("qwen2.5:7b-instruct", 0.0, true, 4096) : judge;
-        confidence = confidence == null ? new Confidence(0.6) : confidence;
+        confidence = confidence == null ? new Confidence(0.6, 8192) : confidence;
         topics = topics == null ? new Topics(List.of()) : topics;
         preflight = preflight == null ? new Preflight(new Preflight.Checks(true, true)) : preflight;
         pending = pending == null ? new Pending(4, List.of(1, 5, 15, 60)) : pending;
@@ -141,9 +141,12 @@ public record RemembrancerProperties(
     /**
      * LLM-судья (WF-21 точки №5, №9, №10).
      *
-     * <p>Один клиент {@code judgeChatClient} обслуживает две задачи с разными системными
-     * промптами: input guardrail и confidence gating. Модель — отдельная от диалоговой:
-     * судья работает на коротких текстах, поэтому меньше и дешевле (qwen2.5:7b).
+     * <p>Одна модель-судья обслуживает две задачи с разными системными промптами и
+     * <b>разным объёмом входа</b>: входной guardrail (короткий запрос) и confidence
+     * gating (весь ответ ассистента). Поэтому контекст задаётся отдельно —
+     * {@link #contextTokens()} здесь и {@link Confidence#contextTokens()} там
+     * (05-audit-43). Модель — отдельная от диалоговой: судья работает на коротких
+     * текстах, поэтому меньше и дешевле (qwen2.5:7b).
      */
     public record Judge(
             @DefaultValue("qwen2.5:7b-instruct") @NotBlank String model,
@@ -160,10 +163,11 @@ public record RemembrancerProperties(
             @DefaultValue("true") boolean inputGuardEnabled,
 
             /**
-             * Размер контекстного окна для судьи (05-audit-23). Судья получает короткий
-             * текст (запрос или пару «вопрос/ответ»), поэтому 16k из
+             * Контекст входного guardrail (05-audit-23, 05-audit-43). Вход ограничен
+             * {@code remembrancer.guardrails.max-length} (4000 символов ≈ 1300 токенов),
+             * поэтому 4096 даёт трёхкратный запас; 16k из
              * {@code spring.ai.ollama.chat.num-ctx} — избыточный резерв памяти на каждый
-             * вызов. Ollama выделяет контекст под запрос целиком.
+             * вызов, а Ollama выделяет контекст под запрос целиком.
              */
             @DefaultValue("4096") @Positive int contextTokens
     ) {
@@ -181,7 +185,15 @@ public record RemembrancerProperties(
              * Порог уверенности: при {@code score < threshold} в UI добавляется пометка
              * «Низкая уверенность, проверьте», ответ при этом не блокируется (WF-21 §23).
              */
-            @DefaultValue("0.6") @DecimalMin("0.0") @DecimalMax("1.0") double threshold
+            @DefaultValue("0.6") @DecimalMin("0.0") @DecimalMax("1.0") double threshold,
+
+            /**
+             * Контекст оценки уверенности (05-audit-43). На вход идёт весь ответ
+             * ассистента, а не короткий запрос: 8192 токена (≈25–30 тыс. символов)
+             * заведомо больше любого ответа локальной модели, поэтому вердикт не
+             * считается по молча обрезанному тексту.
+             */
+            @DefaultValue("8192") @Positive int contextTokens
     ) {
     }
 

@@ -54,7 +54,7 @@ public final class TestProperties {
         return new RemembrancerProperties(
                 d.workspace(), d.locale(), d.llm(), d.session(), d.reflection(), d.knowledge(),
                 d.guardrails(), d.judge(),
-                new RemembrancerProperties.Confidence(threshold),
+                new RemembrancerProperties.Confidence(threshold, d.confidence().contextTokens()),
                 d.topics(), d.preflight(), d.pending(),
                 d.externalTools(), d.websearch(), d.images(), d.tasks(), d.db());
     }

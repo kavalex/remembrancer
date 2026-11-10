@@ -24,7 +24,7 @@ import reactor.core.publisher.Flux;
  * {@code MessageChatMemoryAdvisor} ({@code +200}): отклонённая реплика не попадает в
  * историю диалога.
  *
- * <p><b>Отдельный клиент.</b> Судья работает на {@code judgeChatClient} через
+ * <p><b>Отдельный клиент.</b> Судья работает на {@code judgeInputChatClient} через
  * {@link JudgeService} — без advisors и без памяти, иначе вызов судьи рекурсивно
  * проходил бы через собственные guardrails.
  *

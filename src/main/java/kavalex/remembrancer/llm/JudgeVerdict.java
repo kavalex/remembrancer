@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 /**
  * Вердикт LLM-судьи по пользовательскому вводу (WF-21 точка №9, FR-D-13).
  *
- * <p>Structured output для {@code judgeChatClient}: {@code BeanOutputConverter}
+ * <p>Structured output для {@code judgeInputChatClient}: {@code BeanOutputConverter}
  * разбирает ответ модели в этот record ({@code .entity(JudgeVerdict.class)}), поэтому
  * JSON-схема в промпте не дублируется — её подставляет конвертер.
  *

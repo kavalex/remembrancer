@@ -22,10 +22,20 @@ import java.util.List;
  *   <li>{@code dialogChatClient} — собеседник, с памятью диалога, инструментами и
  *       input guardrails в цепочке советников;</li>
  *   <li>{@code summarizeChatClient} — суммаризация сессии (структурированный вывод);</li>
- *   <li>{@code judgeChatClient} — LLM-судья (input guardrail и confidence gating),
- *       без памяти и без инструментов: вызов судьи не должен проходить через
- *       советники диалога.</li>
+ *   <li>{@code judgeInputChatClient} — входной LLM-guardrail (короткий текст: длина
+ *       ограничена {@code remembrancer.guardrails.max-length});</li>
+ *   <li>{@code judgeAnswerChatClient} — оценка уверенности ответа (на вход идёт весь
+ *       ответ ассистента, поэтому контекст больше).</li>
  * </ul>
+ *
+ * <p><b>Почему судья разведён на два клиента (05-audit-43).</b> Контекст Ollama
+ * резервируется под {@code num_ctx} на каждый запрос, а у этих задач разный объём
+ * входа. Один клиент с общим {@code num_ctx} либо жёг память под входной фильтр, либо
+ * (при уменьшении) молча обрезал длинный ответ при оценке уверенности. Per-call
+ * {@code .options(...)} здесь неприменим: {@code DefaultChatClient.options(...)}
+ * <b>перезаписывает</b> {@code defaultOptions} целиком, теряя {@code model} и
+ * {@code temperature} задачи (проверено по исходникам 2.0.1).
+ *
  *
  * <p>Порядок советников задаётся их {@code getOrder()} (меньше — снаружи). Guardrails
  * стоят снаружи {@link MessageChatMemoryAdvisor}: отклонённая реплика не попадает в
@@ -74,23 +84,58 @@ public class ChatClientConfig {
     }
 
     /**
-     * Судья без советников и памяти: его вызовы не должны проходить через guardrails
-     * диалога (иначе рекурсия) и не должны засорять историю сессии.
+     * Входной LLM-guardrail: без советников и памяти — его вызовы не должны проходить
+     * через guardrails диалога (иначе рекурсия) и не должны засорять историю сессии.
      *
      * <p>Системный промпт задаётся при вызове ({@link JudgeService}), а не как
-     * {@code defaultSystem}: один клиент обслуживает две задачи — входной фильтр и
-     * оценку уверенности.
+     * {@code defaultSystem}: у задач судьи разные промпты схемы.
+     *
+     * <p>Контекст — {@code remembrancer.judge.context-tokens}: вход ограничен
+     * {@code remembrancer.guardrails.max-length}, поэтому запаса хватает.
      */
     @Bean
     @DependsOn(PromptInitializer.BEAN_NAME)
-    public ChatClient judgeChatClient(ChatModel chatModel, RemembrancerProperties properties) {
+    public ChatClient judgeInputChatClient(ChatModel chatModel, RemembrancerProperties properties) {
+        return judgeClient(chatModel, properties, properties.judge().contextTokens());
+    }
+
+    /**
+     * Оценка уверенности ответа: на вход идёт весь ответ ассистента, поэтому контекст
+     * из {@code remembrancer.confidence.context-tokens} (больше, чем у входного фильтра).
+     *
+     * <p>Остальные опции задачи (модель, температура) — из секции {@code judge}:
+     * это та же модель-судья, меняется только резерв контекста.
+     */
+    @Bean
+    @DependsOn(PromptInitializer.BEAN_NAME)
+    public ChatClient judgeAnswerChatClient(ChatModel chatModel, RemembrancerProperties properties) {
+        return judgeClient(chatModel, properties, properties.confidence().contextTokens());
+    }
+
+    private static ChatClient judgeClient(ChatModel chatModel, RemembrancerProperties properties,
+                                          int contextTokens) {
+        return ChatClient.builder(chatModel)
+                .defaultOptions(judgeOptions(properties, contextTokens).mutate())
+                .build();
+    }
+
+    /**
+     * Опции судьи для задачи с заданным резервом контекста.
+     *
+     * <p>Вынесено отдельным методом, чтобы контракт «модель и температура из секции
+     * {@code judge}, контекст — от задачи» можно было проверить тестом без поднятия
+     * контекста Spring и без сетевых вызовов.
+     *
+     * @param properties    конфигурация приложения
+     * @param contextTokens {@code num_ctx} для конкретной задачи
+     * @return готовые опции модели-судьи
+     */
+    static OllamaChatOptions judgeOptions(RemembrancerProperties properties, int contextTokens) {
         var settings = properties.judge();
-        OllamaChatOptions.Builder options = OllamaChatOptions.builder()
+        return OllamaChatOptions.builder()
                 .model(settings.model())
                 .temperature(settings.temperature())
-                .numCtx(settings.contextTokens());
-        return ChatClient.builder(chatModel)
-                .defaultOptions(options)
+                .numCtx(contextTokens)
                 .build();
     }
 }

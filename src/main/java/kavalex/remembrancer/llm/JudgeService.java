@@ -6,21 +6,23 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 /**
- * LLM-судья: единая точка вызова модели-судьи ({@code judgeChatClient}).
+ * LLM-судья: единая точка вызова модели-судьи.
  *
- * <p>Обслуживает две задачи WF-21 с разными системными промптами и разными схемами
- * ответа:
+ * <p>Обслуживает две задачи WF-21 с разными системными промптами, разными схемами
+ * ответа и <b>разными клиентами</b>:
  * <ul>
  *   <li><b>input guardrail</b> (точка №9) — допустим ли запрос пользователя,
- *       {@link JudgeVerdict};</li>
+ *       {@link JudgeVerdict}, клиент {@code judgeInputChatClient};</li>
  *   <li><b>confidence gating</b> (точка №10) — надёжен ли ответ ассистента,
- *       {@link ConfidenceVerdict}.</li>
+ *       {@link ConfidenceVerdict}, клиент {@code judgeAnswerChatClient}.</li>
  * </ul>
  *
- * <p><b>Почему отдельный сервис, а не два {@code ChatClient}-бина.</b> Модель,
- * температура и адрес провайдера у задач одинаковые; различается только системный
- * промпт. Два клиента дублировали бы настройку, а держать промпты в конфигурации
- * {@code ChatClient} нельзя — их правят без пересборки (D-A3).
+ * <p><b>Почему два клиента (05-audit-43).</b> Входной фильтр получает короткий запрос,
+ * а оценка уверенности — весь ответ ассистента: при общем {@code num_ctx} один из
+ * вызовов либо жёг лишнюю память, либо молча получал обрезанный текст. Модель и
+ * температура у задач общие (секция {@code remembrancer.judge}), различается только
+ * резерв контекста. Промпты при этом остаются в конструкторе, а не в конфигурации
+ * {@code ChatClient}: их правят без пересборки (D-A3).
  *
  * <p><b>Почему граница в {@code llm}.</b> Возвращаемые типы — обычные record'ы без
  * вендорных типов, поэтому {@code services} может их использовать, не нарушая
@@ -65,13 +67,16 @@ public class JudgeService {
             Ответ верни в формате, заданном схемой.
             """;
 
-    private final ChatClient judgeChatClient;
+    private final ChatClient judgeInputChatClient;
+    private final ChatClient judgeAnswerChatClient;
     private final String guardPrompt;
     private final String confidencePrompt;
 
-    public JudgeService(@Qualifier("judgeChatClient") ChatClient judgeChatClient,
+    public JudgeService(@Qualifier("judgeInputChatClient") ChatClient judgeInputChatClient,
+                        @Qualifier("judgeAnswerChatClient") ChatClient judgeAnswerChatClient,
                         PromptLoader promptLoader) {
-        this.judgeChatClient = judgeChatClient;
+        this.judgeInputChatClient = judgeInputChatClient;
+        this.judgeAnswerChatClient = judgeAnswerChatClient;
         this.guardPrompt = promptLoader.load("guard", DEFAULT_GUARD_PROMPT);
         this.confidencePrompt = promptLoader.load("confidence", DEFAULT_CONFIDENCE_PROMPT);
     }
@@ -82,7 +87,7 @@ public class JudgeService {
      * @throws IllegalStateException модель недоступна или вердикт не разобран (fail-fast)
      */
     public JudgeVerdict judgeInput(String text) {
-        JudgeVerdict verdict = judgeChatClient.prompt()
+        JudgeVerdict verdict = judgeInputChatClient.prompt()
                 .system(guardPrompt)
                 .user(text)
                 .call()
@@ -100,7 +105,7 @@ public class JudgeService {
      * @throws IllegalStateException модель недоступна или вердикт не разобран (fail-fast)
      */
     public ConfidenceVerdict judgeAnswer(String question, String answer) {
-        ConfidenceVerdict verdict = judgeChatClient.prompt()
+        ConfidenceVerdict verdict = judgeAnswerChatClient.prompt()
                 .system(confidencePrompt)
                 .user("Вопрос: " + question + "\n\nОтвет: " + answer)
                 .call()
