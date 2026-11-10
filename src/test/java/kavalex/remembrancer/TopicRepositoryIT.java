@@ -206,4 +206,46 @@ class TopicRepositoryIT {
         assertThrows(org.springframework.dao.DataAccessException.class,
                 () -> topicRepository.insert(TopicRow.active("dup", "Вторая", null)));
     }
+
+    // --- идемпотентная вставка (05-audit-47) ---
+
+    @Test
+    void insertIfAbsent_returnsInsertedRowWhenIdIsFree() {
+        TopicRow inserted = topicRepository.insertIfAbsent(TopicRow.active("new-topic", "Новая", null));
+
+        assertEquals("new-topic", inserted.topicId());
+        assertEquals("Новая", inserted.displayName());
+        assertEquals(1, countById("new-topic"));
+    }
+
+    /**
+     * Конфликт не должен ни падать, ни перезаписывать существующую тему: возвращается
+     * строка из БД (её {@code displayName} показывается в UI вместо введённого текста).
+     */
+    @Test
+    void insertIfAbsent_returnsExistingRowOnConflict() {
+        topicRepository.insert(TopicRow.active("rabota", "Работа", null));
+
+        TopicRow result = topicRepository.insertIfAbsent(
+                TopicRow.active("rabota", "Работа (новая формулировка)", null));
+
+        assertEquals("rabota", result.topicId());
+        assertEquals("Работа", result.displayName(), "существующая тема не перезаписана");
+        assertEquals(1, countById("rabota"), "дубль не создан");
+    }
+
+    @Test
+    void insertIfAbsent_isIdempotentAcrossRepeatedCalls() {
+        topicRepository.insertIfAbsent(TopicRow.active("proekty", "Проекты", null));
+        topicRepository.insertIfAbsent(TopicRow.active("proekty", "Проекты", null));
+        topicRepository.insertIfAbsent(TopicRow.active("proekty", "Проекты", null));
+
+        assertEquals(1, countById("proekty"));
+    }
+
+    private int countById(String topicId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM topics WHERE topic_id = ?", Integer.class, topicId);
+        return count == null ? 0 : count;
+    }
 }

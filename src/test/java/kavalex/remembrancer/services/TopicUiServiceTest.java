@@ -13,7 +13,6 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
-import java.util.Optional;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,13 +66,16 @@ class TopicUiServiceTest {
     @Test
     void createAndAssign_insertsActiveTopicThenAssigns() {
         runSupplierUnderLock();
+        // Свободный id: порт вставил и вернул переданную строку.
+        when(topicRepository.insertIfAbsent(any(TopicRow.class)))
+                .thenAnswer(call -> call.getArgument(0));
 
         TopicSummary assigned = service.createAndAssign("Оплата счетов", "session-1");
 
         assertThat(assigned.topicId()).isEqualTo("oplata-schetov");
         assertThat(assigned.displayName()).isEqualTo("Оплата счетов");
         ArgumentCaptor<TopicRow> row = ArgumentCaptor.forClass(TopicRow.class);
-        verify(topicRepository).insert(row.capture());
+        verify(topicRepository).insertIfAbsent(row.capture());
         verify(sessionRepository).assignTopic("session-1", "oplata-schetov");
 
         assertThat(row.getValue().topicId()).isEqualTo("oplata-schetov");
@@ -85,21 +87,19 @@ class TopicUiServiceTest {
 
     /**
      * 05-audit-45: второе «Работа» не создаёт дубль в дереве тем — id совпадает,
-     * значит для пользователя это одна тема. Раньше здесь был либо constraint violation,
-     * либо неотличимый дубль {@code rabota-2}.
+     * значит для пользователя это одна тема. Порт возвращает существующую строку.
      */
     @Test
     void createAndAssign_whenTopicIdExists_reusesExistingTopic() {
         runSupplierUnderLock();
-        when(topicRepository.findById("rabota"))
-                .thenReturn(Optional.of(new TopicRow("rabota", "Работа", null,
-                        Instant.parse("2026-01-01T00:00:00Z"), TopicRow.STATUS_ACTIVE)));
+        when(topicRepository.insertIfAbsent(any(TopicRow.class)))
+                .thenReturn(new TopicRow("rabota", "Работа", null,
+                        Instant.parse("2026-01-01T00:00:00Z"), TopicRow.STATUS_ACTIVE));
 
         TopicSummary assigned = service.createAndAssign("Работа", "session-1");
 
         assertThat(assigned.topicId()).isEqualTo("rabota");
         assertThat(assigned.displayName()).isEqualTo("Работа");
-        verify(topicRepository, never()).insert(any());
         verify(sessionRepository).assignTopic("session-1", "rabota");
     }
 
@@ -107,19 +107,37 @@ class TopicUiServiceTest {
     void createAndAssign_whenTopicIdExists_returnsDisplayNameOfExistingTopic() {
         runSupplierUnderLock();
         // Пользователь набрал иначе («работа»), но id тот же — заголовок берётся из БД.
-        when(topicRepository.findById("rabota"))
-                .thenReturn(Optional.of(new TopicRow("rabota", "Работа (проект)", null,
-                        Instant.parse("2026-01-01T00:00:00Z"), TopicRow.STATUS_ACTIVE)));
+        when(topicRepository.insertIfAbsent(any(TopicRow.class)))
+                .thenReturn(new TopicRow("rabota", "Работа (проект)", null,
+                        Instant.parse("2026-01-01T00:00:00Z"), TopicRow.STATUS_ACTIVE));
 
         TopicSummary assigned = service.createAndAssign("работа", "session-1");
 
         assertThat(assigned.displayName()).isEqualTo("Работа (проект)");
-        verify(topicRepository, never()).insert(any());
+    }
+
+    /**
+     * 05-audit-47: в сценарии создания темы сервис не читает через репозиторий вовсе —
+     * иначе чтение шло бы через read-пул внутри writer-транзакции
+     * (D-READ-POOL-JDBCTEMPLATE). Разрешение конфликта — внутри порта.
+     */
+    @Test
+    void createAndAssign_doesNotReadThroughRepository() {
+        runSupplierUnderLock();
+        when(topicRepository.insertIfAbsent(any(TopicRow.class)))
+                .thenAnswer(call -> call.getArgument(0));
+
+        service.createAndAssign("Проекты", "session-1");
+
+        verify(topicRepository, never()).findById(any());
+        verify(topicRepository, never()).findActive();
     }
 
     @Test
     void createAndAssign_runsUnderWriteLock() {
         runSupplierUnderLock();
+        when(topicRepository.insertIfAbsent(any(TopicRow.class)))
+                .thenAnswer(call -> call.getArgument(0));
 
         service.createAndAssign("Проекты", "session-1");
 
@@ -129,6 +147,8 @@ class TopicUiServiceTest {
     @Test
     void createAndAssign_whenAssignFails_propagatesAndFailsFast() {
         runSupplierUnderLock();
+        when(topicRepository.insertIfAbsent(any(TopicRow.class)))
+                .thenAnswer(call -> call.getArgument(0));
         doThrow(new RuntimeException("assign failed"))
                 .when(sessionRepository).assignTopic(any(), any());
 

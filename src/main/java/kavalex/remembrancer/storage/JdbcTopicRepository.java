@@ -61,6 +61,39 @@ public class JdbcTopicRepository implements TopicRepository {
                 row.status());
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Два шага в одной транзакции вызывающего: {@code INSERT ... ON CONFLICT DO NOTHING}
+     * (0 строк при конфликте), затем чтение существующей строки <b>через writer-шаблон</b> —
+     * это чтение внутри транзакции, read-пул здесь запрещён (D-READ-POOL-JDBCTEMPLATE).
+     * Гонки нет: writer-пул односоединённый, а весь сценарий идёт под writer-lock.
+     */
+    @Override
+    public TopicRow insertIfAbsent(TopicRow row) {
+        int inserted = jdbcTemplate.update(
+                "INSERT INTO topics(" + COLUMNS + ") VALUES (?, ?, ?, ?, ?)"
+                        + " ON CONFLICT(topic_id) DO NOTHING",
+                row.topicId(),
+                row.displayName(),
+                row.description(),
+                row.created().toString(),
+                row.status());
+        return inserted > 0 ? row : findByIdOnWriter(row.topicId());
+    }
+
+    /** Чтение внутри транзакции: writer-шаблон обязателен (D-READ-POOL-JDBCTEMPLATE). */
+    private TopicRow findByIdOnWriter(String topicId) {
+        List<TopicRow> rows = jdbcTemplate.query(
+                "SELECT " + COLUMNS + " FROM topics WHERE topic_id = ?",
+                TOPIC_ROW_MAPPER,
+                topicId);
+        // Конфликт вставки гарантирует существование строки, но проверка убирает
+        // зависимость от парсера: пусть наружу уйдёт внятная ошибка, а не NoSuchElementException.
+        return rows.stream().findFirst().orElseThrow(() -> new IllegalStateException(
+                "Конфликт вставки темы, но строка не найдена: " + topicId));
+    }
+
     @Override
     public void updateStatus(String topicId, String status) {
         int updated = jdbcTemplate.update(
