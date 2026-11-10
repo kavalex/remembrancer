@@ -82,7 +82,10 @@ public class PromptInitializer {
                 Files.copy(in, target);
                 log.info("Создан дефолтный файл {}", target);
             } catch (IOException e) {
-                throw new IllegalStateException("Не удалось создать файл " + target, e);
+                throw new IllegalStateException(
+                        "Не удалось создать файл " + target
+                                + " — проверьте права на запись в каталог "
+                                + target.getParent(), e);
             }
         }
     }

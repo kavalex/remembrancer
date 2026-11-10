@@ -206,6 +206,7 @@
 - Retry по событию.
 - Ручной retry: `/pending`, `/retry <id>`, `/retry all`, `/cancel <id>`.
 - **`OverlayBlocker`** — блокировка UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Шаги `reflect-*` не блокируют UI; статус — в статус-баре.
+- **Блокировка записей, а не только UI.** Суммаризация в `SessionEndService` выполняется под writer-lock вместе с LLM-вызовом, поэтому на время завершения блокируются **все** записи (не только UI). Фриз окна устранён в 05-audit-19 (завершение ушло на `chatExecutor`, прогресс + watchdog 120 с в `SessionLifecycleCoordinator`), но сама блокировка остаётся: задача фазы — снять её (очередь/`PendingOperationsService`), а не только скрыть симптом.
 - Отображение очереди в статус-баре и чате.
 
 **Критерий:** критичные проверки при старте; NLI блокирует запуск при включённой рефлексии; **seed-строки `soul`/`user_profile` присутствуют и восстанавливаются при удалении**; при провале LLM операция в очередь с `attempts = 1` (кроме `dialog`); auto-retry; команды работают; `failed` после 4; UI блокируется только при `archive/summarize/persist`.
@@ -318,6 +319,7 @@
 
 **Содержание:**
 - Flyway-миграции; **единственная версия схемы БД — таблица `schema_version`** (D-ALL-IN-SQLITE). Имя `db_schema_version` как таблицы/поля не используется.
+  - **Известное ограничение (05-audit-10):** колонка `schema_version.version` — `INTEGER`, в неё пишется только мажорная часть версии миграции (`FlywayRunner.schemaVersion`), при подверсии (`V2_1__…`) в лог уходит WARN. Точная версия всегда доступна в `flyway_schema_history`. Таблица **никем не читается** (проверено grep) — решение фазы: либо удалить её как дубль Flyway, либо пересобрать как `TEXT` (SQLite не поддерживает `ALTER TYPE`).
 - Бэкап `remembrancer.db` перед миграцией.
 - Dry-run и откат из бэкапа.
 - **Миграция `chat_memory`** (D-CHAT-MEMORY-SCHEMA-LOCK): при обновлении версии Spring AI — обязательная проверка схемы до мёржа.

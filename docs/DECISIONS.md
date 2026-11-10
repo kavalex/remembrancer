@@ -488,6 +488,26 @@
 
 ---
 
+## 10a. Аудит 05 (fixup, 2026-11-10)
+
+### D-JUDGE-PER-TASK-CONTEXT. Судья — два клиента, контекст от задачи
+- **Причина:** один `judgeChatClient` обслуживал входной guardrail (короткий запрос) и оценку уверенности (весь ответ ассистента) с общим `num_ctx`. При 16384 оба вызова жгли память; при уменьшении до 4096 длинный ответ молча обрезался и вердикт считался по неполному тексту.
+- **Правило:** `judgeInputChatClient` (`remembrancer.judge.context-tokens`, 4096) и `judgeAnswerChatClient` (`remembrancer.confidence.context-tokens`, 8192). Модель и температура общие — секция `judge`.
+- **Запрет:** per-call `.options(...)` для локального переопределения. В Spring AI 2.0.1 `DefaultChatClient.options(...)` **перезаписывает** `defaultOptions` целиком, теряя `model` и `temperature` задачи (`DefaultChatClient:1011-1013`; `combineWith` применяется только в пути `prompt(Prompt)`).
+- **Проверка:** `JudgeServiceTest`, `ChatClientConfigTest`.
+
+### D-TOPIC-IDEMPOTENT-ASSIGN. Тема с совпадающим id переиспользуется
+- **Причина:** `topic_id` — kebab-case имени, поэтому второе «Работа» давало constraint violation, а после добавления суффиксов — неотличимый дубль в дереве тем (`rabota`, `rabota-2` с одинаковым `display_name`).
+- **Правило:** `TopicUiService.createAndAssign` — find-or-create внутри одной транзакции под writer-lock; при совпадении id привязывается существующая тема. Возвращается `TopicSummary` фактически привязанной темы, UI показывает её `displayName`, а не введённый текст.
+- **Проверка:** `TopicUiServiceTest` (переиспользование, `insert` не вызывается).
+
+### D-SHUTDOWN-TWO-PHASE-EVENTS. Завершение приложения — два события
+- **Причина:** `ApplicationShutdownEvent` нёс `Runnable onComplete`, то есть факт-событие было командой с продолжением: координатор жизненного цикла знал про `Stage` и порядок выхода.
+- **Правило:** `ApplicationShutdownEvent` — запрос; `ShutdownCompletedEvent` — факт (публикуется ровно один раз, гонка «нормальный путь vs watchdog» гасится `AtomicBoolean`). `MainWindow` слушает факт и делает `stage.hide()` + `Platform.exit()` в FX-потоке. Watchdog хранится в `AtomicReference` (пишется на FX, читается из планировщика).
+- **Проверка:** `SessionLifecycleCoordinatorTest`.
+
+---
+
 ## 11. Редакционные правки (без новых D-*)
 
 Следующие правки внесены по итогам ревизии документации. Они не меняют нормативных решений и не требуют новых `D-*`:
