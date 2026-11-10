@@ -1,10 +1,10 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.llm.LlmRuntimeInfo;
 import kavalex.remembrancer.storage.EmbeddingRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.embedding.EmbeddingModel;
-import org.springframework.ai.model.ollama.autoconfigure.OllamaEmbeddingProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,10 +43,10 @@ public class EmbeddingService {
     /** Область эмбеддингов знаний (объявлена здесь, используется в шаге 05-08). */
     public static final String KNOWLEDGE_SCOPE = "knowledge";
 
-    // Имя модели берётся из биндинга Spring AI Ollama starter'а
-    // (spring.ai.ollama.embedding.model, application.yml — единственный источник),
-    // без @Value и без дубля дефолта «класс/yml» (ENGINEERING §3.3, §8; FX-05).
-    private final OllamaEmbeddingProperties ollamaEmbeddingProperties;
+    // Имя модели берётся через LlmRuntimeInfo — единственную точку соприкосновения
+    // с autoconfigure-классами Spring AI (spring.ai.ollama.embedding.model в application.yml —
+    // единственный источник значения, без дубля дефолта «класс/yml», ENGINEERING §3.3, §8; FX-05).
+    private final LlmRuntimeInfo llmRuntimeInfo;
 
     private final EmbeddingModel model;
     private final EmbeddingRepository embeddingRepository;
@@ -99,7 +99,7 @@ public class EmbeddingService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void storeSummaryEmbedding(String summaryId, float[] vector) {
         embeddingRepository.upsert(SUMMARY_SCOPE, summaryId,
-                ollamaEmbeddingProperties.getModel(), vector);
+                llmRuntimeInfo.embeddingModel(), vector);
     }
 
     /**
@@ -124,7 +124,7 @@ public class EmbeddingService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void storeArtifactEmbedding(String artifactId, float[] vector) {
         embeddingRepository.upsert(ARTIFACT_SCOPE, artifactId,
-                ollamaEmbeddingProperties.getModel(), vector);
+                llmRuntimeInfo.embeddingModel(), vector);
     }
 
     /**
@@ -149,6 +149,6 @@ public class EmbeddingService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void storeKnowledgeEmbedding(String knowledgeId, float[] vector) {
         embeddingRepository.upsert(KNOWLEDGE_SCOPE, knowledgeId,
-                ollamaEmbeddingProperties.getModel(), vector);
+                llmRuntimeInfo.embeddingModel(), vector);
     }
 }

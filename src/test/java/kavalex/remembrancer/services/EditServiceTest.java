@@ -1,11 +1,11 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.services.NotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.EmptyResultDataAccessException;
 
 import java.util.Optional;
 
@@ -173,10 +173,10 @@ class EditServiceTest {
 
     @Test
     void save_missingSummaryPropagatesException() {
-        org.mockito.Mockito.doThrow(new EmptyResultDataAccessException(1))
+        org.mockito.Mockito.doThrow(new NotFoundException("не найдено"))
                 .when(summaryService).applyEdit("missing", "тело");
 
-        assertThrows(EmptyResultDataAccessException.class,
+        assertThrows(NotFoundException.class,
                 () -> editService.save(EditEntity.SUMMARY, "missing", "тело"));
     }
 

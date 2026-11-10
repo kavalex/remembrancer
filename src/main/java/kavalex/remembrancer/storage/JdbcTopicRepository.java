@@ -2,6 +2,7 @@ package kavalex.remembrancer.storage;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -67,7 +68,7 @@ public class JdbcTopicRepository implements TopicRepository {
                 status,
                 topicId);
         if (updated == 0) {
-            throw new org.springframework.dao.EmptyResultDataAccessException(
+            throw new EmptyResultDataAccessException(
                     "Тема не найдена: " + topicId, 1);
         }
     }
@@ -79,7 +80,7 @@ public class JdbcTopicRepository implements TopicRepository {
                 embedding,
                 topicId);
         if (updated == 0) {
-            throw new org.springframework.dao.EmptyResultDataAccessException(
+            throw new EmptyResultDataAccessException(
                     "Тема не найдена: " + topicId, 1);
         }
     }

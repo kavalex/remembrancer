@@ -1,6 +1,8 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.llm.LlmRuntimeInfo;
 import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.storage.SqliteHealthProbe;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import kavalex.remembrancer.web.OllamaTags;
 import kavalex.remembrancer.web.OllamaTagsClient;
@@ -9,28 +11,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
-import org.springframework.ai.model.ollama.autoconfigure.OllamaConnectionProperties;
 
-import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.DatabaseMetaData;
-import java.sql.ResultSet;
-import java.sql.Statement;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
 
 @ExtendWith(MockitoExtension.class)
 class StartupCheckerTest {
 
     @Mock
-    private DataSource dataSource;
+    private SqliteHealthProbe sqliteHealthProbe;
 
     @Mock
     private WorkspaceInitializer workspaceInitializer;
@@ -39,6 +33,9 @@ class StartupCheckerTest {
 
     @Mock
     private OllamaTagsClient ollamaTagsClient;
+
+    @Mock
+    private LlmRuntimeInfo llmRuntimeInfo;
 
     private StartupChecker checker;
 
@@ -55,34 +52,22 @@ class StartupCheckerTest {
     }
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         properties = preflightOn();
 
-        OllamaConnectionProperties connectionProperties = new OllamaConnectionProperties();
-        connectionProperties.setBaseUrl("http://localhost:11434");
-        OllamaChatProperties chatProperties = new OllamaChatProperties();
-        chatProperties.setModel("qwen2.5:14b-instruct");
-
         checker = new StartupChecker(
-                dataSource,
+                sqliteHealthProbe,
                 workspaceInitializer,
                 properties,
                 ollamaTagsClient,
-                connectionProperties,
-                chatProperties);
+                llmRuntimeInfo);
 
-        Connection connection = mock(Connection.class);
-        Statement statement = mock(Statement.class);
-        ResultSet resultSet = mock(ResultSet.class);
-        DatabaseMetaData metaData = mock(DatabaseMetaData.class);
-        lenient().when(dataSource.getConnection()).thenReturn(connection);
-        lenient().when(connection.createStatement()).thenReturn(statement);
-        lenient().when(connection.getMetaData()).thenReturn(metaData);
-        lenient().when(metaData.getDatabaseProductVersion()).thenReturn("3.40.0");
-        lenient().when(statement.executeQuery("SELECT 1")).thenReturn(resultSet);
-        lenient().when(resultSet.next()).thenReturn(true);
-        lenient().when(statement.executeQuery("SELECT vec_version()")).thenReturn(resultSet);
-        lenient().when(resultSet.getString(1)).thenReturn("v0.1.9");
+        // Диагностика хранилища вынесена в порт storage (05-audit-13): SQL-детали больше
+        // не проверяются в тесте сервиса, только маппинг результата в CheckItem.
+        lenient().when(sqliteHealthProbe.productVersion()).thenReturn("3.40.0");
+        lenient().when(sqliteHealthProbe.vecVersion()).thenReturn("v0.1.9");
+        lenient().when(llmRuntimeInfo.baseUrl()).thenReturn("http://localhost:11434");
+        lenient().when(llmRuntimeInfo.chatModel()).thenReturn("qwen2.5:14b-instruct");
     }
 
     @Test
@@ -108,6 +93,34 @@ class StartupCheckerTest {
 
         assertFalse(result.ok());
         assertTrue(result.failedCritical().contains(StartupChecker.LLM));
+    }
+
+    @Test
+    void check_sqliteUnavailable_returnsFail() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(true, null, List.of("qwen2.5:14b-instruct")));
+        lenient().when(sqliteHealthProbe.productVersion())
+                .thenThrow(new IllegalStateException("SQLite нет"));
+
+        CheckResult result = checker.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.SQLITE));
+    }
+
+    @Test
+    void check_vec0Unavailable_returnsFail() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(true, null, List.of("qwen2.5:14b-instruct")));
+        lenient().when(sqliteHealthProbe.vecVersion())
+                .thenThrow(new IllegalStateException("vec0 нет"));
+
+        CheckResult result = checker.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.SQLITE_VEC));
     }
 
     @Test

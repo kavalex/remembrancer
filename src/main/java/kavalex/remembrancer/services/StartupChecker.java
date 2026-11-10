@@ -1,21 +1,17 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.llm.LlmRuntimeInfo;
 import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.storage.SqliteHealthProbe;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import kavalex.remembrancer.web.OllamaTags;
 import kavalex.remembrancer.web.OllamaTagsClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
-import org.springframework.ai.model.ollama.autoconfigure.OllamaConnectionProperties;
 import org.springframework.stereotype.Service;
 
-import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.ResultSet;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -44,19 +40,18 @@ public class StartupChecker {
 
     private static final long MIN_FREE_BYTES = 1024L * 1024 * 1024; // 1 GB
 
-    private final DataSource dataSource;
+    private final SqliteHealthProbe sqliteHealthProbe;
     private final WorkspaceInitializer workspaceInitializer;
     private final RemembrancerProperties properties;
     private final OllamaTagsClient ollamaTagsClient;
-    private final OllamaConnectionProperties ollamaConnectionProperties;
-    private final OllamaChatProperties ollamaChatProperties;
+    private final LlmRuntimeInfo llmRuntimeInfo;
 
     private String baseUrl() {
-        return ollamaConnectionProperties.getBaseUrl();
+        return llmRuntimeInfo.baseUrl();
     }
 
     private String model() {
-        return ollamaChatProperties.getModel();
+        return llmRuntimeInfo.chatModel();
     }
 
     /**
@@ -114,30 +109,22 @@ public class StartupChecker {
     }
 
     private CheckItem checkSqlite() {
-        try (Connection connection = dataSource.getConnection();
-             Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery("SELECT 1")) {
-            rs.next();
-            String version = connection.getMetaData().getDatabaseProductVersion();
+        try {
+            String version = sqliteHealthProbe.productVersion();
             return new CheckItem(SQLITE, CheckCategory.CRITICAL, CheckStatus.OK,
                     "sqlite: OK (version " + version + ")");
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             return new CheckItem(SQLITE, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "sqlite: недоступна (" + e.getMessage() + ")");
         }
     }
 
     private CheckItem checkVec0() {
-        try (Connection connection = dataSource.getConnection();
-             Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery("SELECT vec_version()")) {
-            if (!rs.next() || rs.getString(1) == null) {
-                return new CheckItem(SQLITE_VEC, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                        "sqlite-vec: vec_version() не вернул значение");
-            }
+        try {
+            String version = sqliteHealthProbe.vecVersion();
             return new CheckItem(SQLITE_VEC, CheckCategory.CRITICAL, CheckStatus.OK,
-                    "sqlite-vec: OK (" + rs.getString(1) + ")");
-        } catch (Exception e) {
+                    "sqlite-vec: OK (" + version + ")");
+        } catch (RuntimeException e) {
             return new CheckItem(SQLITE_VEC, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "sqlite-vec: недоступен (" + e.getMessage() + ")");
         }

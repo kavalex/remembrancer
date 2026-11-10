@@ -1,5 +1,6 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.storage.ProfileRepository;
 import kavalex.remembrancer.storage.ProfileRepository.Profile;
 import kavalex.remembrancer.storage.ProfileRepository.Soul;
@@ -8,7 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -107,7 +107,7 @@ class ProfileServiceTest {
     void updateProfile_missingRowThrows() {
         when(profileRepository.updateProfile(anyString(), any(Instant.class))).thenReturn(0);
 
-        assertThrows(EmptyResultDataAccessException.class,
+        assertThrows(NotFoundException.class,
                 () -> profileService.updateProfile("## Интересы\n\n- Go"));
     }
 
@@ -127,7 +127,7 @@ class ProfileServiceTest {
     void updateSoul_missingRowThrows() {
         when(profileRepository.findSoul()).thenReturn(Optional.empty());
 
-        assertThrows(EmptyResultDataAccessException.class,
+        assertThrows(NotFoundException.class,
                 () -> profileService.updateSoul("## Характер"));
     }
 }

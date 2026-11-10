@@ -1,5 +1,6 @@
 package kavalex.remembrancer.core;
 
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.llm.DialogToolProvider;
 import kavalex.remembrancer.services.ArtifactService;
 import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
@@ -20,7 +21,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.dao.EmptyResultDataAccessException;
 
 import java.lang.reflect.Method;
 import java.time.Instant;
@@ -409,7 +409,7 @@ class RetrievalServiceTest {
     @Test
     void promoteToKnowledge_missingArtifactReturnsErrorString() {
         when(knowledgeService.promoteFromArtifact("ar-missing", KnowledgeCategory.GENERAL, null))
-                .thenThrow(new EmptyResultDataAccessException(1));
+                .thenThrow(new NotFoundException("не найдено"));
 
         String result = retrievalService.promoteToKnowledge("ar-missing", "general", null);
 

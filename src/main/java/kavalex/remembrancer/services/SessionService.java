@@ -1,11 +1,11 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.llm.LlmRuntimeInfo;
 import kavalex.remembrancer.storage.SessionRepository;
 import kavalex.remembrancer.storage.SessionRow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
@@ -19,6 +19,11 @@ import java.util.Optional;
  * ({@code ended_at IS NULL}, {@code end_reason IS NULL}, D-SESSION-ACTIVE-NULLABLE).
  * Контекст модели живёт в {@code chat_memory} под {@code conversationId = session_id}
  * (D-B3); очистка — при {@code /end} и {@code /new} (D-B2, примитив {@link #clearHistory()}).
+ *
+ * <p><b>Тема сессии.</b> Запись привязки темы — единственный путь
+ * {@link TopicUiService#assignTopic(String, String)} под writer-lock (D-CONCURRENCY).
+ * Дублирующего write-метода здесь нет намеренно: writer-pool сериализует соединения,
+ * но не логические операции.
  *
  * <p>{@code currentSessionId} — только кэш; источник истины — таблица {@code sessions}.
  */
@@ -34,7 +39,7 @@ public class SessionService {
 
     private final SessionRepository sessionRepository;
     private final ChatMemory chatMemory;
-    private final OllamaChatProperties ollamaChatProperties;
+    private final LlmRuntimeInfo llmRuntimeInfo;
 
     private final Object sessionLock = new Object();
 
@@ -133,18 +138,6 @@ public class SessionService {
     }
 
     /**
-     * Привязывает тему к активной сессии (шаг 03-05): авто-выбор greeting-router
-     * или ручной выбор пользователя (03-07).
-     *
-     * <p>{@code null} — «Без темы»: сессия продолжается, но остальные саммари этой
-     * сессии не привязываются к теме (FR-G-02, WF-2 §4.3).
-     */
-    public void assignTopic(String sessionId, String topicId) {
-        sessionRepository.assignTopic(sessionId, topicId);
-        log.info("Тема сессии назначена: sessionId={}, topicId={}", sessionId, topicId);
-    }
-
-    /**
      * Сбрасывает кэш активной сессии после её завершения (шаг 01-04): следующий
      * {@link #sessionId()} создаст новую сессию. Источник истины — таблица
      * {@code sessions}, кэш лишь ускоряет доступ.
@@ -160,7 +153,7 @@ public class SessionService {
                 Instant.now(),
                 null,
                 null,
-                ollamaChatProperties.getModel(),
+                llmRuntimeInfo.chatModel(),
                 0,
                 null,
                 null,

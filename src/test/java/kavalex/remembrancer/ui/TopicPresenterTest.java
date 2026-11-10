@@ -77,7 +77,7 @@ class TopicPresenterTest {
         assertEquals(2, captor.getValue().size());
         assertEquals(new TopicOption("payments", "Оплата счетов"), captor.getValue().get(0));
         assertEquals(new TopicOption("hr", "Сотрудники"), captor.getValue().get(1));
-        verify(sessionService, never()).assignTopic(anyString(), anyString());
+        verify(topicUiService, never()).assignTopic(anyString(), anyString());
     }
 
     @Test

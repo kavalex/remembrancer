@@ -8,6 +8,7 @@ import kavalex.remembrancer.services.KnowledgeCategory;
 import kavalex.remembrancer.services.KnowledgeService;
 import kavalex.remembrancer.services.KnowledgeService.KnowledgeDetail;
 import kavalex.remembrancer.services.KnowledgeService.KnowledgeRef;
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.services.ProfileService;
 import kavalex.remembrancer.services.SearchService;
 import kavalex.remembrancer.services.SearchService.SearchHit;
@@ -18,7 +19,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -278,7 +278,7 @@ public class RetrievalService implements DialogToolProvider {
                     artifactId, knowledgeCategory, displayName);
             log.debug("promoteToKnowledge: артефакт {} → знание {}", artifactId, knowledgeId);
             return knowledgeId;
-        } catch (EmptyResultDataAccessException e) {
+        } catch (NotFoundException e) {
             log.debug("promoteToKnowledge: артефакт {} не найден", artifactId);
             return "artifact not found: " + artifactId;
         }

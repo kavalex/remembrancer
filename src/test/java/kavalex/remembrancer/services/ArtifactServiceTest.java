@@ -1,5 +1,6 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.storage.ArtifactRepository;
 import kavalex.remembrancer.storage.ArtifactRow;
 import kavalex.remembrancer.storage.TopicRepository;
@@ -10,7 +11,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>Проверяется валидация входа, дефолты ({@code source = dialog}, {@code type = note}),
  * единственная вставка и индексация внутри одной транзакции под writer-lock и контракт ошибок
- * ({@code IllegalArgumentException} на вход, {@code EmptyResultDataAccessException} на
+ * ({@code IllegalArgumentException} на вход, {@link NotFoundException} на
  * отсутствие записи).
  */
 @ExtendWith(MockitoExtension.class)
@@ -229,7 +229,7 @@ class ArtifactServiceTest {
         when(artifactRepository.deleteById("ar-missing")).thenReturn(0);
 
         assertThatThrownBy(() -> service.delete("ar-missing"))
-                .isInstanceOf(EmptyResultDataAccessException.class);
+                .isInstanceOf(NotFoundException.class);
     }
 
     @Test
@@ -260,7 +260,7 @@ class ArtifactServiceTest {
         when(artifactRepository.updateTopicId("ar-missing", "home")).thenReturn(0);
 
         assertThatThrownBy(() -> service.reassign("ar-missing", "home"))
-                .isInstanceOf(EmptyResultDataAccessException.class);
+                .isInstanceOf(NotFoundException.class);
     }
 
     @Test
@@ -299,7 +299,7 @@ class ArtifactServiceTest {
         when(artifactRepository.findById("ar-missing")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.updateContent("ar-missing", "тело"))
-                .isInstanceOf(EmptyResultDataAccessException.class);
+                .isInstanceOf(NotFoundException.class);
         verifyNoInteractions(embeddingService);
     }
 

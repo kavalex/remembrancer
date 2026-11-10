@@ -3,7 +3,6 @@ package kavalex.remembrancer.services;
 import kavalex.remembrancer.storage.ProfileRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -61,7 +60,7 @@ public class ProfileService {
     /**
      * Заменяет содержимое профиля (шаг 05-09).
      *
-     * @throws EmptyResultDataAccessException если строки профиля нет
+     * @throws NotFoundException если строки профиля нет
      */
     public void updateProfile(String content) {
         if (content == null || content.isBlank()) {
@@ -71,7 +70,7 @@ public class ProfileService {
                 transactionTemplate.execute(status ->
                         profileRepository.updateProfile(content, Instant.now())));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Профиль не найден", 1);
+            throw new NotFoundException("Профиль не найден");
         }
         log.info("Профиль обновлён: длина={}", content.length());
     }
@@ -79,7 +78,7 @@ public class ProfileService {
     /**
      * Заменяет содержимое души; версия увеличивается на единицу (шаг 05-09, I-32).
      *
-     * @throws EmptyResultDataAccessException если строки души нет
+     * @throws NotFoundException если строки души нет
      */
     public void updateSoul(String content) {
         if (content == null || content.isBlank()) {
@@ -87,13 +86,13 @@ public class ProfileService {
         }
         int currentVersion = profileRepository.findSoul()
                 .map(ProfileRepository.Soul::version)
-                .orElseThrow(() -> new EmptyResultDataAccessException("Душа не найдена", 1));
+                .orElseThrow(() -> new NotFoundException("Душа не найдена"));
 
         int updated = concurrencyGuard.withWriteLock(() ->
                 transactionTemplate.execute(status ->
                         profileRepository.updateSoul(content, currentVersion + 1, Instant.now())));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Душа не найдена", 1);
+            throw new NotFoundException("Душа не найдена");
         }
         log.info("Душа обновлена: версия={} → {}, длина={}",
                 currentVersion, currentVersion + 1, content.length());

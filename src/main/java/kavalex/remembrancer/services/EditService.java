@@ -2,7 +2,6 @@ package kavalex.remembrancer.services;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
@@ -66,7 +65,7 @@ public class EditService {
      * Сохраняет правку.
      *
      * @throws IllegalArgumentException        если содержимое не прошло валидацию или не указан id
-     * @throws EmptyResultDataAccessException  если записи нет
+     * @throws NotFoundException  если записи нет
      */
     public void save(EditEntity entity, String entityId, String content) {
         switch (entity) {

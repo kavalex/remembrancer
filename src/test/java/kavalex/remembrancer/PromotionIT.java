@@ -1,5 +1,6 @@
 package kavalex.remembrancer;
 
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.services.ArtifactService;
 import kavalex.remembrancer.services.KnowledgeCategory;
 import kavalex.remembrancer.services.KnowledgeService;
@@ -16,7 +17,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
@@ -139,7 +139,7 @@ class PromotionIT {
 
     @Test
     void promoteFromArtifact_missingArtifactThrows() {
-        assertThrows(EmptyResultDataAccessException.class,
+        assertThrows(NotFoundException.class,
                 () -> knowledgeService.promoteFromArtifact("ar-missing", KnowledgeCategory.SELF, "X"));
         assertTrue(knowledgeRepository.findAll().isEmpty());
     }

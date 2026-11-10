@@ -2,17 +2,17 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.KnowledgeCategory;
 import kavalex.remembrancer.services.KnowledgeInitializer;
 import kavalex.remembrancer.services.KnowledgeService;
 import kavalex.remembrancer.services.KnowledgeService.KnowledgeDetail;
-import kavalex.remembrancer.services.EditEntity;
 import kavalex.remembrancer.services.KnowledgeService.KnowledgeRef;
+import kavalex.remembrancer.services.NotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.TaskExecutor;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -169,7 +169,7 @@ public class KnowledgeCommandHandler {
         submit(() -> {
             try {
                 knowledgeService.verify(knowledgeId);
-            } catch (EmptyResultDataAccessException e) {
+            } catch (NotFoundException e) {
                 Platform.runLater(() -> chatView.showError(i18n.get("knowledge.notFound", knowledgeId)));
                 return;
             }
@@ -193,7 +193,7 @@ public class KnowledgeCommandHandler {
         submit(() -> {
             try {
                 knowledgeService.postpone(knowledgeId, duration);
-            } catch (EmptyResultDataAccessException e) {
+            } catch (NotFoundException e) {
                 Platform.runLater(() -> chatView.showError(i18n.get("knowledge.notFound", knowledgeId)));
                 return;
             }
@@ -225,7 +225,7 @@ public class KnowledgeCommandHandler {
             boolean refreshed;
             try {
                 refreshed = knowledgeInitializer.refreshTemplate(target);
-            } catch (EmptyResultDataAccessException e) {
+            } catch (NotFoundException e) {
                 Platform.runLater(() -> chatView.showError(i18n.get("knowledge.notFound", target)));
                 return;
             }
@@ -253,7 +253,7 @@ public class KnowledgeCommandHandler {
             String knowledgeId;
             try {
                 knowledgeId = knowledgeService.promoteFromArtifact(artifactId, category, displayName);
-            } catch (EmptyResultDataAccessException e) {
+            } catch (NotFoundException e) {
                 Platform.runLater(() -> chatView.showError(i18n.get("knowledge.notFound", artifactId)));
                 return;
             } catch (IllegalArgumentException e) {

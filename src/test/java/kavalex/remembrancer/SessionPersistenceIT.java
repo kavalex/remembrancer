@@ -1,8 +1,8 @@
 package kavalex.remembrancer;
 
-import kavalex.remembrancer.services.MessageService;
 import kavalex.remembrancer.services.RawPersistService;
 import kavalex.remembrancer.services.SessionService;
+import kavalex.remembrancer.storage.MessageRepository;
 import kavalex.remembrancer.storage.MessageRow;
 import kavalex.remembrancer.storage.SessionRepository;
 import kavalex.remembrancer.storage.SessionRow;
@@ -39,7 +39,7 @@ class SessionPersistenceIT {
     private SessionService sessionService;
 
     @Autowired
-    private MessageService messageService;
+    private MessageRepository messageRepository;
 
     @Autowired
     private RawPersistService rawPersistService;
@@ -101,7 +101,7 @@ class SessionPersistenceIT {
         rawPersistService.persistUser(id, "Меня зовут Алекс", Instant.now());
         rawPersistService.persistAssistant(id, "Привет, Алекс!", Instant.now());
 
-        List<MessageRow> rows = messageService.findBySessionId(id);
+        List<MessageRow> rows = messageRepository.findBySessionId(id);
         assertEquals(2, rows.size());
         assertEquals(List.of("user", "assistant"), rows.stream().map(MessageRow::role).toList());
         assertEquals(id, rows.get(0).sessionId());
@@ -129,6 +129,6 @@ class SessionPersistenceIT {
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM SPRING_AI_CHAT_MEMORY WHERE conversation_id = ?",
                 Integer.class, id));
-        assertEquals(1, messageService.findBySessionId(id).size());
+        assertEquals(1, messageRepository.findBySessionId(id).size());
     }
 }

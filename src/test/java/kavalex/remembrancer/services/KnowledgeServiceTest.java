@@ -1,5 +1,6 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.services.ArtifactService.ArtifactDetail;
 import kavalex.remembrancer.storage.KnowledgeRepository;
@@ -13,7 +14,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -225,7 +225,7 @@ class KnowledgeServiceTest {
     void updateContent_missingRowThrows() {
         when(knowledgeRepository.findById("kn-missing")).thenReturn(Optional.empty());
 
-        assertThrows(EmptyResultDataAccessException.class,
+        assertThrows(NotFoundException.class,
                 () -> service.updateContent("kn-missing", "содержимое"));
     }
 
@@ -248,7 +248,7 @@ class KnowledgeServiceTest {
     void verify_missingRowThrows() {
         when(knowledgeRepository.updateReview(eq("kn-x"), any(), anyBoolean())).thenReturn(0);
 
-        assertThrows(EmptyResultDataAccessException.class, () -> service.verify("kn-x"));
+        assertThrows(NotFoundException.class, () -> service.verify("kn-x"));
     }
 
     @Test
@@ -268,7 +268,7 @@ class KnowledgeServiceTest {
     void postpone_missingRowThrows() {
         when(knowledgeRepository.updateReview(eq("kn-x"), any(), anyBoolean())).thenReturn(0);
 
-        assertThrows(EmptyResultDataAccessException.class,
+        assertThrows(NotFoundException.class,
                 () -> service.postpone("kn-x", Duration.ofDays(30)));
     }
 
@@ -364,7 +364,7 @@ class KnowledgeServiceTest {
     void promoteFromArtifact_missingArtifactThrows() {
         when(artifactService.findDetail("ar-missing")).thenReturn(Optional.empty());
 
-        assertThrows(EmptyResultDataAccessException.class,
+        assertThrows(NotFoundException.class,
                 () -> service.promoteFromArtifact("ar-missing", KnowledgeCategory.GENERAL, "X"));
         verify(knowledgeRepository, never()).insert(any());
     }
@@ -509,7 +509,7 @@ class KnowledgeServiceTest {
     void delete_missingRowThrows() {
         when(knowledgeRepository.deleteById("kn-missing")).thenReturn(0);
 
-        assertThrows(EmptyResultDataAccessException.class, () -> service.delete("kn-missing"));
+        assertThrows(NotFoundException.class, () -> service.delete("kn-missing"));
     }
 
     @Test

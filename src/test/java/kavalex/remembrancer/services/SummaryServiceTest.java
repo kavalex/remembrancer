@@ -1,5 +1,6 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.properties.TestProperties;
 import kavalex.remembrancer.storage.SummaryRepository;
@@ -10,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -85,7 +85,7 @@ class SummaryServiceTest {
         when(summaryRepository.deleteById("missing")).thenReturn(0);
 
         assertThatThrownBy(() -> service.deleteSummary("missing"))
-                .isInstanceOf(EmptyResultDataAccessException.class);
+                .isInstanceOf(NotFoundException.class);
     }
 
     @Test
@@ -138,7 +138,7 @@ class SummaryServiceTest {
         when(summaryRepository.updateTopicId("s-1", null)).thenReturn(0);
 
         assertThatThrownBy(() -> service.reassignSummary("s-1", null))
-                .isInstanceOf(EmptyResultDataAccessException.class);
+                .isInstanceOf(NotFoundException.class);
     }
 
     @Test
@@ -304,7 +304,7 @@ class SummaryServiceTest {
         when(summaryRepository.findById("missing")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.applyEdit("missing", "текст"))
-                .isInstanceOf(EmptyResultDataAccessException.class);
+                .isInstanceOf(NotFoundException.class);
     }
 
     @Test

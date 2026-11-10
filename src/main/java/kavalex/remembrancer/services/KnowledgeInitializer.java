@@ -7,7 +7,6 @@ import kavalex.remembrancer.storage.WorkspaceInitializer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -140,11 +139,11 @@ public class KnowledgeInitializer {
      * <p>{@code review_after} не меняется: обновление шаблона — не ревью (FR-K-16).
      *
      * @return {@code true}, если запись была обновлена из шаблона
-     * @throws EmptyResultDataAccessException если записи с таким id нет
+     * @throws NotFoundException если записи с таким id нет
      */
     public boolean refreshTemplate(String knowledgeId) {
         KnowledgeRow row = knowledgeRepository.findById(knowledgeId)
-                .orElseThrow(() -> new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1));
+                .orElseThrow(() -> new NotFoundException("Знание не найдено: " + knowledgeId));
         if (!SOURCE_TEMPLATE.equals(row.source())) {
             return false;
         }

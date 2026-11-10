@@ -1,5 +1,6 @@
 package kavalex.remembrancer.services;
 
+import kavalex.remembrancer.services.NotFoundException;
 import kavalex.remembrancer.storage.MessageRepository;
 import kavalex.remembrancer.storage.MessageRow;
 import kavalex.remembrancer.storage.SummaryRepository;
@@ -9,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -104,7 +104,7 @@ class SummaryRegenerationServiceTest {
         when(summaryRepository.findById("nope")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.regenerate("nope"))
-                .isInstanceOf(EmptyResultDataAccessException.class);
+                .isInstanceOf(NotFoundException.class);
 
         verify(summarizationService, never()).summarize(any());
     }

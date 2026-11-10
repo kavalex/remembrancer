@@ -8,7 +8,6 @@ import kavalex.remembrancer.storage.TopicIds;
 import kavalex.remembrancer.storage.TopicRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -124,14 +123,14 @@ public class KnowledgeService {
      *
      * <p>Знание индексируется в {@code vec_embeddings} в той же транзакции (шаг 05-08, I-17).
      *
-     * @throws EmptyResultDataAccessException если артефакта нет
+     * @throws NotFoundException если артефакта нет
      */
     public String promoteFromArtifact(String artifactId, KnowledgeCategory category, String displayName) {
         if (category == null) {
             throw new IllegalArgumentException("Категория знания не может быть пустой");
         }
         ArtifactService.ArtifactDetail artifact = artifactService.findDetail(artifactId)
-                .orElseThrow(() -> new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1));
+                .orElseThrow(() -> new NotFoundException("Артефакт не найден: " + artifactId));
         String name = (displayName == null || displayName.isBlank()) ? artifact.title() : displayName.trim();
         String scope = (artifact.topicId() == null || artifact.topicId().isBlank())
                 ? KnowledgeRow.SCOPE_GLOBAL
@@ -277,7 +276,7 @@ public class KnowledgeService {
      *
      * @throws IllegalArgumentException если {@code content} пуст — осмысленная правка обязана
      *                                  иметь содержимое
-     * @throws EmptyResultDataAccessException если записи нет
+     * @throws NotFoundException если записи нет
      */
     public void updateContent(String knowledgeId, String content) {
         if (content == null || content.isBlank()) {
@@ -287,7 +286,7 @@ public class KnowledgeService {
         // UPDATE обнулил бы их (в Phase 5 теги не заполняются, но схема их хранит).
         KnowledgeRow existing = knowledgeRepository.findById(knowledgeId).orElse(null);
         if (existing == null) {
-            throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
+            throw new NotFoundException("Знание не найдено: " + knowledgeId);
         }
         String tags = existing.tags();
         KnowledgeRow updatedRow = withContent(existing, content, tags);
@@ -299,7 +298,7 @@ public class KnowledgeService {
             return rows;
         }));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
+            throw new NotFoundException("Знание не найдено: " + knowledgeId);
         }
         log.info("Содержимое знания обновлено: id={}", knowledgeId);
     }
@@ -313,7 +312,7 @@ public class KnowledgeService {
         int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status ->
                 knowledgeRepository.updateReview(knowledgeId, reviewAfter, false)));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
+            throw new NotFoundException("Знание не найдено: " + knowledgeId);
         }
         log.info("Знание проверено: id={}, review_after={}", knowledgeId, reviewAfter);
     }
@@ -329,7 +328,7 @@ public class KnowledgeService {
         int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status ->
                 knowledgeRepository.updateReview(knowledgeId, reviewAfter, false)));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
+            throw new NotFoundException("Знание не найдено: " + knowledgeId);
         }
         log.info("Ревью отложено: id={}, review_after={}", knowledgeId, reviewAfter);
     }
@@ -369,7 +368,7 @@ public class KnowledgeService {
      * <p>Появляется здесь, а не в UI-редакторе: I-17 требует атомарности удаления знания
      * и его вектора, а редактор только вызывает готовый метод.
      *
-     * @throws EmptyResultDataAccessException если записи нет
+     * @throws NotFoundException если записи нет
      */
     public void delete(String knowledgeId) {
         int deleted = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
@@ -377,7 +376,7 @@ public class KnowledgeService {
             return knowledgeRepository.deleteById(knowledgeId);
         }));
         if (deleted == 0) {
-            throw new EmptyResultDataAccessException("Знание не найдено: " + knowledgeId, 1);
+            throw new NotFoundException("Знание не найдено: " + knowledgeId);
         }
         log.info("Знание удалено: id={}", knowledgeId);
     }

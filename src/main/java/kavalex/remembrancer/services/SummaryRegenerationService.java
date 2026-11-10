@@ -6,7 +6,6 @@ import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -46,14 +45,13 @@ public class SummaryRegenerationService {
      *
      * @param summaryId идентификатор устаревающего саммари
      * @return {@code summary_id} новой ревизии
-     * @throws EmptyResultDataAccessException если саммари нет
+     * @throws NotFoundException если саммари нет
      * @throws IllegalArgumentException      для L3-саммари (уровень без сессии)
      * @throws IllegalStateException         если сессия не имеет реплик
      */
     public String regenerate(String summaryId) {
         SummaryRow old = summaryRepository.findById(summaryId)
-                .orElseThrow(() -> new EmptyResultDataAccessException(
-                        "Саммари не найдено: " + summaryId, 1));
+                .orElseThrow(() -> new NotFoundException("Саммари не найдено: " + summaryId));
 
         if (old.sessionId() == null) {
             throw new IllegalArgumentException(

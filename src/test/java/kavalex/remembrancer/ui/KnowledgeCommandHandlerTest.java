@@ -1,5 +1,6 @@
 package kavalex.remembrancer.ui;
 
+import kavalex.remembrancer.services.NotFoundException;
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.services.EditEntity;
@@ -15,7 +16,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.task.TaskExecutor;
-import org.springframework.dao.EmptyResultDataAccessException;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -230,7 +230,7 @@ class KnowledgeCommandHandlerTest {
     @Test
     void verify_missing_showsNotFound() throws InterruptedException {
         doAnswer(invocation -> {
-            throw new EmptyResultDataAccessException(1);
+            throw new NotFoundException("не найдено");
         }).when(knowledgeService).verify("kn-missing");
         executeInlineAndAwaitJfx();
 
@@ -307,7 +307,7 @@ class KnowledgeCommandHandlerTest {
     @Test
     void refreshById_missing_showsNotFound() throws InterruptedException {
         when(knowledgeInitializer.refreshTemplate("kn-missing"))
-                .thenThrow(new EmptyResultDataAccessException(1));
+                .thenThrow(new NotFoundException("не найдено"));
         executeInlineAndAwaitJfx();
 
         handler.handle(parts("/knowledge refresh kn-missing"));
@@ -361,7 +361,7 @@ class KnowledgeCommandHandlerTest {
     @Test
     void from_missingArtifact_showsNotFound() throws InterruptedException {
         when(knowledgeService.promoteFromArtifact("ar-1", KnowledgeCategory.GENERAL, "X"))
-                .thenThrow(new EmptyResultDataAccessException(1));
+                .thenThrow(new NotFoundException("не найдено"));
         executeInlineAndAwaitJfx();
 
         handler.handle(parts("/knowledge from ar-1 general X"));

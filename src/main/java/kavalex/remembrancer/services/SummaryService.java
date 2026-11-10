@@ -6,7 +6,6 @@ import kavalex.remembrancer.storage.SummaryRow;
 import kavalex.remembrancer.storage.TopicRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -139,7 +138,7 @@ public class SummaryService {
      * Архив сессии не затрагивается (FR-M-08).
      *
      * @param summaryId идентификатор саммари
-     * @throws org.springframework.dao.EmptyResultDataAccessException если записи нет
+     * @throws NotFoundException если записи нет
      */
     public void deleteSummary(String summaryId) {
         int deleted = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
@@ -147,8 +146,7 @@ public class SummaryService {
             return summaryRepository.deleteById(summaryId);
         }));
         if (deleted == 0) {
-            throw new EmptyResultDataAccessException(
-                    "Саммари не найдено: " + summaryId, 1);
+            throw new NotFoundException("Саммари не найдено: " + summaryId);
         }
         log.info("Саммари удалено: {}", summaryId);
     }
@@ -161,7 +159,7 @@ public class SummaryService {
      * @param summaryId идентификатор саммари
      * @param topicId   новая тема; {@code null} — «без темы»
      * @throws IllegalArgumentException                              если темы не существует
-     * @throws org.springframework.dao.EmptyResultDataAccessException если саммари нет
+     * @throws NotFoundException если саммари нет
      */
     public void reassignSummary(String summaryId, String topicId) {
         if (topicId != null && topicRepository.findById(topicId).isEmpty()) {
@@ -170,8 +168,7 @@ public class SummaryService {
         int updated = concurrencyGuard.withWriteLock(() ->
                 transactionTemplate.execute(status -> summaryRepository.updateTopicId(summaryId, topicId)));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException(
-                    "Саммари не найдено: " + summaryId, 1);
+            throw new NotFoundException("Саммари не найдено: " + summaryId);
         }
         log.info("Саммари перепривязано: summaryId={}, topicId={}", summaryId, topicId);
     }
@@ -199,15 +196,14 @@ public class SummaryService {
      *
      * @param summaryId идентификатор саммари
      * @param content   новое Markdown-содержимое
-     * @throws EmptyResultDataAccessException если записи нет
+     * @throws NotFoundException если записи нет
      */
     public void applyEdit(String summaryId, String content) {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("Содержимое саммари не может быть пустым");
         }
         SummaryRow row = summaryRepository.findById(summaryId)
-                .orElseThrow(() -> new EmptyResultDataAccessException(
-                        "Саммари не найдено: " + summaryId, 1));
+                .orElseThrow(() -> new NotFoundException("Саммари не найдено: " + summaryId));
 
         boolean level3 = LEVEL_L3.equals(row.level());
         String hash = sha256Hex(content);
@@ -222,7 +218,7 @@ public class SummaryService {
             return rows;
         }));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Саммари не найдено: " + summaryId, 1);
+            throw new NotFoundException("Саммари не найдено: " + summaryId);
         }
         if (level3) {
             log.info("Саммари L3 изменено через редактор: summaryId={}, revision={} → {}",

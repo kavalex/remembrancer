@@ -38,7 +38,8 @@ public interface TopicRepository {
     /**
      * Меняет статус темы ({@code active | archived}).
      *
-     * @throws org.springframework.dao.EmptyResultDataAccessException если темы нет
+     * @throws org.springframework.dao.EmptyResultDataAccessException если темы нет;
+     *         это деталь адаптера — сервисный слой переводит её в доменный {@code NotFoundException}
      */
     void updateStatus(String topicId, String status);
 

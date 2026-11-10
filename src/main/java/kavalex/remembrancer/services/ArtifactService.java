@@ -6,7 +6,6 @@ import kavalex.remembrancer.storage.EntityIds;
 import kavalex.remembrancer.storage.TopicRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -111,7 +110,7 @@ public class ArtifactService {
     /**
      * Удаляет артефакт.
      *
-     * @throws EmptyResultDataAccessException если записи нет
+     * @throws NotFoundException если записи нет
      */
     public void delete(String artifactId) {
         int deleted = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
@@ -119,7 +118,7 @@ public class ArtifactService {
             return artifactRepository.deleteById(artifactId);
         }));
         if (deleted == 0) {
-            throw new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1);
+            throw new NotFoundException("Артефакт не найден: " + artifactId);
         }
         log.info("Артефакт удалён: {}", artifactId);
     }
@@ -132,14 +131,14 @@ public class ArtifactService {
      * только запись строки и сохранение вектора, поэтому I-17 («сущность и вектор атомарны»)
      * сохраняется по смыслу.
      *
-     * @throws EmptyResultDataAccessException если артефакта нет
+     * @throws NotFoundException если артефакта нет
      */
     public void updateContent(String artifactId, String content) {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("Содержимое артефакта не может быть пустым");
         }
         ArtifactRow row = artifactRepository.findById(artifactId)
-                .orElseThrow(() -> new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1));
+                .orElseThrow(() -> new NotFoundException("Артефакт не найден: " + artifactId));
         float[] vector = embeddingService.embed(row.title() + "\n\n" + content);
 
         int updated = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
@@ -148,7 +147,7 @@ public class ArtifactService {
             return rows;
         }));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1);
+            throw new NotFoundException("Артефакт не найден: " + artifactId);
         }
         log.info("Артефакт изменён: artifactId={}, длина={}", artifactId, content.length());
     }
@@ -158,7 +157,7 @@ public class ArtifactService {
      *
      * @param topicId новая тема; {@code null}/пустая строка — «без темы»
      * @throws IllegalArgumentException      если темы не существует
-     * @throws EmptyResultDataAccessException если артефакта нет
+     * @throws NotFoundException если артефакта нет
      */
     public void reassign(String artifactId, String topicId) {
         String effectiveTopicId = validateTopic(topicId);
@@ -166,7 +165,7 @@ public class ArtifactService {
                 transactionTemplate.execute(status ->
                         artifactRepository.updateTopicId(artifactId, effectiveTopicId)));
         if (updated == 0) {
-            throw new EmptyResultDataAccessException("Артефакт не найден: " + artifactId, 1);
+            throw new NotFoundException("Артефакт не найден: " + artifactId);
         }
         log.info("Артефакт перепривязан: artifactId={}, topicId={}", artifactId, effectiveTopicId);
     }

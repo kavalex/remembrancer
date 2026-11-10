@@ -8,8 +8,8 @@ import javafx.scene.control.TabPane;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.llm.LlmRuntimeInfo;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.model.ollama.autoconfigure.OllamaChatProperties;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -31,7 +31,7 @@ public class MainWindow {
     private final SessionListView sessionListView;
     private final ArtifactListView artifactListView;
     private final KnowledgeListView knowledgeListView;
-    private final OllamaChatProperties ollamaChatProperties;
+    private final LlmRuntimeInfo llmRuntimeInfo;
 
     @EventListener
     public void onMainWindowReady(MainWindowReadyEvent event) {
@@ -82,7 +82,7 @@ public class MainWindow {
 
         // Окно открывается только после успешного pre-flight — LLM уже доступна (шаг 01-05).
         statusBar.setLlmOk();
-        statusBar.setModel(ollamaChatProperties.getModel());
+        statusBar.setModel(llmRuntimeInfo.chatModel());
 
         stage.setTitle(i18n.get("app.title"));
         stage.setScene(new Scene(root, 1280, 800));
