@@ -7,8 +7,14 @@ import org.springframework.context.ApplicationEvent;
  *
  * <p>Сессия завершается асинхронно (05-audit-19): закрытие окна — это не мгновенный
  * выход, а просьба «сохрани сессию и выйди». Окно остаётся видимым с индикатором
- * прогресса, пока {@code SessionEndService} не закончит суммаризацию; только после
- * этого вызывается {@link #onComplete()}.
+ * прогресса, пока {@code SessionEndService} не закончит суммаризацию.
+ *
+ * <p><b>Событие — факт, а не команда (05-audit-44).</b> Оно ничего не знает о том,
+ * как закрывать окно: результат завершения публикуется отдельным
+ * {@link ShutdownCompletedEvent}, на который реагирует {@link MainWindow}. Раньше
+ * здесь лежал {@code Runnable onComplete}, из-за чего координатор жизненного цикла
+ * знал про {@code Stage} и порядок выхода, а событие нельзя было использовать как
+ * обычную точку расширения.
  *
  * <p>Повторное закрытие окна во время завершения — это force: приложение выходит
  * немедленно, а сессия закроется как {@code crash} при следующем старте (FR-RP-05,
@@ -16,19 +22,10 @@ import org.springframework.context.ApplicationEvent;
  */
 public class ApplicationShutdownEvent extends ApplicationEvent {
 
-    private final Runnable onComplete;
-
     /**
-     * @param source     источник события (главное окно)
-     * @param onComplete действие «скрыть окно и выйти»; выполняется на FX-потоке
+     * @param source источник события (главное окно)
      */
-    public ApplicationShutdownEvent(Object source, Runnable onComplete) {
+    public ApplicationShutdownEvent(Object source) {
         super(source);
-        this.onComplete = onComplete;
-    }
-
-    /** Завершает выход: скрывает окно и останавливает JavaFX. */
-    public void onComplete() {
-        onComplete.run();
     }
 }

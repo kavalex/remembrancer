@@ -9,6 +9,7 @@ import kavalex.remembrancer.services.SessionEndService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
@@ -18,6 +19,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Жизненный цикл сессии диалога на стороне UI (выделено из {@code ChatController}, FX-10):
@@ -40,6 +42,7 @@ public class SessionLifecycleCoordinator {
     private final ChatStreamCoordinator streamCoordinator;
     private final ChatView chatView;
     private final I18n i18n;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -61,7 +64,14 @@ public class SessionLifecycleCoordinator {
     /** Завершение выполняется ровно один раз: либо нормальный путь, либо watchdog. */
     private final AtomicBoolean shutdownCompleted = new AtomicBoolean(false);
 
-    private ScheduledFuture<?> shutdownWatchdog;
+    /**
+     * Страховка от зависшего HTTP (05-audit-44: {@code AtomicReference} вместо поля).
+     *
+     * <p>Пишется на FX-потоке в {@link #onShutdown}, читается и обнуляется из
+     * планировщика либо из {@code chatExecutor}. Обычное поле здесь давало гонку
+     * видимости: watchdog мог не отмениться после успешного завершения.
+     */
+    private final AtomicReference<ScheduledFuture<?>> shutdownWatchdog = new AtomicReference<>();
 
     /**
      * Запускает завершение сессии в фоновом потоке {@code chat-llm-} (не в JavaFX Thread,
@@ -114,9 +124,14 @@ public class SessionLifecycleCoordinator {
      *
      * <p>Теперь на FX-потоке остаётся только то, что обязано быть там: отмена стрима,
      * сохранение частичного ответа, индикация прогресса. Само завершение идёт на
-     * {@code chatExecutor}, а выход — из его {@code finally}, то есть строго после записи.
-     * Жёсткого таймаута на суммаризацию нет; страховка — watchdog
-     * {@value #SHUTDOWN_WATCHDOG_SECONDS} с на случай зависшего HTTP.
+     * {@code chatExecutor}, а признак готовности публикуется из его {@code finally},
+     * то есть строго после записи. Жёсткого таймаута на суммаризацию нет; страховка —
+     * watchdog {@value #SHUTDOWN_WATCHDOG_SECONDS} с на случай зависшего HTTP.
+     *
+     * <p><b>Двухфазность (05-audit-44).</b> Метод принимает
+     * {@link ApplicationShutdownEvent} (запрос) и по готовности публикует
+     * {@link ShutdownCompletedEvent} (факт). Решение «скрыть окно и выйти» принимает
+     * {@link MainWindow}, поэтому координатор не зависит от {@code Stage}.
      */
     @EventListener
     public void onShutdown(ApplicationShutdownEvent event) {
@@ -125,13 +140,13 @@ public class SessionLifecycleCoordinator {
         chatView.showInfo(i18n.get("session.end.inprogress"));
         chatView.setBusy(true);
 
-        shutdownWatchdog = scheduler.schedule(
+        shutdownWatchdog.set(scheduler.schedule(
                 () -> {
                     log.error("Завершение сессии при закрытии не уложилось в {} с — принудительный выход",
                             SHUTDOWN_WATCHDOG_SECONDS);
-                    completeShutdown(event);
+                    completeShutdown();
                 },
-                Instant.now().plusSeconds(SHUTDOWN_WATCHDOG_SECONDS));
+                Instant.now().plusSeconds(SHUTDOWN_WATCHDOG_SECONDS)));
 
         executor.execute(() -> {
             try {
@@ -139,21 +154,26 @@ public class SessionLifecycleCoordinator {
             } catch (RuntimeException ex) {
                 log.error("Не удалось завершить сессию при shutdown: {}", ex.getMessage(), ex);
             } finally {
-                completeShutdown(event);
+                completeShutdown();
             }
         });
     }
 
-    /** Скрывает окно и останавливает JavaFX — ровно один раз (05-audit-19). */
-    private void completeShutdown(ApplicationShutdownEvent event) {
+    /**
+     * Сообщает о завершении — ровно один раз (05-audit-19, 05-audit-44).
+     *
+     * <p>Вызывается с {@code chatExecutor} (нормальный путь) или из планировщика
+     * (watchdog). Публикует {@link ShutdownCompletedEvent}; JavaFX-часть — забота
+     * слушателя ({@link MainWindow}), поэтому координатор не знает про {@code Stage}.
+     */
+    private void completeShutdown() {
         if (!shutdownCompleted.compareAndSet(false, true)) {
             return;
         }
-        ScheduledFuture<?> watchdog = shutdownWatchdog;
+        ScheduledFuture<?> watchdog = shutdownWatchdog.getAndSet(null);
         if (watchdog != null) {
             watchdog.cancel(false);
         }
-        // Обработчик события приходит с фонового потока или планировщика — маршалим в FX.
-        Platform.runLater(event::onComplete);
+        eventPublisher.publishEvent(new ShutdownCompletedEvent(this));
     }
 }

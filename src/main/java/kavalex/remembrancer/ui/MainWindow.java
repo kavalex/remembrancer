@@ -39,9 +39,12 @@ public class MainWindow {
     /** Защита от повторной публикации события завершения при повторном закрытии окна. */
     private boolean shuttingDown;
 
+    /** Окно, которое нужно скрыть по завершении сессии; {@code null} до {@code MainWindowReady}. */
+    private Stage stage;
+
     @EventListener
     public void onMainWindowReady(MainWindowReadyEvent event) {
-        Stage stage = event.getStage();
+        stage = event.getStage();
 
         SplitPane leftColumn = new SplitPane(topicTreeView.getRoot(), summaryView.getRoot());
         leftColumn.setOrientation(Orientation.VERTICAL);
@@ -106,15 +109,29 @@ public class MainWindow {
             }
             shuttingDown = true;
             e.consume();
-            event.getContext().publishEvent(new ApplicationShutdownEvent(this, () -> {
-                stage.hide();
-                Platform.exit();
-            }));
+            // Выход выполнит onShutdownCompleted, когда сессия будет сохранена (05-audit-44).
+            event.getContext().publishEvent(new ApplicationShutdownEvent(this));
         });
 
         // Шаг 02-05: первичная загрузка саммари после показа окна.
         summaryView.refresh();
         topicTreeView.refresh();
         stage.show();
+    }
+
+    /**
+     * Завершение сессии при закрытии закончилось — выходим (05-audit-44).
+     *
+     * <p>Событие приходит с фонового потока {@code chatExecutor} или из планировщика
+     * (watchdog), поэтому {@code hide}/{@code exit} маршалятся в JavaFX-поток.
+     */
+    @EventListener
+    public void onShutdownCompleted(ShutdownCompletedEvent event) {
+        Platform.runLater(() -> {
+            if (stage != null) {
+                stage.hide();
+            }
+            Platform.exit();
+        });
     }
 }
