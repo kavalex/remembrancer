@@ -43,7 +43,8 @@ public final class TestProperties {
                 d.workspace(), d.locale(), d.llm(), d.session(), d.reflection(), d.knowledge(),
                 d.guardrails(),
                 new RemembrancerProperties.Judge(
-                        judge.model(), judge.temperature(), enabled, judge.contextTokens()),
+                        judge.model(), judge.temperature(), enabled, judge.contextTokens(),
+                        judge.answerContextTokens()),
                 d.confidence(), d.topics(), d.preflight(), d.pending(),
                 d.externalTools(), d.websearch(), d.images(), d.tasks(), d.db());
     }
@@ -54,7 +55,7 @@ public final class TestProperties {
         return new RemembrancerProperties(
                 d.workspace(), d.locale(), d.llm(), d.session(), d.reflection(), d.knowledge(),
                 d.guardrails(), d.judge(),
-                new RemembrancerProperties.Confidence(threshold, d.confidence().contextTokens()),
+                new RemembrancerProperties.Confidence(threshold),
                 d.topics(), d.preflight(), d.pending(),
                 d.externalTools(), d.websearch(), d.images(), d.tasks(), d.db());
     }

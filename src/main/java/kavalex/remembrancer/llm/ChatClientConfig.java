@@ -1,7 +1,6 @@
 package kavalex.remembrancer.llm;
 
 import kavalex.remembrancer.properties.RemembrancerProperties;
-import kavalex.remembrancer.storage.PromptInitializer;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -9,7 +8,6 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.ollama.api.OllamaChatOptions;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.DependsOn;
 
 import java.util.List;
 
@@ -50,8 +48,13 @@ public class ChatClientConfig {
     private static final String DEFAULT_SUMMARIZE_PROMPT =
             "Ты — суммаризатор диалогов. Выдели summary (1 абзац), facts, decisions, open_questions.";
 
+    /**
+     * Собеседник с памятью диалога, инструментами и guardrails в цепочке советников.
+     *
+     * <p>Порядок с инициализацией промптов обеспечивает {@link PromptLoader}: шаблоны
+     * нужны ему самому, поэтому {@code @DependsOn} здесь не требуется (05-audit-49).
+     */
     @Bean
-    @DependsOn(PromptInitializer.BEAN_NAME)
     public ChatClient dialogChatClient(ChatModel chatModel,
                                        ChatMemory chatMemory,
                                        PromptLoader promptLoader,
@@ -66,20 +69,17 @@ public class ChatClientConfig {
                 .build();
     }
 
+    /** Суммаризация сессии (порядок с промптами — через {@link PromptLoader}). */
     @Bean
-    @DependsOn(PromptInitializer.BEAN_NAME)
     public ChatClient summarizeChatClient(ChatModel chatModel,
                                           PromptLoader promptLoader,
                                           RemembrancerProperties properties) {
         var settings = properties.tasks().summarize();
-        OllamaChatOptions.Builder options = OllamaChatOptions.builder()
-                .model(settings.model())
-                .temperature(settings.temperature())
-                // 05-audit-23: контекст под задачу, а не общий 16k на каждый вызов.
-                .numCtx(settings.contextTokens());
         return ChatClient.builder(chatModel)
                 .defaultSystem(promptLoader.load("summarize", DEFAULT_SUMMARIZE_PROMPT))
-                .defaultOptions(options)
+                // 05-audit-23: контекст под задачу, а не общий 16k на каждый вызов.
+                .defaultOptions(options(settings.model(), settings.temperature(),
+                        settings.contextTokens()))
                 .build();
     }
 
@@ -94,48 +94,50 @@ public class ChatClientConfig {
      * {@code remembrancer.guardrails.max-length}, поэтому запаса хватает.
      */
     @Bean
-    @DependsOn(PromptInitializer.BEAN_NAME)
     public ChatClient judgeInputChatClient(ChatModel chatModel, RemembrancerProperties properties) {
         return judgeClient(chatModel, properties, properties.judge().contextTokens());
     }
 
     /**
      * Оценка уверенности ответа: на вход идёт весь ответ ассистента, поэтому контекст
-     * из {@code remembrancer.confidence.context-tokens} (больше, чем у входного фильтра).
+     * из {@code remembrancer.judge.answer-context-tokens} (больше, чем у входного фильтра).
      *
-     * <p>Остальные опции задачи (модель, температура) — из секции {@code judge}:
-     * это та же модель-судья, меняется только резерв контекста.
+     * <p>Прочие опции задачи (модель, температура) — те же, что у входного фильтра:
+     * меняется только резерв контекста.
      */
     @Bean
-    @DependsOn(PromptInitializer.BEAN_NAME)
     public ChatClient judgeAnswerChatClient(ChatModel chatModel, RemembrancerProperties properties) {
-        return judgeClient(chatModel, properties, properties.confidence().contextTokens());
+        return judgeClient(chatModel, properties, properties.judge().answerContextTokens());
     }
 
     private static ChatClient judgeClient(ChatModel chatModel, RemembrancerProperties properties,
                                           int contextTokens) {
+        var settings = properties.judge();
         return ChatClient.builder(chatModel)
-                .defaultOptions(judgeOptions(properties, contextTokens).mutate())
+                .defaultOptions(options(settings.model(), settings.temperature(), contextTokens))
                 .build();
     }
 
     /**
-     * Опции судьи для задачи с заданным резервом контекста.
+     * Опции модели для конкретной задачи.
      *
-     * <p>Вынесено отдельным методом, чтобы контракт «модель и температура из секции
-     * {@code judge}, контекст — от задачи» можно было проверить тестом без поднятия
-     * контекста Spring и без сетевых вызовов.
+     * <p>{@code defaultOptions} принимает именно {@code ChatOptions.Builder}, поэтому
+     * хелпер возвращает builder: собирать опции и тут же вызывать {@code .mutate()}
+     * (build → mutate) — лишний round-trip без изменения смысла (05-audit-48).
      *
-     * @param properties    конфигурация приложения
+     * <p>Вынесено отдельным методом, чтобы контракт «модель и температура из секции,
+     * контекст — от задачи» можно было проверить тестом без поднятия контекста Spring
+     * и без сетевых вызовов.
+     *
+     * @param model         имя модели Ollama
+     * @param temperature   температура генерации
      * @param contextTokens {@code num_ctx} для конкретной задачи
-     * @return готовые опции модели-судьи
+     * @return builder опций Ollama
      */
-    static OllamaChatOptions judgeOptions(RemembrancerProperties properties, int contextTokens) {
-        var settings = properties.judge();
+    static OllamaChatOptions.Builder options(String model, double temperature, int contextTokens) {
         return OllamaChatOptions.builder()
-                .model(settings.model())
-                .temperature(settings.temperature())
-                .numCtx(contextTokens)
-                .build();
+                .model(model)
+                .temperature(temperature)
+                .numCtx(contextTokens);
     }
 }

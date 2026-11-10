@@ -8,38 +8,62 @@ import org.springframework.ai.ollama.api.OllamaChatOptions;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Тесты опций модели-судьи (05-audit-43).
+ * Тесты опций задач Ollama (05-audit-43, 05-audit-48).
  *
- * <p>Проверяется контракт, который нельзя увидеть в коде вызова: {@code num_ctx}
- * приходит от задачи (входной фильтр или оценка уверенности), а модель и температура —
- * из общей секции {@code remembrancer.judge}. Ровно эта граница была нарушена, когда
- * судья и суммаризатор наследовали общий {@code num-ctx} 16384.
+ * <p>Проверяется контракт, который не виден в коде вызова: {@code num_ctx} приходит от
+ * задачи (входной фильтр, оценка уверенности, суммаризация), а модель и температура —
+ * из секции задачи. Ровно эта граница нарушалась дважды: когда судья и суммаризатор
+ * наследовали общий {@code num-ctx} 16384, и когда контекст оценки уверенности был
+ * равен контексту входного фильтра.
  */
 class ChatClientConfigTest {
 
     private static final RemembrancerProperties PROPERTIES = TestProperties.defaults();
 
-    @Test
-    void judgeOptions_useJudgeModelAndTemperature() {
-        OllamaChatOptions options = ChatClientConfig.judgeOptions(PROPERTIES, 4096);
+    private static String judgeModel() {
+        return PROPERTIES.judge().model();
+    }
 
-        assertThat(options.getModel()).isEqualTo(PROPERTIES.judge().model());
-        assertThat(options.getTemperature()).isEqualTo(PROPERTIES.judge().temperature());
+    private static double judgeTemperature() {
+        return PROPERTIES.judge().temperature();
     }
 
     @Test
-    void judgeOptions_takeContextFromTask() {
-        assertThat(ChatClientConfig.judgeOptions(PROPERTIES, 4096).getNumCtx()).isEqualTo(4096);
-        assertThat(ChatClientConfig.judgeOptions(PROPERTIES, 8192).getNumCtx()).isEqualTo(8192);
+    void options_keepModelAndTemperatureOfTask() {
+        OllamaChatOptions options = ChatClientConfig
+                .options(judgeModel(), judgeTemperature(), 4096)
+                .build();
+
+        assertThat(options.getModel()).isEqualTo(judgeModel());
+        assertThat(options.getTemperature()).isEqualTo(judgeTemperature());
+    }
+
+    @Test
+    void options_takeContextFromTask() {
+        assertThat(ChatClientConfig.options(judgeModel(), judgeTemperature(), 4096)
+                .build().getNumCtx()).isEqualTo(4096);
+        assertThat(ChatClientConfig.options(judgeModel(), judgeTemperature(), 8192)
+                .build().getNumCtx()).isEqualTo(8192);
     }
 
     /**
-     * Дефолты секций: входной фильтр получает короткий запрос, оценка уверенности —
-     * весь ответ ассистента, поэтому её контекст обязан быть больше.
+     * Дефолты секции {@code judge}: входной фильтр получает короткий запрос, оценка
+     * уверенности — весь ответ ассистента, поэтому её контекст обязан быть больше.
      */
     @Test
     void defaults_giveAnswerTaskMoreContextThanInputFilter() {
-        assertThat(PROPERTIES.confidence().contextTokens())
+        assertThat(PROPERTIES.judge().answerContextTokens())
                 .isGreaterThan(PROPERTIES.judge().contextTokens());
+    }
+
+    /**
+     * У суммаризатора свой резерв контекста (05-audit-23): он не должен случайно
+     * совпасть с контекстом судьи при правке дефолтов.
+     */
+    @Test
+    void summarizeHasOwnContextBudget() {
+        assertThat(PROPERTIES.tasks().summarize().contextTokens())
+                .isPositive()
+                .isEqualTo(8192);
     }
 }

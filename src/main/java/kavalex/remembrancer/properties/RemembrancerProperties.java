@@ -68,8 +68,8 @@ public record RemembrancerProperties(
         reflection = reflection == null ? new Reflection(true, "0 0 2 * * *") : reflection;
         knowledge = knowledge == null ? new Knowledge("3m") : knowledge;
         guardrails = guardrails == null ? new Guardrails(4_000, List.of()) : guardrails;
-        judge = judge == null ? new Judge("qwen2.5:7b-instruct", 0.0, true, 4096) : judge;
-        confidence = confidence == null ? new Confidence(0.6, 8192) : confidence;
+        judge = judge == null ? new Judge("qwen2.5:7b-instruct", 0.0, true, 4096, 8192) : judge;
+        confidence = confidence == null ? new Confidence(0.6) : confidence;
         topics = topics == null ? new Topics(List.of()) : topics;
         preflight = preflight == null ? new Preflight(new Preflight.Checks(true, true)) : preflight;
         pending = pending == null ? new Pending(4, List.of(1, 5, 15, 60)) : pending;
@@ -144,9 +144,9 @@ public record RemembrancerProperties(
      * <p>Одна модель-судья обслуживает две задачи с разными системными промптами и
      * <b>разным объёмом входа</b>: входной guardrail (короткий запрос) и confidence
      * gating (весь ответ ассистента). Поэтому контекст задаётся отдельно —
-     * {@link #contextTokens()} здесь и {@link Confidence#contextTokens()} там
-     * (05-audit-43). Модель — отдельная от диалоговой: судья работает на коротких
-     * текстах, поэтому меньше и дешевле (qwen2.5:7b).
+     * {@link #contextTokens()} и {@link #answerContextTokens()}. Модель — отдельная
+     * от диалоговой: судья работает на коротких текстах, поэтому меньше и дешевле
+     * (qwen2.5:7b).
      */
     public record Judge(
             @DefaultValue("qwen2.5:7b-instruct") @NotBlank String model,
@@ -169,7 +169,19 @@ public record RemembrancerProperties(
              * {@code spring.ai.ollama.chat.num-ctx} — избыточный резерв памяти на каждый
              * вызов, а Ollama выделяет контекст под запрос целиком.
              */
-            @DefaultValue("4096") @Positive int contextTokens
+            @DefaultValue("4096") @Positive int contextTokens,
+
+            /**
+             * Контекст оценки уверенности (05-audit-43, 05-audit-50). На вход идёт весь
+             * ответ ассистента, а не короткий запрос: 8192 токена (≈25–30 тыс. символов)
+             * заведомо больше любого ответа локальной модели, поэтому вердикт не
+             * считается по молча обрезанному тексту.
+             *
+             * <p>Свойство живёт здесь, а не в {@code confidence}: это резерв контекста
+             * <em>модели-судьи</em>, а секция {@code confidence} задаёт продуктовый порог
+             * (когда показывать пометку), а не параметры модели.
+             */
+            @DefaultValue("8192") @Positive int answerContextTokens
     ) {
     }
 
@@ -185,15 +197,7 @@ public record RemembrancerProperties(
              * Порог уверенности: при {@code score < threshold} в UI добавляется пометка
              * «Низкая уверенность, проверьте», ответ при этом не блокируется (WF-21 §23).
              */
-            @DefaultValue("0.6") @DecimalMin("0.0") @DecimalMax("1.0") double threshold,
-
-            /**
-             * Контекст оценки уверенности (05-audit-43). На вход идёт весь ответ
-             * ассистента, а не короткий запрос: 8192 токена (≈25–30 тыс. символов)
-             * заведомо больше любого ответа локальной модели, поэтому вердикт не
-             * считается по молча обрезанному тексту.
-             */
-            @DefaultValue("8192") @Positive int contextTokens
+            @DefaultValue("0.6") @DecimalMin("0.0") @DecimalMax("1.0") double threshold
     ) {
     }
 
