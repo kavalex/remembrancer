@@ -144,8 +144,7 @@ public class ChatController {
         // Input guardrails выполняются в цепочке советников dialogChatClient — до вызова
         // модели (D-GUARDRAILS-IN-CHAIN). При отказе стрим завершается
         // GuardrailDeniedException, и координатор показывает отказ вместо ответа.
-        StringBuffer answer = new StringBuffer();
-        streamCoordinator.startStream(sessionId, text, answer);
+        streamCoordinator.startStream(sessionId, text);
     }
 
     /**

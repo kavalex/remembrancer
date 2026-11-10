@@ -2,6 +2,7 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.llm.AssistantStreamer;
 import kavalex.remembrancer.llm.GuardrailDeniedException;
 import kavalex.remembrancer.services.ConfidenceService;
 import kavalex.remembrancer.services.RawPersistService;
@@ -102,7 +103,8 @@ class ChatStreamCoordinatorTest {
         }).when(executor).execute(any(Runnable.class));
 
         coordinator = new ChatStreamCoordinator(
-                chatClient, chatView, statusBar, rawPersistService, confidenceService, i18n, executor);
+                new AssistantStreamer(chatClient), chatView, statusBar, rawPersistService,
+                confidenceService, i18n, executor);
     }
 
     private void givenStreamContent(Flux<String> content) {
@@ -115,7 +117,7 @@ class ChatStreamCoordinatorTest {
         givenStreamContent(Flux.error(
                 new GuardrailDeniedException(GuardrailDeniedException.Reason.JUDGE, "недопустимо")));
 
-        coordinator.startStream("s1", "плохой запрос", new StringBuffer());
+        coordinator.startStream("s1", "плохой запрос");
 
         verify(chatView, timeout(5_000)).showInfo(eq("Запрос отклонён"));
         verify(chatView, timeout(5_000)).setBusy(false);
@@ -129,7 +131,7 @@ class ChatStreamCoordinatorTest {
         givenStreamContent(Flux.error(
                 new GuardrailDeniedException(GuardrailDeniedException.Reason.RULE, "пустой запрос")));
 
-        coordinator.startStream("first", " ", new StringBuffer());
+        coordinator.startStream("first", " ");
 
         verify(chatView, timeout(5_000)).showInfo(anyString());
     }
@@ -139,7 +141,7 @@ class ChatStreamCoordinatorTest {
         givenStreamContent(Flux.just("При", "вет"));
         when(confidenceService.isLowConfidence("привет", "Привет")).thenReturn(false);
 
-        coordinator.startStream("s1", "привет", new StringBuffer());
+        coordinator.startStream("s1", "привет");
 
         verify(rawPersistService, timeout(5_000))
                 .persistAssistant(eq("s1"), eq("Привет"), any(Instant.class));
@@ -153,7 +155,7 @@ class ChatStreamCoordinatorTest {
         when(confidenceService.isLowConfidence("вопрос", "Сомнительный ответ")).thenReturn(true);
         when(i18n.get("confidence.low")).thenReturn("Низкая уверенность");
 
-        coordinator.startStream("s1", "вопрос", new StringBuffer());
+        coordinator.startStream("s1", "вопрос");
 
         verify(chatView, timeout(5_000)).showInfo(eq("Низкая уверенность"));
         verify(rawPersistService, timeout(5_000))
@@ -166,7 +168,7 @@ class ChatStreamCoordinatorTest {
         when(confidenceService.isLowConfidence("вопрос", "Ответ"))
                 .thenThrow(new IllegalStateException("судья недоступен"));
 
-        coordinator.startStream("s1", "вопрос", new StringBuffer());
+        coordinator.startStream("s1", "вопрос");
 
         verify(confidenceService, timeout(5_000)).isLowConfidence("вопрос", "Ответ");
         verify(rawPersistService, timeout(5_000))
@@ -193,7 +195,7 @@ class ChatStreamCoordinatorTest {
             return null;
         }).when(rawPersistService).persistAssistant(anyString(), anyString(), any(Instant.class));
 
-        coordinator.startStream("s1", "привет", new StringBuffer());
+        coordinator.startStream("s1", "привет");
 
         verify(rawPersistService, timeout(5_000))
                 .persistAssistant(eq("s1"), eq("Привет"), any(Instant.class));
@@ -205,13 +207,28 @@ class ChatStreamCoordinatorTest {
         return field.get(target);
     }
 
+    /**
+     * Отмена посреди потока: накопленный текст берётся из {@link AssistantStreamer}
+     * ({@code accumulated()}), а не из {@code StringBuffer}, переданного UI (05-audit-52).
+     */
     @Test
     void abortAndPersistPartial_savesAccumulatedText() {
-        givenStreamContent(Flux.never());
-        coordinator.startStream("s1", "вопрос", new StringBuffer("частичный"));
+        givenStreamContent(Flux.just("частичный").concatWith(Flux.never()));
+        coordinator.startStream("s1", "вопрос");
 
         coordinator.abortAndPersistPartial();
 
         verify(rawPersistService).persistAssistant(eq("s1"), eq("частичный"), any(Instant.class));
+    }
+
+    @Test
+    void abortAndPersistPartial_withNoTextYet_persistsNothing() {
+        givenStreamContent(Flux.never());
+        coordinator.startStream("s1", "вопрос");
+
+        coordinator.abortAndPersistPartial();
+
+        verify(rawPersistService, never())
+                .persistAssistant(anyString(), anyString(), any(Instant.class));
     }
 }

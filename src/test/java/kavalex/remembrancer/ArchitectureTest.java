@@ -101,6 +101,24 @@ class ArchitectureTest {
                 "storage must not depend on upper layers (ENGINEERING §1)");
     }
 
+    /**
+     * 05-audit-52: слой {@code ui} не работает с вендорами напрямую.
+     *
+     * <p>Пока {@code ChatStreamCoordinator} держал {@code ChatClient} и {@code Flux},
+     * граница «Spring AI и Reactor не выходят за пределы {@code llm}» держалась только
+     * на договорённости: {@code services → ui} и так запрещён, а вендорные типы
+     * просачивались мимо портов. Теперь стрим идёт через
+     * {@code llm.AssistantStreamer}/{@code AssistantStreamListener}.
+     */
+    @Test
+    void uiDoesNotDependOnSpringAiOrReactor() {
+        rule(noClasses()
+                        .that().resideInAPackage(BASE + ".ui..")
+                        .should().dependOnClassesThat().resideInAnyPackage(
+                                "org.springframework.ai..", "reactor.."),
+                "ui must not depend on Spring AI or Reactor (streaming goes through llm.AssistantStreamer)");
+    }
+
     @Test
     void noCyclesBetweenPackages() {
         rule(slices()

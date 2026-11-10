@@ -172,7 +172,7 @@ class ChatControllerTest {
 
         verify(sessionService, never()).getOrCreateActiveAtomicId();
         verify(rawPersistService, never()).persistUser(anyString(), anyString(), any(Instant.class));
-        verify(streamCoordinator, never()).startStream(anyString(), anyString(), any(StringBuffer.class));
+        verify(streamCoordinator, never()).startStream(anyString(), anyString());
         assertThat(captured).isNotEmpty();
     }
 }
