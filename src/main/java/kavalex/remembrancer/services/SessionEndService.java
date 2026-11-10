@@ -74,12 +74,23 @@ public class SessionEndService {
 
     /**
      * Запускает периодическую проверку таймаута неактивности (WF-2 §4.1).
+     *
+     * <p><b>Почему с начальной задержкой (05-audit-58).</b> Перегрузка
+     * {@code scheduleWithFixedDelay(task, Duration)} по контракту Spring стартует
+     * «as soon as possible», то есть первый тик уходит <b>сразу при создании бина</b> —
+     * а {@code @PostConstruct} выполняется до {@code ApplicationRunner}, где
+     * {@code StartupInitializer} прогоняет Flyway. На чистом workspace монитор
+     * обращался к ещё не созданной таблице {@code sessions} и писал ERROR в лог
+     * при каждом первом старте. Проверка таймаута не имеет смысла раньше, чем через
+     * период: активной сессии в этот момент быть не может.
      */
     @PostConstruct
     public void startTimeoutMonitor() {
+        Duration period = Duration.ofSeconds(TIMEOUT_CHECK_PERIOD_SECONDS);
         sessionTimeoutScheduler.scheduleWithFixedDelay(
                 this::checkIdleTimeout,
-                Duration.ofSeconds(TIMEOUT_CHECK_PERIOD_SECONDS));
+                Instant.now().plus(period),
+                period);
     }
 
     /**
