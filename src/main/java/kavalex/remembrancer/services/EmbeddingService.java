@@ -77,8 +77,10 @@ public class EmbeddingService {
     /**
      * Удаляет эмбеддинг саммари из {@code vec_embeddings} (шаг 04-01, FR-M-05, I-13).
      *
-     * <p>Единственная точка удаления: `services` не обращается к
-     * {@link EmbeddingRepository} напрямую.
+     * <p>Единственная точка <b>записи</b> и удаления: {@code services} не пишет в
+     * {@link EmbeddingRepository} напрямую. Прямые <b>чтения</b> ({@code countByScope},
+     * KNN-поиск) допустимы — их делают {@code EmbeddingIndexService} и
+     * {@code VectorSearchService} через read-пул (05-audit-40).
      *
      * @param summaryId идентификатор саммари
      */

@@ -57,6 +57,8 @@ public interface TopicRepository {
 
     /**
      * Общее число тем (любые статусы) — условие seeding'а «таблица пуста» (FR-G-06).
+     *
+     * <p>{@code long} — единый тип счётчика во всех портах (05-audit-28).
      */
-    int countAll();
+    long countAll();
 }

@@ -85,7 +85,12 @@ public class JdbcEmbeddingRepository implements EmbeddingRepository {
      */
     @Override
     public List<EmbeddingNeighbour> findNearest(String scope, float[] query, int limit) {
-        int k = Math.max(1, Math.min(limit, MAX_LIMIT));
+        if (limit <= 0) {
+            // Ошибку вызывающего не маскируем: молчаливый возврат одного соседа при limit=0
+            // скрывал бы баг в ранжировании (05-audit-38).
+            throw new IllegalArgumentException("limit должен быть > 0, получено: " + limit);
+        }
+        int k = Math.min(limit, MAX_LIMIT);
         return readJdbcTemplate.query(
                 "SELECT entity_id, distance FROM vec_embeddings "
                         + "WHERE vector MATCH ? AND k = ? AND scope = ?",

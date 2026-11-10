@@ -40,6 +40,14 @@ public class StartupChecker {
 
     private static final long MIN_FREE_BYTES = 1024L * 1024 * 1024; // 1 GB
 
+    /**
+     * Число проверок в {@link #check(Consumer)} (05-audit-29).
+     *
+     * <p>Используется splash'ем как знаменатель прогресса: ручная копия числа разъезжалась
+     * с реализацией при добавлении проверки, и полоса тихо не доходила до 100%.
+     */
+    public static final int CHECKS = 6;
+
     private final SqliteHealthProbe sqliteHealthProbe;
     private final WorkspaceInitializer workspaceInitializer;
     private final RemembrancerProperties properties;

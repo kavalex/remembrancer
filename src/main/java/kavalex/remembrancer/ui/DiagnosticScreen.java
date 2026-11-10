@@ -39,6 +39,8 @@ public class DiagnosticScreen {
     private Stage stage;
 
     public void show(CheckResult result, Stage primaryStage, ConfigurableApplicationContext context) {
+        // Создание/показ Stage обязан быть на FX-потоке; assert фиксирует контракт (05-audit-35).
+        assert Platform.isFxApplicationThread() : "DiagnosticScreen.show() must be called on FX thread";
         if (stage == null) {
             stage = new Stage();
             stage.setTitle(i18n.get("diagnostic.title"));

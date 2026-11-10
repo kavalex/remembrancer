@@ -169,7 +169,8 @@ public class KnowledgeInitializer {
      *
      * @throws IllegalStateException если шаблон отсутствует и в workspace, и в classpath
      */
-    public String readTemplate(KnowledgeCategory category) {        String fileName = templateName(category) + ".md";
+    public String readTemplate(KnowledgeCategory category) {
+        String fileName = templateName(category) + ".md";
         Path workspaceTemplate = workspaceInitializer.getWorkspaceRoot()
                 .resolve(WORKSPACE_SUBDIR)
                 .resolve(fileName);

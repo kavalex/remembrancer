@@ -44,7 +44,9 @@ public interface EmbeddingRepository {
      *
      * @param scope область
      * @param query вектор запроса (768)
-     * @param limit желаемое число ближайших соседей
+     * @param limit желаемое число ближайших соседей; должно быть &gt; 0
+     *              (иначе {@link IllegalArgumentException}), сверху ограничивается
+     *              реализацией
      * @return соседи по возрастанию косинусного расстояния
      */
     List<EmbeddingNeighbour> findNearest(String scope, float[] query, int limit);

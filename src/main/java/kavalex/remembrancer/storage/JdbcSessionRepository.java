@@ -103,10 +103,10 @@ public class JdbcSessionRepository implements SessionRepository {
 
 
     @Override
-    public int countAll() {
-        Integer count = readJdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM sessions", Integer.class);
-        return count == null ? 0 : count;
+    public long countAll() {
+        Long count = readJdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM sessions", Long.class);
+        return count == null ? 0L : count;
     }
 
     private Optional<SessionRow> queryOne(String sql, Object... args) {

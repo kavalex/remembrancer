@@ -100,9 +100,9 @@ public class JdbcTopicRepository implements TopicRepository {
     }
 
     @Override
-    public int countAll() {
-        Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM topics", Integer.class);
-        return count == null ? 0 : count;
+    public long countAll() {
+        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM topics", Long.class);
+        return count == null ? 0L : count;
     }
 
     /** Единый {@link RowMapper} (создан парсится из ISO-8601 строки в {@link Instant}). */

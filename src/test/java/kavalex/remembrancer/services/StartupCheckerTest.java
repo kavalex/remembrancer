@@ -48,7 +48,7 @@ class StartupCheckerTest {
                 "build/test-workspace",
                 null, null, null, null, null, null, null, null, null,
                 new RemembrancerProperties.Preflight(new RemembrancerProperties.Preflight.Checks(true, true)),
-                null, null, null, null, null);
+                null, null, null, null, null, null);
     }
 
     @BeforeEach

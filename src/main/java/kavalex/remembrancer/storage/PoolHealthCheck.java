@@ -27,6 +27,7 @@ import java.sql.Statement;
 @RequiredArgsConstructor
 public class PoolHealthCheck {
 
+    @Qualifier("writerDataSource")
     private final HikariDataSource writerDataSource;
 
     @Qualifier("readDataSource")

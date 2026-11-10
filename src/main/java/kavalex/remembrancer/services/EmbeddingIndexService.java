@@ -32,7 +32,8 @@ import java.util.List;
 public class EmbeddingIndexService {
 
     /** Уровни саммари, участвующие в индексе (D-VEC-EMBEDDINGS-ONE-TABLE). */
-    static final List<String> INDEXED_LEVELS = List.of("L1", "L2");
+    static final List<String> INDEXED_LEVELS = List.of(
+            SummaryLevel.L1.dbValue(), SummaryLevel.L2.dbValue());
 
     private final SummaryRepository summaryRepository;
     private final ArtifactRepository artifactRepository;

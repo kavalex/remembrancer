@@ -27,6 +27,9 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class TopicUiService {
 
+    /** Верхняя граница перебора суффиксов {@code -2 … -99}. */
+    private static final int MAX_TOPIC_ID_ATTEMPTS = 100;
+
     private final TopicRepository topicRepository;
     private final SessionRepository sessionRepository;
     private final ConcurrencyGuard concurrencyGuard;
@@ -59,13 +62,36 @@ public class TopicUiService {
      * заголовок без повторного {@code findById}
      */
     public String createAndAssign(String name, String sessionId) {
-        String topicId = TopicIds.kebab(name);
-        concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
-            topicRepository.insert(TopicRow.active(topicId, name.trim(), null));
-            sessionRepository.assignTopic(sessionId, topicId);
-            return null;
+        String baseId = TopicIds.kebab(name);
+        String topicId = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
+            // Уникальность подбирается внутри транзакции под writer-lock (05-audit-39):
+            // раньше второе «Работа» давало constraint violation и тема не создавалась.
+            String uniqueId = uniqueTopicId(baseId);
+            topicRepository.insert(TopicRow.active(uniqueId, name.trim(), null));
+            sessionRepository.assignTopic(sessionId, uniqueId);
+            return uniqueId;
         }));
         log.info("Тема создана и назначена: topicId={}, sessionId={}", topicId, sessionId);
         return topicId;
+    }
+
+    /**
+     * Подбирает свободный {@code topic_id}: {@code payments}, {@code payments-2}, …
+     *
+     * <p>Зеркало {@code KnowledgeService.uniqueSlug}: суффикс добавляется к базовому
+     * kebab-идентификатору, пока не найдётся незанятый. Вызывается только внутри
+     * транзакции под writer-lock, поэтому проверка и вставка атомарны.
+     */
+    private String uniqueTopicId(String baseId) {
+        if (topicRepository.findById(baseId).isEmpty()) {
+            return baseId;
+        }
+        for (int n = 2; n < MAX_TOPIC_ID_ATTEMPTS; n++) {
+            String candidate = baseId + "-" + n;
+            if (topicRepository.findById(candidate).isEmpty()) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Не удалось подобрать уникальный topic_id для: " + baseId);
     }
 }

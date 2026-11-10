@@ -73,6 +73,10 @@ public interface SessionRepository {
 
     /**
      * Общее число сессий (шаг 04-03, диагностика).
+     *
+     * <p>{@code long} — как у остальных портов ({@code ArtifactRepository},
+     * {@code KnowledgeRepository}): тип счётчика не должен зависеть от сущности
+     * (05-audit-28).
      */
-    int countAll();
+    long countAll();
 }

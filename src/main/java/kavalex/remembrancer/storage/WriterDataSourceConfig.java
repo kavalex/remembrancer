@@ -1,7 +1,7 @@
 package kavalex.remembrancer.storage;
 
 import com.zaxxer.hikari.HikariDataSource;
-import org.springframework.beans.factory.annotation.Value;
+import kavalex.remembrancer.properties.RemembrancerProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -24,12 +24,18 @@ import org.springframework.context.annotation.Primary;
 @Configuration
 public class WriterDataSourceConfig {
 
+    /**
+     * @param sqliteVecDataSource соединения с загруженным {@code vec0}
+     * @param properties          конфигурация: размер пула — {@code remembrancer.db.writer.max-pool-size}
+     * @return writer-пул
+     */
     @Bean
     @Primary
     public HikariDataSource writerDataSource(
             SqliteVecDataSource sqliteVecDataSource,
-            @Value("${remembrancer.db.writer.max-pool-size:1}") int maxPoolSize
+            RemembrancerProperties properties
     ) {
-        return HikariPoolFactory.create("WriterPool", maxPoolSize, sqliteVecDataSource);
+        return HikariPoolFactory.create("WriterPool", properties.db().writer().maxPoolSize(),
+                sqliteVecDataSource);
     }
 }

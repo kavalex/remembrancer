@@ -1,5 +1,6 @@
 package kavalex.remembrancer.config;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -11,12 +12,19 @@ import org.springframework.context.annotation.Configuration;
  * это десктоп-приложение без {@code spring-boot-starter-web}, поэтому бин объявлен
  * явно. Один настроенный экземпляр вместо {@code new ObjectMapper()} в каждом классе
  * (ENGINEERING §3.5).
+ *
+ * <p>Настройки (05-audit-36): {@code findAndRegisterModules()} подключает найденные в
+ * classpath модули (в частности, типы даты/времени), а неизвестные поля не ломают разбор —
+ * формат ответов Ollama и архивных файлов может расширяться, и падать из-за нового поля
+ * не нужно. Потребители: {@code web/OllamaTagsClient}, {@code services/SessionArchiveService}.
  */
 @Configuration
 public class JacksonConfig {
 
     @Bean
     public ObjectMapper objectMapper() {
-        return new ObjectMapper();
+        return new ObjectMapper()
+                .findAndRegisterModules()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     }
 }

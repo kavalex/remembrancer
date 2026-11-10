@@ -33,7 +33,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RequiredArgsConstructor
 public class SplashScreen {
 
-    private static final int TOTAL_CHECKS = 6;
 
     private final StartupChecker startupChecker;
     private final DiagnosticScreen diagnosticScreen;
@@ -65,7 +64,7 @@ public class SplashScreen {
         executor.execute(() -> {
             CheckResult result = startupChecker.check(item -> Platform.runLater(() -> {
                 int current = done.incrementAndGet();
-                progress.setProgress(Math.min(1.0, (double) current / TOTAL_CHECKS));
+                progress.setProgress(Math.min(1.0, (double) current / StartupChecker.CHECKS));
                 step.setText(i18n.get("splash.check." + item.name()));
             }));
             Platform.runLater(() -> {

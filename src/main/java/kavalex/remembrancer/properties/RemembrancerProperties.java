@@ -52,7 +52,8 @@ public record RemembrancerProperties(
         @Valid ExternalTools externalTools,
         @Valid Websearch websearch,
         @Valid Images images,
-        @Valid Tasks tasks
+        @Valid Tasks tasks,
+        @Valid Db db
 ) {
 
     /**
@@ -82,6 +83,7 @@ public record RemembrancerProperties(
         tasks = tasks == null
                 ? new Tasks(new Tasks.Summarize("qwen2.5:7b-instruct", 0.1, 12_000, 8192))
                 : tasks;
+        db = db == null ? new Db(new Db.Writer(1), new Db.Read(4)) : db;
     }
 
     public record Llm(
@@ -266,6 +268,35 @@ public record RemembrancerProperties(
             allowedExtensions = allowedExtensions == null
                     ? List.of("png", "jpg", "jpeg", "gif", "webp", "svg")
                     : List.copyOf(allowedExtensions);
+        }
+    }
+
+    /**
+     * Размеры пулов SQLite (05-audit-37): единственные технические параметры, которые
+     * раньше жили в {@code @Value} с inline-дефолтами мимо этой записи — без валидации
+     * и без единого места для значений.
+     *
+     * <p>Writer-пул равен единице по замыслу (D-CONCURRENCY): параллельные писатели
+     * невозможны, сериализация — на уровне пула. Read-пул (4) обслуживает
+     * самостоятельные чтения, чтобы поиск не вставал в очередь за записью.
+     */
+    public record Db(
+            @Valid Writer writer,
+            @Valid Read read
+    ) {
+        public Db {
+            writer = writer == null ? new Writer(1) : writer;
+            read = read == null ? new Read(4) : read;
+        }
+
+        public record Writer(
+                @DefaultValue("1") @Positive int maxPoolSize
+        ) {
+        }
+
+        public record Read(
+                @DefaultValue("4") @Positive int maxPoolSize
+        ) {
         }
     }
 

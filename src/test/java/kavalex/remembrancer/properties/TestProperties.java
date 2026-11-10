@@ -22,7 +22,7 @@ public final class TestProperties {
     public static RemembrancerProperties defaults() {
         return new RemembrancerProperties(
                 TEST_WORKSPACE,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     /** Конфигурация с заданными детерминированными guardrails. */
@@ -32,7 +32,7 @@ public final class TestProperties {
                 d.workspace(), d.locale(), d.llm(), d.session(), d.reflection(), d.knowledge(),
                 new RemembrancerProperties.Guardrails(maxLength, denylist),
                 d.judge(), d.confidence(), d.topics(), d.preflight(), d.pending(),
-                d.externalTools(), d.websearch(), d.images(), d.tasks());
+                d.externalTools(), d.websearch(), d.images(), d.tasks(), d.db());
     }
 
     /** Конфигурация с включённым или выключенным LLM-судьёй во входном guardrail. */
@@ -45,7 +45,7 @@ public final class TestProperties {
                 new RemembrancerProperties.Judge(
                         judge.model(), judge.temperature(), enabled, judge.contextTokens()),
                 d.confidence(), d.topics(), d.preflight(), d.pending(),
-                d.externalTools(), d.websearch(), d.images(), d.tasks());
+                d.externalTools(), d.websearch(), d.images(), d.tasks(), d.db());
     }
 
     /** Конфигурация с заданным порогом уверенности. */
@@ -56,6 +56,6 @@ public final class TestProperties {
                 d.guardrails(), d.judge(),
                 new RemembrancerProperties.Confidence(threshold),
                 d.topics(), d.preflight(), d.pending(),
-                d.externalTools(), d.websearch(), d.images(), d.tasks());
+                d.externalTools(), d.websearch(), d.images(), d.tasks(), d.db());
     }
 }

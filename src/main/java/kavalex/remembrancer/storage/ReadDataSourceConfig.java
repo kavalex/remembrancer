@@ -1,7 +1,7 @@
 package kavalex.remembrancer.storage;
 
 import com.zaxxer.hikari.HikariDataSource;
-import org.springframework.beans.factory.annotation.Value;
+import kavalex.remembrancer.properties.RemembrancerProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -23,11 +23,17 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ReadDataSourceConfig {
 
+    /**
+     * @param sqliteVecDataSource соединения с загруженным {@code vec0}
+     * @param properties          конфигурация: размер пула — {@code remembrancer.db.read.max-pool-size}
+     * @return read-пул
+     */
     @Bean("readDataSource")
     public HikariDataSource readDataSource(
             SqliteVecDataSource sqliteVecDataSource,
-            @Value("${remembrancer.db.read.max-pool-size:4}") int maxPoolSize
+            RemembrancerProperties properties
     ) {
-        return HikariPoolFactory.create("ReadPool", maxPoolSize, sqliteVecDataSource);
+        return HikariPoolFactory.create("ReadPool", properties.db().read().maxPoolSize(),
+                sqliteVecDataSource);
     }
 }

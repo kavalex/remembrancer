@@ -1,6 +1,5 @@
 package kavalex.remembrancer.ui;
 
-import javafx.application.Platform;
 import javafx.concurrent.Task;
 import org.springframework.core.task.TaskExecutor;
 
@@ -13,7 +12,8 @@ import java.util.function.Supplier;
  *
  * <p>Чтения из БД синхронно на FX-потоке блокируют отрисовку. Здесь работа уходит
  * на переданный {@link TaskExecutor} (в приложении — {@code chatExecutor}),
- * а обработчики вызываются уже на FX-потоке.
+ * а обработчики {@code onSucceeded}/{@code onFailed} вызываются уже на FX-потоке
+ * (это гарантирует сам {@link Task}, дополнительный {@code Platform.runLater} не нужен).
  *
  * <p>Почему {@link Task}, а не {@code CompletableFuture}: {@code Task} уже содержит
  * FX-события {@code setOnSucceeded}/{@code setOnFailed} и не требует собственного
@@ -42,11 +42,10 @@ public final class FxTasks {
                 return work.get();
             }
         };
-        task.setOnSucceeded(event -> Platform.runLater(() -> onSuccess.accept(task.getValue())));
-        task.setOnFailed(event -> {
-            Throwable error = task.getException();
-            Platform.runLater(() -> onError.accept(error));
-        });
+        // setOnSucceeded/setOnFailed у Task уже исполняются на FX-потоке — повторный
+        // Platform.runLater добавлял лишний маршалинг (05-audit-33).
+        task.setOnSucceeded(event -> onSuccess.accept(task.getValue()));
+        task.setOnFailed(event -> onError.accept(task.getException()));
         executor.execute(task);
     }
 }

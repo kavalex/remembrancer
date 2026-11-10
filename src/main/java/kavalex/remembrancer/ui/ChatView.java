@@ -174,44 +174,42 @@ public class ChatView {
     public void showTopicChoice(List<TopicOption> options) {
         ensureBuilt();
         hideTopicChoice();
-        if (options == null || options.isEmpty()) {
-            Button create = new Button(i18n.get("topic.choice.create"));
-            create.setOnAction(e -> onCreateTopic());
-            Button none = new Button(i18n.get("topic.choice.none"));
-            none.setOnAction(e -> {
-                hideTopicChoice();
-                if (topicClearRequest != null) {
-                    topicClearRequest.run();
-                }
-                setTopicHeader(null);
-            });
-            topicChoiceRow.getChildren().addAll(create, none);
-        } else {
+        if (options != null) {
             for (TopicOption option : options) {
-                Button btn = new Button(option.displayName() != null ? option.displayName() : option.topicId());
+                String label = option.displayName() != null ? option.displayName() : option.topicId();
+                Button btn = new Button(label);
                 btn.setOnAction(e -> {
                     hideTopicChoice();
                     if (topicAssignRequest != null) {
                         topicAssignRequest.accept(option.topicId());
                     }
-                    setTopicHeader(option.displayName() != null ? option.displayName() : option.topicId());
+                    setTopicHeader(label);
                 });
                 topicChoiceRow.getChildren().add(btn);
             }
-            Button create = new Button(i18n.get("topic.choice.create"));
-            create.setOnAction(e -> onCreateTopic());
-            Button none = new Button(i18n.get("topic.choice.none"));
-            none.setOnAction(e -> {
-                hideTopicChoice();
-                if (topicClearRequest != null) {
-                    topicClearRequest.run();
-                }
-                setTopicHeader(null);
-            });
-            topicChoiceRow.getChildren().addAll(create, none);
         }
+        // Кнопки «Создать»/«Без темы» есть в любом случае, включая пустой список тем (05-audit-34).
+        topicChoiceRow.getChildren().addAll(createTopicButton(), noTopicButton());
         topicChoiceRow.setVisible(true);
         topicChoiceRow.setManaged(true);
+    }
+
+    private Button createTopicButton() {
+        Button create = new Button(i18n.get("topic.choice.create"));
+        create.setOnAction(e -> onCreateTopic());
+        return create;
+    }
+
+    private Button noTopicButton() {
+        Button none = new Button(i18n.get("topic.choice.none"));
+        none.setOnAction(e -> {
+            hideTopicChoice();
+            if (topicClearRequest != null) {
+                topicClearRequest.run();
+            }
+            setTopicHeader(null);
+        });
+        return none;
     }
 
     public void hideTopicChoice() {

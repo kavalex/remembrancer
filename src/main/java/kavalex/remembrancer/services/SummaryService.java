@@ -39,9 +39,6 @@ public class SummaryService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    /** Уровень «сводка по темам» — единственный, у которого правка повышает ревизию (05-09). */
-    private static final String LEVEL_L3 = "L3";
-
     private final SummaryRepository summaryRepository;
     private final TopicRepository topicRepository;
     private final ConcurrencyGuard concurrencyGuard;
@@ -69,8 +66,8 @@ public class SummaryService {
                 generateSummaryId(),
                 sessionId,
                 null,
-                "L1",
-                "on_clarification",
+                SummaryLevel.L1.dbValue(),
+                SummaryStatus.ON_CLARIFICATION.dbValue(),
                 1,
                 hash,
                 Instant.now(),
@@ -205,7 +202,7 @@ public class SummaryService {
         SummaryRow row = summaryRepository.findById(summaryId)
                 .orElseThrow(() -> new NotFoundException("Саммари не найдено: " + summaryId));
 
-        boolean level3 = LEVEL_L3.equals(row.level());
+        boolean level3 = SummaryLevel.L3.dbValue().equals(row.level());
         String hash = sha256Hex(content);
         int revision = level3 ? row.revision() + 1 : row.revision();
         float[] vector = level3 ? null : embeddingService.embed(content);

@@ -108,6 +108,8 @@ public class SearchService {
             summaryScores.merge(vectorHits.get(i).entityId(), rrfContribution(i), Double::sum);
         }
 
+        // Фильтр по разрешённым саммари применяется здесь один раз: ниже цикл по тем же
+        // ключам уже не проверяет принадлежность повторно (05-audit-30).
         List<String> summaryIds = allowedSummaryIds == null
                 ? List.copyOf(summaryScores.keySet())
                 : summaryScores.keySet().stream().filter(allowedSummaryIds::contains).toList();
@@ -118,9 +120,6 @@ public class SearchService {
         List<SearchHit> hits = new ArrayList<>();
         for (Map.Entry<String, Double> entry : summaryScores.entrySet()) {
             String summaryId = entry.getKey();
-            if (allowedSummaryIds != null && !allowedSummaryIds.contains(summaryId)) {
-                continue;
-            }
             SummaryRow row = summaryRows.get(summaryId);
             if (row == null || row.supersededBy() != null) {
                 continue;

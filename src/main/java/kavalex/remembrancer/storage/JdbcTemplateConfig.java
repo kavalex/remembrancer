@@ -5,6 +5,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import javax.sql.DataSource;
 
@@ -29,9 +31,12 @@ import javax.sql.DataSource;
  *         за записью (NFR-PF-04).</li>
  * </ul>
  *
- * <p>Управление транзакциями остаётся на writer-pool: {@code JdbcTransactionManager}
- * автоконфигурируется поверх {@code @Primary} {@link DataSource}. Read-only транзакции
- * не используются — чтения нетранзакционные.
+ * <p>Управление транзакциями — на writer-pool, и менеджер объявлен <b>явно</b> (05-audit-27):
+ * раньше он полагался на автоконфигурацию поверх {@code @Primary} {@link DataSource}, то есть
+ * критичная инфраструктура держалась на условии {@code @ConditionalOnSingleCandidate}.
+ * В проекте, где DataSource/Flyway/ChatClient уже выведены из автоконфигурации, скрытая
+ * зависимость того же класса неуместна. Read-only транзакции не используются — чтения
+ * нетранзакционные.
  */
 @Configuration
 public class JdbcTemplateConfig {
@@ -57,5 +62,23 @@ public class JdbcTemplateConfig {
     @Bean("readJdbcTemplate")
     public JdbcTemplate readJdbcTemplate(@Qualifier("readDataSource") DataSource dataSource) {
         return new JdbcTemplate(dataSource);
+    }
+
+    /**
+     * Менеджер транзакций поверх writer-пула.
+     *
+     * <p>Все {@code @Transactional(propagation = MANDATORY)} репозиториев и
+     * {@code TransactionTemplate} оркестраторов работают через этот бин. Явное объявление
+     * делает зависимость видимой и не даёт автоконфигурации «угадать» пул по
+     * {@code @Primary}, если в контексте появится третий {@link DataSource}.
+     *
+     * @param dataSource {@code @Primary} writer-pool
+     * @return менеджер транзакций writer-пула
+     */
+    @Bean
+    @Primary
+    public PlatformTransactionManager transactionManager(
+            @Qualifier("writerDataSource") DataSource dataSource) {
+        return new JdbcTransactionManager(dataSource);
     }
 }
