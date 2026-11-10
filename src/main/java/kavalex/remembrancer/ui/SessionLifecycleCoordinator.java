@@ -65,6 +65,21 @@ public class SessionLifecycleCoordinator {
     private final AtomicBoolean shutdownCompleted = new AtomicBoolean(false);
 
     /**
+     * Защита от повторного запуска (05-audit-54).
+     *
+     * <p>Повторный {@link ApplicationShutdownEvent} приходить не должен — окно
+     * консумирует первое закрытие, — но защищаться от него обязательно: второй запуск
+     * породил бы второй watchdog, а первый {@code ScheduledFuture} потерялся бы при
+     * {@code set(...)} и никогда не отменился. Плюс дублирующий вызов
+     * {@code endActiveSession} — лишний writer-lock в момент, когда он на вес золота.
+     *
+     * <p>Отдельный флаг, а не {@code shutdownCompleted}: тот отмечает <b>наступление</b>
+     * завершения, а этот — <b>старт</b>. Один и тот же флаг сделал бы второй вызов
+     * холостым до начала работы, но не отличил бы «уже стартовали» от «уже закончили».
+     */
+    private final AtomicBoolean shutdownStarted = new AtomicBoolean(false);
+
+    /**
      * Страховка от зависшего HTTP (05-audit-44: {@code AtomicReference} вместо поля).
      *
      * <p>Пишется на FX-потоке в {@link #onShutdown}, читается и обнуляется из
@@ -128,6 +143,17 @@ public class SessionLifecycleCoordinator {
      * то есть строго после записи. Жёсткого таймаута на суммаризацию нет; страховка —
      * watchdog {@value #SHUTDOWN_WATCHDOG_SECONDS} с на случай зависшего HTTP.
      *
+     * <p><b>Что делает watchdog (05-audit-54).</b> Он не отменяет суммаризацию — отменить
+     * уже отправленный HTTP-запрос к Ollama нельзя, — а <b>бросает</b> её: по истечении
+     * срока публикуется {@link ShutdownCompletedEvent}, окно скрывается и приложение
+     * выходит. Незавершённая транзакция откатывается при закрытии соединения writer-пула,
+     * то есть в БД не остаётся наполовину записанного состояния. Потерять при этом можно только
+     * <em>итоговое саммари</em> — реплики сохранены раньше, частичный ответ сохранён
+     * {@link ChatStreamCoordinator#abortAndPersistPartial()} ещё на FX-потоке. Сессия
+     * закрывается как {@code crash} при следующем старте (FR-RP-05) — штатный сценарий
+     * восстановления. Это осознанный выбор в пользу «приложение закрылось», а не
+     * «приложение висит вечно с невидимым окном».
+     *
      * <p><b>Двухфазность (05-audit-44).</b> Метод принимает
      * {@link ApplicationShutdownEvent} (запрос) и по готовности публикует
      * {@link ShutdownCompletedEvent} (факт). Решение «скрыть окно и выйти» принимает
@@ -135,6 +161,10 @@ public class SessionLifecycleCoordinator {
      */
     @EventListener
     public void onShutdown(ApplicationShutdownEvent event) {
+        if (!shutdownStarted.compareAndSet(false, true)) {
+            log.warn("Завершение уже запущено — повторный ApplicationShutdownEvent проигнорирован");
+            return;
+        }
         // Отмена подписки и сохранение частичного ответа — быстрые операции под writer-lock.
         streamCoordinator.abortAndPersistPartial();
         chatView.showInfo(i18n.get("session.end.inprogress"));

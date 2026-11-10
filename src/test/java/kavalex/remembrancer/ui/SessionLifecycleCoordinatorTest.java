@@ -140,6 +140,24 @@ class SessionLifecycleCoordinatorTest {
         verify(eventPublisher, times(1)).publishEvent(any(ShutdownCompletedEvent.class));
     }
 
+
+    /**
+     * 05-audit-54: повторный {@link ApplicationShutdownEvent} не должен запускать второй
+     * watchdog и второй {@code endActiveSession}. Первый {@code ScheduledFuture} иначе
+     * терялся бы при {@code set(...)} и не отменялся — висящая задача в планировщике.
+     */
+    @Test
+    void onShutdown_secondEvent_isIgnored() {
+        SessionLifecycleCoordinator coordinator = startShutdown();
+
+        coordinator.onShutdown(new ApplicationShutdownEvent(this));
+
+        // Второй вызов не должен планировать ещё один watchdog.
+        verify(scheduler, times(1)).schedule(any(Runnable.class), any(Instant.class));
+        // И не должен планировать второе завершение сессии.
+        verify(executor, times(1)).execute(any(Runnable.class));
+    }
+
     @Test
     void completeShutdown_isIdempotentWhenCalledRepeatedly() {
         startShutdown();

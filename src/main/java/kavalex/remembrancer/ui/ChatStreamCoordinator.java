@@ -131,12 +131,23 @@ public class ChatStreamCoordinator implements DialogStreamControl {
             AssistantStream stream = assistantStreamer.start(sessionId, text,
                     new DialogListener(sessionId, text));
 
+            boolean cancelledBeforeAssignment = false;
             synchronized (streamLock) {
                 if (generation == streamGeneration) {
                     activeStream = stream;
                 } else {
                     // Пока подписывались, сессию закрыли: подписка не нужна (05-audit-20).
-                    stream.cancel();
+                    cancelledBeforeAssignment = true;
+                }
+            }
+            if (cancelledBeforeAssignment) {
+                // Порядок важен (05-audit-54): abort уже прошёл и видел activeStream == null,
+                // поэтому текст, успевший накопиться за время подписки, сохраняем здесь.
+                // CAS в claimPersist() исключает дубль, если abort всё же успел записать.
+                stream.cancel();
+                String partial = stream.accumulated();
+                if (!partial.isEmpty() && claimPersist()) {
+                    persistAssistantSafely(sessionId, partial);
                 }
             }
         } catch (RuntimeException ex) {

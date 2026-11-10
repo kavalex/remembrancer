@@ -2,6 +2,7 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.llm.AssistantStream;
 import kavalex.remembrancer.llm.AssistantStreamer;
 import kavalex.remembrancer.llm.GuardrailDeniedException;
 import kavalex.remembrancer.services.ConfidenceService;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,10 +94,12 @@ class ChatStreamCoordinatorTest {
         ChatClient chatClient = mock(ChatClient.class);
         requestSpec = mock(ChatClientRequestSpec.class);
         streamSpec = mock(StreamResponseSpec.class);
-        when(chatClient.prompt()).thenReturn(requestSpec);
-        when(requestSpec.user(anyString())).thenReturn(requestSpec);
-        when(requestSpec.advisors(any(Consumer.class))).thenReturn(requestSpec);
-        when(requestSpec.stream()).thenReturn(streamSpec);
+        // lenient: тесты гонки P54 подставляют собственный AssistantStreamer и эти
+        // заготовки не используют — иначе Mockito ругается на лишний стаббинг.
+        lenient().when(chatClient.prompt()).thenReturn(requestSpec);
+        lenient().when(requestSpec.user(anyString())).thenReturn(requestSpec);
+        lenient().when(requestSpec.advisors(any(Consumer.class))).thenReturn(requestSpec);
+        lenient().when(requestSpec.stream()).thenReturn(streamSpec);
         // Исполнитель в тесте выполняет задачи синхронно: confidence gating не должен ждать пула.
         lenient().doAnswer(invocation -> {
             ((Runnable) invocation.getArgument(0)).run();
@@ -205,6 +209,60 @@ class ChatStreamCoordinatorTest {
         var field = ChatStreamCoordinator.class.getDeclaredField("streamLock");
         field.setAccessible(true);
         return field.get(target);
+    }
+
+
+    /**
+     * 05-audit-54: сессию закрыли в окне между {@code AssistantStreamer.start(...)}
+     * и присваиванием {@code activeStream}. {@code abortAndPersistPartial()} в этот
+     * момент видит {@code activeStream == null} и ничего не сохраняет, поэтому текст,
+     * накопленный за время подписки, обязан сохранить сам {@code startStream} —
+     * иначе частичный ответ теряется молча.
+     */
+    @Test
+    void startStream_whenAbortedBeforeAssignment_persistsAccumulatedText() {
+        AssistantStreamer streamer = mock(AssistantStreamer.class);
+        AssistantStream stream = mock(AssistantStream.class);
+        when(stream.accumulated()).thenReturn("ранний текст");
+        AtomicReference<ChatStreamCoordinator> holder = new AtomicReference<>();
+
+        // Имитация гонки: abort входит ровно внутри start(...), до присваивания поля.
+        when(streamer.start(anyString(), anyString(), any())).thenAnswer(invocation -> {
+            holder.get().abortAndPersistPartial();
+            return stream;
+        });
+
+        ChatStreamCoordinator racing = new ChatStreamCoordinator(
+                streamer, chatView, statusBar, rawPersistService, confidenceService, i18n, executor);
+        holder.set(racing);
+
+        racing.startStream("s1", "вопрос");
+
+        verify(stream).cancel();
+        verify(rawPersistService).persistAssistant(eq("s1"), eq("ранний текст"), any(Instant.class));
+    }
+
+    @Test
+    void startStream_whenAbortedBeforeAssignmentAndEmptyText_persistsNothing() {
+        AssistantStreamer streamer = mock(AssistantStreamer.class);
+        AssistantStream stream = mock(AssistantStream.class);
+        when(stream.accumulated()).thenReturn("");
+        AtomicReference<ChatStreamCoordinator> holder = new AtomicReference<>();
+
+        when(streamer.start(anyString(), anyString(), any())).thenAnswer(invocation -> {
+            holder.get().abortAndPersistPartial();
+            return stream;
+        });
+
+        ChatStreamCoordinator racing = new ChatStreamCoordinator(
+                streamer, chatView, statusBar, rawPersistService, confidenceService, i18n, executor);
+        holder.set(racing);
+
+        racing.startStream("s1", "вопрос");
+
+        verify(stream).cancel();
+        verify(rawPersistService, never())
+                .persistAssistant(anyString(), anyString(), any(Instant.class));
     }
 
     /**
