@@ -765,7 +765,7 @@ stdout очищается от result-marker тегов.
 
 **2.** `RulesGuardAdvisor` (порядок `HIGHEST_PRECEDENCE + 100`) — детерминированные правила: пустой ввод, превышение `remembrancer.guardrails.max-length`, стоп-фразы `remembrancer.guardrails.denylist`.
 
-**3.** `LlmJudgeGuardAdvisor` (`HIGHEST_PRECEDENCE + 150`) — LLM-судья на `judgeChatClient`; отключается через `remembrancer.judge.input-guard-enabled=false`.
+**3.** `LlmJudgeGuardAdvisor` (`HIGHEST_PRECEDENCE + 150`) — LLM-судья на `judgeInputChatClient`; отключается через `remembrancer.judge.input-guard-enabled=false`.
 
 **4.** Оба снаружи `MessageChatMemoryAdvisor` (`HIGHEST_PRECEDENCE + 200`): отклонённая реплика не попадает в историю диалога.
 

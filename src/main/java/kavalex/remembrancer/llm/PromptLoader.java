@@ -1,5 +1,6 @@
 package kavalex.remembrancer.llm;
 
+import kavalex.remembrancer.storage.PromptInitializer;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,6 +25,13 @@ import java.nio.file.Path;
  *
  * <p>Выделено из {@code ChatClientConfig}, где чтение дублировалось для диалога и
  * суммаризации; судья добавляет ещё два промпта.
+ *
+ * <p><b>Порядок инициализации (05-audit-49).</b> Зависимость на {@link PromptInitializer}
+ * объявлена как параметр конструктора, а не {@code @DependsOn} на бинах
+ * {@code ChatClient}: контейнер создаёт шаблоны раньше, потому что они нужны самому
+ * загрузчику. Так порядок выражен <em>данными</em> — переименование класса или
+ * константы имени бина не сломает старт, и ни один бин не получает неиспользуемый
+ * параметр ради очерёдности.
  */
 @Slf4j
 @Component
@@ -33,6 +41,12 @@ public class PromptLoader {
     private static final String PROMPTS_DIR = "prompts";
 
     private final WorkspaceInitializer workspaceInitializer;
+
+    /**
+     * Шаблоны промптов должны быть материализованы до первого {@link #load}: поле не
+     * используется, но его наличие задаёт порядок создания бинов.
+     */
+    private final PromptInitializer promptInitializer;
 
     /**
      * Загружает промпт задачи.

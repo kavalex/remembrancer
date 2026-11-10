@@ -265,7 +265,7 @@
 **FR-JEV-03.** Распределение:
 - **Эмбеддинги (`nomic-embed-text`):** greeting-router (Phase 4).
 - **Spring AI advisors + правила:** input guardrails (`RulesGuardAdvisor` + `LlmJudgeGuardAdvisor`, D-GUARDRAILS-IN-CHAIN).
-- **LLM-судья:** confidence gating (`ConfidenceService`, `judgeChatClient`).
+- **LLM-судья:** confidence gating (`ConfidenceService`, `judgeAnswerChatClient`).
 - **Spring AI встроенные:** gate tool calls (`ToolCallingAdvisor` + `ToolExecutionEligibilityChecker`), tool selection (`ToolSearchToolCallingAdvisor`).
 - **Основная LLM:** judge, RAG post-processor, model router.
 - **Правила:** queue prioritization, reflection check.

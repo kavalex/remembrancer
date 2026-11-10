@@ -250,7 +250,7 @@ public class ChatClientConfig {
 - **ResourceMonitor** — фоновая проверка LLM (раз в 30 сек).
 - **PendingOperationsService** — очередь операций, auto-retry. `attempts` с 1; `failed` после 4 (D-E8, I-4, I-25, I-26).
 - **TopicRouter** — тема первого сообщения: возвращает текущую тему либо список активных тем для выбора (Phase 4 добавит авто-выбор по эмбеддингам).
-- **ConfidenceService** — оценка надёжности ответа LLM-судьёй (`judgeChatClient`), сравнение с порогом.
+- **ConfidenceService** — оценка надёжности ответа LLM-судьёй (`judgeAnswerChatClient`), сравнение с порогом.
 - **JudgeService** — единая точка вызова модели-судьи: input guardrail и confidence gating.
 - **DiagramService** — PlantUML → SVG (ELK layout, встроенный, D-PLANTUML-ELK).
 - **ChartService** — JFreeChart → SVG (через JFreeSVG) / PNG.
@@ -383,7 +383,7 @@ public class ChatClientConfig {
 | Советник | Порядок | Что делает |
 |---|---|---|
 | `RulesGuardAdvisor` | `HIGHEST_PRECEDENCE + 100` | Детерминированно: пустой ввод, превышение `remembrancer.guardrails.max-length`, стоп-фразы из `remembrancer.guardrails.denylist` |
-| `LlmJudgeGuardAdvisor` | `HIGHEST_PRECEDENCE + 150` | LLM-судья (`judgeChatClient`): смысловые случаи, которые правилами не описать; отключается `remembrancer.judge.input-guard-enabled=false` |
+| `LlmJudgeGuardAdvisor` | `HIGHEST_PRECEDENCE + 150` | LLM-судья (`judgeInputChatClient`): смысловые случаи, которые правилами не описать; отключается `remembrancer.judge.input-guard-enabled=false` |
 
 Советники реализуют `CallAdvisor` и `StreamAdvisor` напрямую (не `BaseAdvisor`: тот не умеет прерывать цепочку и оборачивает ошибки стрима). Отказ — `GuardrailDeniedException` без вызова `chain.nextCall()/nextStream()`, поэтому модель не вызывается, токены не тратятся, а запрос не попадает в историю диалога (оба советника снаружи `MessageChatMemoryAdvisor`, чей порядок `HIGHEST_PRECEDENCE + 200`).
 

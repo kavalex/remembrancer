@@ -484,8 +484,9 @@ CHECK (level != 'L3' OR session_id IS NULL)
 
 ### I-47. Судья не проходит через собственные guardrails
 
-**Формулировка:** `judgeChatClient` создаётся без advisors и без памяти; вызов судьи не может рекурсивно
-попасть в `RulesGuardAdvisor`/`LlmJudgeGuardAdvisor`.
+**Формулировка:** клиенты судьи `judgeInputChatClient` и `judgeAnswerChatClient` создаются без advisors
+и без памяти; вызов судьи не может рекурсивно попасть в `RulesGuardAdvisor`/`LlmJudgeGuardAdvisor`.
+Клиентов два, потому что у задач разный объём входа (D-JUDGE-PER-TASK-CONTEXT).
 
 **Источник:** `DECISIONS D-GUARDRAILS-IN-CHAIN`.
 **Уровень:** E3.

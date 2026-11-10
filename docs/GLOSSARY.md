@@ -155,7 +155,7 @@ Native-расширение SQLite для векторного поиска. З�
 
 Проверка пользовательского ввода **до** вызова модели: `RulesGuardAdvisor` (детерминированные правила —
 пустой ввод, `remembrancer.guardrails.max-length`, `remembrancer.guardrails.denylist`) и
-`LlmJudgeGuardAdvisor` (LLM-судья на `judgeChatClient`).
+`LlmJudgeGuardAdvisor` (LLM-судья на `judgeInputChatClient`).
 
 Оба — Spring AI-советники внутри цепочки `ChatClient`, **снаружи** `MessageChatMemoryAdvisor`:
 отклонённый запрос не попадает в историю диалога и не тратит токены (`D-GUARDRAILS-IN-CHAIN`).
@@ -169,10 +169,12 @@ Spring-бин: оценка надёжности ответа ассистент
 
 ### JudgeService
 
-Spring-бин — единая точка вызова модели-судьи `judgeChatClient` (`qwen2.5:7b-instruct`, температура 0.0).
-Две задачи с разными системными промптами: input guardrail (`JudgeVerdict`) и confidence gating
-(`ConfidenceVerdict`). Клиент создаётся без advisors и без памяти, чтобы вызов судьи не проходил
-через собственные guardrails.
+Spring-бин — единая точка вызова модели-судьи (`qwen2.5:7b-instruct`, температура 0.0).
+Две задачи с разными системными промптами **и разными клиентами**: input guardrail (`JudgeVerdict`,
+`judgeInputChatClient`, `num_ctx` = `judge.context-tokens`) и confidence gating (`ConfidenceVerdict`,
+`judgeAnswerChatClient`, `num_ctx` = `judge.answer-context-tokens` — на вход идёт весь ответ).
+Оба клиента создаются без advisors и без памяти, чтобы вызов судьи не проходил через собственные
+guardrails (D-JUDGE-PER-TASK-CONTEXT).
 
 ### NLI (Natural Language Inference)
 

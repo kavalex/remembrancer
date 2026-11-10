@@ -388,14 +388,14 @@
 - **Инварианты I-44/I-45/I-46** (контракт промпта и логитов GLiNER) отменены.
 
 ### D-GUARDRAILS-IN-CHAIN. Input guardrails — Spring AI advisors внутри цепочки
-- Два советника `ChatClient`: `RulesGuardAdvisor` (порядок `HIGHEST_PRECEDENCE + 100`; пустой ввод, `remembrancer.guardrails.max-length`, `remembrancer.guardrails.denylist`) и `LlmJudgeGuardAdvisor` (`HIGHEST_PRECEDENCE + 150`; LLM-судья `judgeChatClient`, отключается `remembrancer.judge.input-guard-enabled=false`).
+- Два советника `ChatClient`: `RulesGuardAdvisor` (порядок `HIGHEST_PRECEDENCE + 100`; пустой ввод, `remembrancer.guardrails.max-length`, `remembrancer.guardrails.denylist`) и `LlmJudgeGuardAdvisor` (`HIGHEST_PRECEDENCE + 150`; LLM-судья `judgeInputChatClient`, отключается `remembrancer.judge.input-guard-enabled=false`).
 - Оба **снаружи** `MessageChatMemoryAdvisor` (`HIGHEST_PRECEDENCE + 200`): отклонённая реплика не попадает в историю диалога и не уходит в модель.
 - Реализованы **напрямую** как `CallAdvisor` + `StreamAdvisor`, а не через `BaseAdvisor`: `BaseAdvisor` не умеет прерывать цепочку, а исключение в стриме оборачивает в `IllegalStateException`.
 - Отказ — `GuardrailDeniedException` (enum `Reason`: `RULE`, `JUDGE`) **без вызова** `chain.nextCall()`/`chain.nextStream()`. Синтетический ответ (как в `SafeGuardAdvisor`) не используется: он был бы сохранён как реплика ассистента.
 - `ChatStreamCoordinator.onStreamError` распознаёт `GuardrailDeniedException`, показывает `guard.deny` и **не** персистит ответ.
 - **Почему не параллельно с генерацией:** параллелизм существовал только чтобы скрыть 385 мс инференса GLiNER; с правилами и судьёй он давал бы гонки и сжигал бы токены на заведомо отклонённых запросах.
 - **Confidence gating** — пост-обработка (`ConfidenceService.isLowConfidence(вопрос, ответ)` на `chatExecutor` против `remembrancer.confidence.threshold`): при низкой оценке показывается `confidence.low`, ответ **сохраняется**; сбой судьи логируется, ответ не теряется.
-- Судья — отдельный бин `judgeChatClient` (`qwen2.5:7b-instruct`, температура 0.0), без advisors и без памяти, чтобы вызов судьи не проходил через собственные guardrails.
+- Судья — отдельные бины `judgeInputChatClient` / `judgeAnswerChatClient` (`qwen2.5:7b-instruct`, температура 0.0), без advisors и без памяти, чтобы вызов судьи не проходил через собственные guardrails. Разделение на два клиента — `D-JUDGE-PER-TASK-CONTEXT`.
 
 ### D-DECISION-SCOPE. Распределение decision-точек
 - **Spring AI advisors + правила:** input guardrails (`D-GUARDRAILS-IN-CHAIN`).
@@ -491,8 +491,8 @@
 ## 10a. Аудит 05 (fixup, 2026-11-10)
 
 ### D-JUDGE-PER-TASK-CONTEXT. Судья — два клиента, контекст от задачи
-- **Причина:** один `judgeChatClient` обслуживал входной guardrail (короткий запрос) и оценку уверенности (весь ответ ассистента) с общим `num_ctx`. При 16384 оба вызова жгли память; при уменьшении до 4096 длинный ответ молча обрезался и вердикт считался по неполному тексту.
-- **Правило:** `judgeInputChatClient` (`remembrancer.judge.context-tokens`, 4096) и `judgeAnswerChatClient` (`remembrancer.confidence.context-tokens`, 8192). Модель и температура общие — секция `judge`.
+- **Причина:** один клиент обслуживал входной guardrail (короткий запрос) и оценку уверенности (весь ответ ассистента) с общим `num_ctx`. При 16384 оба вызова жгли память; при уменьшении до 4096 длинный ответ молча обрезался и вердикт считался по неполному тексту.
+- **Правило:** `judgeInputChatClient` (`remembrancer.judge.context-tokens`, 4096) и `judgeAnswerChatClient` (`remembrancer.judge.answer-context-tokens`, 8192). Модель и температура общие — секция `judge`; резерв контекста — параметр задачи, поэтому оба свойства живут в `judge`, а не в `confidence` (секция `confidence` задаёт продуктовый порог, а не параметры модели).
 - **Запрет:** per-call `.options(...)` для локального переопределения. В Spring AI 2.0.1 `DefaultChatClient.options(...)` **перезаписывает** `defaultOptions` целиком, теряя `model` и `temperature` задачи (`DefaultChatClient:1011-1013`; `combineWith` применяется только в пути `prompt(Prompt)`).
 - **Проверка:** `JudgeServiceTest`, `ChatClientConfigTest`.
 
