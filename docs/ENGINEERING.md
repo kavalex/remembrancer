@@ -20,21 +20,48 @@ ui → core / tasks → services → storage → SQLite
 
 **Разрешённые направления зависимостей:**
 
+Матрица существует в двух формах: целевая (ниже) и действующая (реализованные пакеты).
+**Действующая матрица закодирована тестом** — `ArchitectureTest.layersFollowDependencyMatrix`
+(правило `layeredArchitecture`, D-LAYERS-AS-CODE). Проза без теста — документация,
+тест без прозы — загадка; расхождение считается дефектом.
+
+**Целевая матрица** (по мере появления слоёв из `ARCHITECTURE §2`):
+
 | Слой | Может зависеть от |
 |---|---|
 | `ui` | `core`, `tasks`, `services`, `i18n` |
-| `core` | `tasks`, `services`, `llm`, `nli`, `media`, `voice`, `web`, `external` |
-| `tasks` | `services`, `llm`, `nli`, `media`, `voice`, `web`, `external` |
-| `services` | `storage`, `llm`, `nli`, `media`, `voice`, `web`, `external` |
-| `storage` | JDBC/драйверы SQLite, `config` |
-| `llm` / `nli` / `media` / `voice` / `web` / `external` | внешние библиотеки, `config` |
-| `config`, `i18n` | — (инфраструктурные, без бизнес-логики) |
+| `core` | `tasks`, `services`, `llm`, `nli`, `media`, `voice`, `external` |
+| `tasks` | `services`, `llm`, `nli`, `media`, `voice`, `external` |
+| `services` | `storage`, `llm`, `nli`, `media`, `voice`, `external` |
+| `storage` | JDBC/драйверы SQLite, `properties`, `config` |
+| `llm` / `nli` / `media` / `voice` / `external` | внешние библиотеки, `properties`, `config` |
+| `config`, `i18n`, `properties` | — (инфраструктурные, без бизнес-логики) |
+
+**Действующая матрица** (реализованные пакеты на 2026-11-10):
+
+| Слой | Может зависеть от | Осознанные отклонения от целевой |
+|---|---|---|
+| `ui` | `services`, `i18n`, `llm` | `ui → llm` — D-UI-USES-LLM-API |
+| `core` | `services`, `llm` | — |
+| `services` | `storage`, `properties`, `llm` | — |
+| `llm` | `storage`, `properties` | `llm → storage` — `PromptLoader` читает промпты через `PromptInitializer` |
+| `storage` | `properties` | — |
+| `config` | `services`, `storage` | `config → services` — `ApplicationRunner`'ы композиционного корня |
+| `properties`, `i18n` | — | — |
+
+Пакетов `tasks`, `nli`, `media`, `voice`, `external` пока нет — они появятся в фазах 7+.
+Пакета `web` больше нет: `OllamaTags`/`OllamaTagsClient` — клиент здоровья Ollama,
+перенесён в `llm` (это не web-search).
 
 **Запрещено:**
 - `ui` обращается к `storage` или к JDBC/`JdbcTemplate` напрямую (UI не содержит бизнес-логики и не знает о хранилище).
 - Любой слой зависит от `ui`.
 - Циклические зависимости между слоями.
 - Обратная зависимость «нижний слой знает о верхнем».
+
+Дополнительно закреплено тестами: `ui` не зависит от Spring AI и Reactor
+(`uiDoesNotDependOnSpringAiOrReactor`) — стрим идёт через `llm.AssistantStreamer`;
+между пакетами нет циклов (`noCyclesBetweenPackages`).
 
 **Порты и адаптеры.** Интерфейс объявляется в потребляющем слое (`services`, `core`), реализация — в слое-адаптере (`storage`, `llm`, …). Имена: `<X>Repository`, `<X>Client`, `<X>Service`, `<X>Port`. Реализации (Spring-бины) видимы фреймворку, но код потребителя зависит от интерфейса, а не от конкретного класса.
 

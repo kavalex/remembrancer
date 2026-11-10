@@ -15,6 +15,9 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
+import kavalex.remembrancer.storage.SyntheticUpperLayerUser;
+
+import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
@@ -39,66 +42,45 @@ class ArchitectureTest {
             .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
             .importPackages(BASE);
 
-    @Test
-    void uiDoesNotDependOnStorage() {
-        rule(noClasses()
-                        .that().resideInAPackage(BASE + ".ui..")
-                        .should().dependOnClassesThat().resideInAPackage(BASE + ".storage.."),
-                "ui must not depend on storage");
-    }
-
-    @Test
-    void servicesDoesNotDependOnUi() {
-        rule(noClasses()
-                        .that().resideInAPackage(BASE + ".services..")
-                        .should().dependOnClassesThat().resideInAPackage(BASE + ".ui.."),
-                "services must not depend on ui");
-    }
-
-    @Test
-    void llmDoesNotDependOnCore() {
-        // Шаг 02-06: направление core → llm (маркер DialogToolProvider и реализации).
-        rule(noClasses()
-                        .that().resideInAPackage(BASE + ".llm..")
-                        .should().dependOnClassesThat().resideInAPackage(BASE + ".core.."),
-                "llm must not depend on core (only the opposite; ChatClientConfig consumes the marker via List<DialogToolProvider>)");
-    }
-
     /**
-     * FX-04: нарушение, из-за которого {@code TopicRouter} переехал в {@code services}.
+     * Матрица слоёв из {@code ENGINEERING §1} — как код, а не как проза (P53).
+     *
+     * <p><b>Почему одно правило вместо шести точечных.</b> Раньше здесь было шесть
+     * отдельных {@code noClasses()} — по паре на каждое «нельзя». Из-за этого матрица
+     * имела два источника истины: документация описывала восемь строк, тест проверял
+     * пять пар, а фактические отклонения ({@code ui → llm}, {@code llm → storage},
+     * {@code config → services}) не ловились вообще. Теперь разрешённое и запрещённое
+     * описано в одном месте, и шестое отклонение уронит сборку с внятным сообщением.
+     *
+     * <p><b>Почему {@code consideringOnlyDependenciesInAnyPackage}.</b>
+     * {@code consideringAllDependencies()} считает зависимостью и обращение к
+     * {@code Object}, {@code String} и прочим типам JDK — правило падало бы на любой
+     * строке. Нас интересуют только зависимости внутри {@code kavalex.remembrancer}.
+     *
+     * <p><b>Про {@code ensureAllClassesAreContainedInArchitectureIgnoring(BASE)}.</b>
+     * Три класса композиционного корня ({@code Launcher}, {@code RemembrancerApplication},
+     * {@code RemembrancerConfig}) лежат прямо в {@code kavalex.remembrancer} и не
+     * принадлежат ни одному слою. Без исключения правило требовало бы определить для них
+     * слой, хотя их роль — сборка приложения, а не слой.
+     *
+     * <p><b>Действующие отклонения от целевой матрицы</b> (зафиксированы здесь осознанно,
+     * см. {@code D-LAYERS-AS-CODE} и {@code D-UI-USES-LLM-API}):
+     * <ul>
+     *   <li>{@code ui → llm} — {@code AssistantStreamer}/{@code AssistantStreamListener}
+     *       и {@code LlmRuntimeInfo}. Порт в {@code services} невозможен: реализация в
+     *       {@code llm} дала бы {@code llm → services}, а {@code services → llm} уже есть —
+     *       пакетный цикл. Публичный API {@code llm} свободен от вендорных типов, что
+     *       отдельно закреплено {@link #uiDoesNotDependOnSpringAiOrReactor()};</li>
+     *   <li>{@code llm → storage} — {@code PromptLoader} читает промпты из workspace через
+     *       {@code PromptInitializer}. Вынос загрузчика в {@code config} дал бы цикл
+     *       {@code llm → config → services → llm};</li>
+     *   <li>{@code config → services} — {@code ApplicationRunner}'ы композиционного корня
+     *       ({@code StartupInitializer}, {@code EmbeddingBackfillRunner}).</li>
+     * </ul>
      */
     @Test
-    void coreDoesNotDependOnStorage() {
-        rule(noClasses()
-                        .that().resideInAPackage(BASE + ".core..")
-                        .should().dependOnClassesThat().resideInAPackage(BASE + ".storage.."),
-                "core must not depend on storage (ENGINEERING §1)");
-    }
-
-    /**
-     * FX-04: инвариант, который вынудил перенос {@code TopicRouter} — {@code services} не видит {@code core}.
-     */
-    @Test
-    void servicesDoesNotDependOnCore() {
-        rule(noClasses()
-                        .that().resideInAPackage(BASE + ".services..")
-                        .should().dependOnClassesThat().resideInAPackage(BASE + ".core.."),
-                "services must not depend on core (ENGINEERING §1)");
-    }
-
-    /**
-     * Слой {@code storage} зависит только от JDBC-драйверов, {@code config} и внешних библиотек.
-     */
-    @Test
-    void storageDependsOnlyOnConfigAndJdbc() {
-        rule(noClasses()
-                        .that().resideInAPackage(BASE + ".storage..")
-                        .should().dependOnClassesThat().resideInAnyPackage(
-                                BASE + ".ui..", BASE + ".services..", BASE + ".core..",
-                                BASE + ".llm..", BASE + ".nli..",
-                                BASE + ".tasks..", BASE + ".media..", BASE + ".voice..",
-                                BASE + ".web..", BASE + ".external.."),
-                "storage must not depend on upper layers (ENGINEERING §1)");
+    void layersFollowDependencyMatrix() {
+        rule(layersRule(), "layers must follow the dependency matrix (ENGINEERING §1)");
     }
 
     /**
@@ -117,6 +99,47 @@ class ArchitectureTest {
                         .should().dependOnClassesThat().resideInAnyPackage(
                                 "org.springframework.ai..", "reactor.."),
                 "ui must not depend on Spring AI or Reactor (streaming goes through llm.AssistantStreamer)");
+    }
+
+    /** Матрица слоёв как правило — вынесена, чтобы канарейка проверяла ровно её. */
+    private ArchRule layersRule() {
+        return layeredArchitecture()
+                        .consideringOnlyDependenciesInAnyPackage(BASE)
+                        .layer("UI").definedBy(BASE + ".ui..")
+                        .layer("Core").definedBy(BASE + ".core..")
+                        .layer("Services").definedBy(BASE + ".services..")
+                        .layer("Llm").definedBy(BASE + ".llm..")
+                        .layer("Storage").definedBy(BASE + ".storage..")
+                        .layer("Config").definedBy(BASE + ".config..")
+                        .layer("Properties").definedBy(BASE + ".properties..")
+                        .layer("I18n").definedBy(BASE + ".i18n..")
+                        .whereLayer("UI").mayOnlyAccessLayers("Services", "I18n", "Llm")
+                        .whereLayer("Core").mayOnlyAccessLayers("Services", "Llm")
+                        .whereLayer("Services").mayOnlyAccessLayers("Storage", "Properties", "Llm")
+                        .whereLayer("Llm").mayOnlyAccessLayers("Storage", "Properties")
+                        .whereLayer("Storage").mayOnlyAccessLayers("Properties")
+                        .whereLayer("Config").mayOnlyAccessLayers("Services", "Storage")
+                        .whereLayer("Properties").mayNotAccessAnyLayer()
+                        .whereLayer("I18n").mayNotAccessAnyLayer()
+                        .ensureAllClassesAreContainedInArchitectureIgnoring(BASE);
+    }
+
+
+    /**
+     * Канарейка P53: правило матрицы ловит синтетическое нарушение ({@code storage → ui}).
+     *
+     * <p>Без неё «зелёный» {@code layersFollowDependencyMatrix} означал бы только то, что
+     * правило ничего не проверяет — ровно этот дефект был в FX-04 с {@code noClasses()}
+     * и кастомным условием.
+     */
+    @Test
+    void layersFollowDependencyMatrixDetectsSyntheticViolation() {
+        JavaClasses synthetic = new ClassFileImporter()
+                .importClasses(SyntheticUpperLayerUser.class);
+        List<String> violations = layersRule()
+                .evaluate(synthetic).getFailureReport().getDetails();
+        assertFalse(violations.isEmpty(),
+                "правило матрицы обязано ловить зависимость storage → ui");
     }
 
     @Test

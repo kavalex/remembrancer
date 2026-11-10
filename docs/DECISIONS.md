@@ -508,6 +508,23 @@
 
 ---
 
+## 10b. Архитектура как инвариант (fixup, 2026-11-10)
+
+### D-LAYERS-AS-CODE. Матрица слоёв проверяется тестом, а не прозой
+- **Причина:** `ENGINEERING §1` описывал восемь слоёв, `ArchitectureTest` проверял пять пар из шести правил, а фактические отклонения (`ui → llm`, `llm → storage`, `config → services`) не ловились вовсе. Прошлые аудиты опирались на утверждение «ui работает только с services» — оно было неверным.
+- **Правило:** `ArchitectureTest.layersFollowDependencyMatrix` — одно правило `layeredArchitecture()` вместо шести точечных `noClasses()`. Шесть старых правил удалены: они стали подмножеством нового, а два источника истины — тот же дефект, что `A4` с `application.yml`.
+- **Технические детали:** `consideringOnlyDependenciesInAnyPackage(BASE)` (иначе `consideringAllDependencies()` считает зависимостью обращение к `Object`); `ensureAllClassesAreContainedInArchitectureIgnoring(BASE)` — три класса композиционного корня лежат прямо в `kavalex.remembrancer`; канарейка `SyntheticUpperLayerUser` доказывает, что правило ловит нарушение, а не проходит слепо.
+- **Процесс:** новое отклонение от целевой матрицы допустимо только как осознанное — строкой в `ENGINEERING §1` (§ «действующая матрица») и `D-*` здесь.
+- **Проверка:** `ArchitectureTest` (8 тестов).
+
+### D-UI-USES-LLM-API. `ui` использует публичный API `llm` напрямую
+- **Причина:** `ui` нужен стриминг и имя модели. Порт в `services` невозможен: реализация порта в `llm` дала бы `llm → services`, а `services → llm` уже существует (`ConfidenceService → JudgeService`) — пакетный цикл и падение `noCyclesBetweenPackages`. Порт в `ui` запрещён (любой слой → `ui` запрещён). Shared-kernel пакет ради четырёх типов — «общая свалка», которая позже притянет остальное.
+- **Правило:** `ui → llm` разрешён, при условии что публичный API `llm` свободен от вендорных типов. Условие закреплено тестом `uiDoesNotDependOnSpringAiOrReactor`: `ui` не видит ни `org.springframework.ai.*`, ни `reactor.*`.
+- **Что это даёт:** `ChatStreamCoordinator` работает с `AssistantStreamer`, `AssistantStream`, `AssistantStreamListener` — обычными интерфейсами, а не с `ChatClient`/`Flux`/`Disposable`.
+- **Проверка:** `ArchitectureTest.uiDoesNotDependOnSpringAiOrReactor`.
+
+---
+
 ## 11. Редакционные правки (без новых D-*)
 
 Следующие правки внесены по итогам ревизии документации. Они не меняют нормативных решений и не требуют новых `D-*`:

@@ -1,4 +1,4 @@
-package kavalex.remembrancer.web;
+package kavalex.remembrancer.llm;
 
 import java.util.List;
 
