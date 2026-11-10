@@ -2,12 +2,14 @@ package kavalex.remembrancer.ui;
 
 import javafx.application.Platform;
 import javafx.geometry.Insets;
+import javafx.geometry.Orientation;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
@@ -180,14 +182,27 @@ public class SummaryView {
 
         statusLabel = new Label();
 
-        VBox left = new VBox(topBar, list, actions, statusLabel);
+        // 05-audit-59: раньше list и detailArea делили высоту через BorderPane(top, center),
+        // и ListView забирал всю вычисленную высоту (332 px из 441), а detailArea сжималась
+        // до 39 px — то есть до полоски, в которой не видно текста саммари. Теперь два
+        // содержательных региона делят остаток панели через SplitPane: видны оба при любом
+        // размере окна, пропорция — за пользователем. Mins сброшены, иначе SplitPane
+        // складывает минимальные высоты детей и раздувает панель (тот же дефект, что
+        // 05-audit-57 в левой колонке главного окна).
+        SplitPane listAndDetail = new SplitPane(list, detailArea);
+        listAndDetail.setOrientation(Orientation.VERTICAL);
+        listAndDetail.setDividerPositions(0.45);
+        listAndDetail.setMinHeight(0);
+        list.setMinHeight(0);
+        detailArea.setMinHeight(0);
+        VBox.setVgrow(listAndDetail, Priority.ALWAYS);
+
+        VBox left = new VBox(topBar, listAndDetail, actions, statusLabel);
         left.setSpacing(8);
         left.setPadding(new Insets(8));
 
         root = new BorderPane();
-        root.setTop(left);
-        root.setCenter(detailArea);
-        BorderPane.setMargin(detailArea, new Insets(0, 8, 8, 8));
+        root.setCenter(left);
 
         built = true;
         updateActionButtons();
