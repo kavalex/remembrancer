@@ -7,6 +7,7 @@ import kavalex.remembrancer.services.RawPersistService;
 import kavalex.remembrancer.services.SessionService;
 import kavalex.remembrancer.services.TopicDecision;
 import kavalex.remembrancer.services.TopicRouter;
+import kavalex.remembrancer.services.TopicSummary;
 import kavalex.remembrancer.services.TopicUiService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -68,10 +69,12 @@ public class ChatController {
         chatView.setTopicCreateRequest((name, onError) -> executor.execute(() -> {
             try {
                 String sessionId = sessionService.getOrCreateActiveAtomicId();
-                topicUiService.createAndAssign(name, sessionId);
+                // Возвращается фактически привязанная тема: при совпадении имени это
+                // существующая, и заголовок должен показать её displayName (05-audit-45).
+                TopicSummary assigned = topicUiService.createAndAssign(name, sessionId);
                 Platform.runLater(() -> {
                     chatView.hideTopicChoice();
-                    chatView.setTopicHeader(name.trim());
+                    chatView.setTopicHeader(assigned.displayName());
                     topicPresenter.refreshTree();
                 });
             } catch (RuntimeException ex) {

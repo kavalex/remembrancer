@@ -27,9 +27,6 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class TopicUiService {
 
-    /** Верхняя граница перебора суффиксов {@code -2 … -99}. */
-    private static final int MAX_TOPIC_ID_ATTEMPTS = 100;
-
     private final TopicRepository topicRepository;
     private final SessionRepository sessionRepository;
     private final ConcurrencyGuard concurrencyGuard;
@@ -55,43 +52,36 @@ public class TopicUiService {
     }
 
     /**
-     * Создаёт тему из пользовательского имени и привязывает её к сессии — атомарно
-     * (одна транзакция под writer-lock).
+     * Привязывает тему с заданным именем к сессии — атомарно (одна транзакция
+     * под writer-lock), <b>идемпотентно по имени</b>.
      *
-     * @return вычисленный {@code topicId} (kebab-case), чтобы вызывающий мог выставить
-     * заголовок без повторного {@code findById}
-     */
-    public String createAndAssign(String name, String sessionId) {
-        String baseId = TopicIds.kebab(name);
-        String topicId = concurrencyGuard.withWriteLock(() -> transactionTemplate.execute(status -> {
-            // Уникальность подбирается внутри транзакции под writer-lock (05-audit-39):
-            // раньше второе «Работа» давало constraint violation и тема не создавалась.
-            String uniqueId = uniqueTopicId(baseId);
-            topicRepository.insert(TopicRow.active(uniqueId, name.trim(), null));
-            sessionRepository.assignTopic(sessionId, uniqueId);
-            return uniqueId;
-        }));
-        log.info("Тема создана и назначена: topicId={}, sessionId={}", topicId, sessionId);
-        return topicId;
-    }
-
-    /**
-     * Подбирает свободный {@code topic_id}: {@code payments}, {@code payments-2}, …
+     * <p><b>Почему find-or-create, а не всегда insert (05-audit-45).</b> {@code topic_id}
+     * вычисляется как kebab-case имени, поэтому второе «Работа» давало либо constraint
+     * violation (до 05-audit-39), либо — после добавления суффиксов — неотличимый дубль
+     * в дереве тем: два пункта «Работа» с разными id. Для пользователя это одна тема,
+     * поэтому при совпадении id существующая тема и переиспользуется.
      *
-     * <p>Зеркало {@code KnowledgeService.uniqueSlug}: суффикс добавляется к базовому
-     * kebab-идентификатору, пока не найдётся незанятый. Вызывается только внутри
-     * транзакции под writer-lock, поэтому проверка и вставка атомарны.
+     * @param name      отображаемое имя темы (введено пользователем)
+     * @param sessionId сессия, к которой привязывается тема
+     * @return фактически привязанная тема: при совпадении имени — существующая,
+     *         поэтому {@code displayName()} может отличаться от {@code name}
      */
-    private String uniqueTopicId(String baseId) {
-        if (topicRepository.findById(baseId).isEmpty()) {
-            return baseId;
-        }
-        for (int n = 2; n < MAX_TOPIC_ID_ATTEMPTS; n++) {
-            String candidate = baseId + "-" + n;
-            if (topicRepository.findById(candidate).isEmpty()) {
-                return candidate;
-            }
-        }
-        throw new IllegalStateException("Не удалось подобрать уникальный topic_id для: " + baseId);
+    public TopicSummary createAndAssign(String name, String sessionId) {
+        String topicId = TopicIds.kebab(name);
+        TopicSummary assigned = concurrencyGuard.withWriteLock(
+                () -> transactionTemplate.execute(status -> {
+                    Optional<TopicRow> existing = topicRepository.findById(topicId);
+                    if (existing.isPresent()) {
+                        sessionRepository.assignTopic(sessionId, topicId);
+                        TopicRow row = existing.get();
+                        return new TopicSummary(row.topicId(), row.displayName());
+                    }
+                    String displayName = name.trim();
+                    topicRepository.insert(TopicRow.active(topicId, displayName, null));
+                    sessionRepository.assignTopic(sessionId, topicId);
+                    return new TopicSummary(topicId, displayName);
+                }));
+        log.info("Тема назначена сессии: topicId={}, sessionId={}", assigned.topicId(), sessionId);
+        return assigned;
     }
 }

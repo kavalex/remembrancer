@@ -12,6 +12,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -19,8 +21,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class TopicUiServiceTest {
@@ -64,9 +68,10 @@ class TopicUiServiceTest {
     void createAndAssign_insertsActiveTopicThenAssigns() {
         runSupplierUnderLock();
 
-        String topicId = service.createAndAssign("Оплата счетов", "session-1");
+        TopicSummary assigned = service.createAndAssign("Оплата счетов", "session-1");
 
-        assertThat(topicId).isEqualTo("oplata-schetov");
+        assertThat(assigned.topicId()).isEqualTo("oplata-schetov");
+        assertThat(assigned.displayName()).isEqualTo("Оплата счетов");
         ArgumentCaptor<TopicRow> row = ArgumentCaptor.forClass(TopicRow.class);
         verify(topicRepository).insert(row.capture());
         verify(sessionRepository).assignTopic("session-1", "oplata-schetov");
@@ -76,6 +81,40 @@ class TopicUiServiceTest {
         assertThat(row.getValue().description()).isNull();
         assertThat(row.getValue().status()).isEqualTo(TopicRow.STATUS_ACTIVE);
         assertThat(row.getValue().created()).isNotNull();
+    }
+
+    /**
+     * 05-audit-45: второе «Работа» не создаёт дубль в дереве тем — id совпадает,
+     * значит для пользователя это одна тема. Раньше здесь был либо constraint violation,
+     * либо неотличимый дубль {@code rabota-2}.
+     */
+    @Test
+    void createAndAssign_whenTopicIdExists_reusesExistingTopic() {
+        runSupplierUnderLock();
+        when(topicRepository.findById("rabota"))
+                .thenReturn(Optional.of(new TopicRow("rabota", "Работа", null,
+                        Instant.parse("2026-01-01T00:00:00Z"), TopicRow.STATUS_ACTIVE)));
+
+        TopicSummary assigned = service.createAndAssign("Работа", "session-1");
+
+        assertThat(assigned.topicId()).isEqualTo("rabota");
+        assertThat(assigned.displayName()).isEqualTo("Работа");
+        verify(topicRepository, never()).insert(any());
+        verify(sessionRepository).assignTopic("session-1", "rabota");
+    }
+
+    @Test
+    void createAndAssign_whenTopicIdExists_returnsDisplayNameOfExistingTopic() {
+        runSupplierUnderLock();
+        // Пользователь набрал иначе («работа»), но id тот же — заголовок берётся из БД.
+        when(topicRepository.findById("rabota"))
+                .thenReturn(Optional.of(new TopicRow("rabota", "Работа (проект)", null,
+                        Instant.parse("2026-01-01T00:00:00Z"), TopicRow.STATUS_ACTIVE)));
+
+        TopicSummary assigned = service.createAndAssign("работа", "session-1");
+
+        assertThat(assigned.displayName()).isEqualTo("Работа (проект)");
+        verify(topicRepository, never()).insert(any());
     }
 
     @Test
