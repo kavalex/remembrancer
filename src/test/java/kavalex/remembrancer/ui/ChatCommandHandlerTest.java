@@ -90,6 +90,9 @@ class ChatCommandHandlerTest {
     private KnowledgeCommandHandler knowledgeCommandHandler;
 
     @Mock
+    private PendingCommandHandler pendingCommandHandler;
+
+    @Mock
     private EditCoordinator editCoordinator;
 
     @Mock
@@ -101,7 +104,8 @@ class ChatCommandHandlerTest {
     void setUp() {
         handler = new ChatCommandHandler(
                 sessionService, searchService, reindexService, topicUiService,
-                sessionLifecycle, topicPresenter, chatView, i18n, knowledgeCommandHandler, editCoordinator, executor);
+                sessionLifecycle, topicPresenter, chatView, i18n, knowledgeCommandHandler,
+                pendingCommandHandler, editCoordinator, executor);
     }
 
     /** Выполняет задачу executor синхронно и дожидается завершения runLater-обновлений. */
@@ -395,6 +399,9 @@ class ChatCommandHandlerTest {
         assertTrue(shown.contains("/knowledge — "), shown);
         // Команды, которых нет в обработчике, в справке быть не должно.
         assertFalse(shown.contains("/reflect"), shown);
-        assertFalse(shown.contains("/pending"), shown);
+        // Очередь отложенных операций реализована в фазе 6 (шаг 06-05).
+        assertTrue(shown.contains("/pending — "), shown);
+        assertTrue(shown.contains("/retry — "), shown);
+        assertTrue(shown.contains("/cancel — "), shown);
     }
 }

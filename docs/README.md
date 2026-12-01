@@ -127,7 +127,7 @@ export REMEMBRANCER_TASKS_SUMMARIZE_MODEL=qwen2.5:7b-instruct-q5_k_m
 
 ## Команды
 
-### Работают сейчас (фазы 0–5)
+### Работают сейчас (фазы 0–6)
 
 | Команда | Действие |
 |---|---|
@@ -140,6 +140,9 @@ export REMEMBRANCER_TASKS_SUMMARIZE_MODEL=qwen2.5:7b-instruct-q5_k_m
 | `/search <query>` | Поиск по саммари и знаниям (RRF: FTS5 + vector) |
 | `/edit <entity> <id>` | Открыть UI-редактор (душа, профиль, знание, артефакт, саммари) |
 | `/help` | Список доступных команд |
+| `/pending` | Список отложенных операций |
+| `/retry <id>`, `/retry all` | Повторить отложенную операцию |
+| `/cancel <id>` | Отменить отложенную операцию |
 | `/knowledge` | Оглавление знаний |
 | `/knowledge self` | Знания секретаря о себе |
 | `/knowledge tools` | Знания об инструментах |
@@ -160,9 +163,6 @@ export REMEMBRANCER_TASKS_SUMMARIZE_MODEL=qwen2.5:7b-instruct-q5_k_m
 
 | Команда | Действие | Фаза |
 |---|---|---|
-| `/pending` | Список отложенных операций | 6 |
-| `/retry <id>`, `/retry all` | Повторить отложенную операцию | 6 |
-| `/cancel <id>` | Отменить отложенную операцию | 6 |
 | `/reflect`, `/reflect user` | Запустить рефлексию | 7 |
 | `/brief` | Показать активные брифы | 7 |
 | `/profile` | Показать профиль пользователя | 7 |

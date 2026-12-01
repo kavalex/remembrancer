@@ -1,16 +1,26 @@
 package kavalex.remembrancer.ui;
 
+import javafx.application.Platform;
 import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import kavalex.remembrancer.i18n.I18n;
+import kavalex.remembrancer.services.LlmAvailabilityChanged;
+import kavalex.remembrancer.services.PendingQueueChanged;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
  * Статус-бар главного окна (шаг 01-05, NFR-U-05): состояние LLM и имя активной модели.
  *
- * <p>На этом шаге показываются только первые два компонента NFR-U-05 (состояние LLM и
- * модель); счётчик очереди и шаг текущей операции — Phase 6 (`06-04`…`06-06`).
+ * <p>С шага 06-04/06-05 статус-бар показывает ещё два компонента:
+ * <ul>
+ *   <li>доступность LLM в реальном времени — по событию {@link LlmAvailabilityChanged}
+ *       (фоновый монитор, шаг 06-04); раньше надпись «Ollama: OK» ставилась один раз
+ *       после pre-flight и могла остаться зелёной после падения Ollama;</li>
+ *   <li>счётчик очереди отложенных операций — по событию {@link PendingQueueChanged}
+ *       (шаг 06-05).</li>
+ * </ul>
  *
  * <p>JavaFX-контролы создаются лениво (паттерн {@link ChatView}): Spring создаёт бин до
  * инициализации JavaFX toolkit. Публичные методы должны вызываться из JavaFX Application
@@ -29,6 +39,7 @@ public class StatusBar {
     private boolean built;
     private Label llmLabel;
     private Label modelLabel;
+    private Label queueLabel;
     private HBox root;
 
     /**
@@ -66,6 +77,45 @@ public class StatusBar {
         modelLabel.setText(String.format(i18n.get("status.model"), model));
     }
 
+    /**
+     * Счётчик очереди отложенных операций, напр. «Очередь: 2».
+     *
+     * <p>При нуле активных операций надпись скрывается: пустой счётчик в статус-баре —
+     * шум, а не информация.
+     */
+    public void setQueueCount(int count) {
+        ensureBuilt();
+        if (count <= 0) {
+            queueLabel.setText("");
+            return;
+        }
+        queueLabel.setText(String.format(i18n.get("status.queue"), count));
+    }
+
+    /**
+     * Состав очереди изменился — обновляем счётчик.
+     *
+     * <p>Событие приходит из фонового потока, надпись трогаем только на FX-потоке.
+     */
+    @EventListener
+    public void onQueueChanged(PendingQueueChanged event) {
+        Platform.runLater(() -> setQueueCount(event.activeCount()));
+    }
+
+    /**
+     * Доступность LLM изменилась — обновляем индикатор.
+     */
+    @EventListener
+    public void onLlmAvailabilityChanged(LlmAvailabilityChanged event) {
+        Platform.runLater(() -> {
+            if (event.available()) {
+                setLlmOk();
+            } else {
+                setLlmError(i18n.get("status.llm.unreachable"));
+            }
+        });
+    }
+
     private void ensureBuilt() {
         if (built) {
             return;
@@ -73,8 +123,9 @@ public class StatusBar {
         llmLabel = new Label(i18n.get("status.llm.unknown"));
         llmLabel.setStyle(UNKNOWN_STYLE);
         modelLabel = new Label();
+        queueLabel = new Label();
 
-        root = new HBox(12, llmLabel, modelLabel);
+        root = new HBox(12, llmLabel, modelLabel, queueLabel);
         root.setStyle("-fx-padding: 4 8 4 8;");
 
         built = true;

@@ -21,7 +21,7 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 
 /**
- * Экран диагностики при провале pre-flight (шаг 00-06, ARCHITECTURE §3).
+ * Экран диагностики при провале pre-flight (шаг 00-06; инструкции — шаг 06-02, ARCHITECTURE §3).
  *
  * <p>Показывает список проверок с индикацией, инструкции по критичным ошибкам и
  * кнопки «Повторить»/«Выход». Успешный повтор открывает {@link MainWindow}.
@@ -75,7 +75,8 @@ public class DiagnosticScreen {
         }
     }
 
-    private VBox renderItem(CheckItem item) {
+    /** Формирует строку проверки; доступен тесту шага 06-02. */
+    VBox renderItem(CheckItem item) {
         String icon = switch (item.status()) {
             case OK -> "✓";
             case WARN -> "⚠";
@@ -90,7 +91,11 @@ public class DiagnosticScreen {
             box.getChildren().add(detail);
         }
         if (item.category() == CheckCategory.CRITICAL && item.status() == CheckStatus.FAIL) {
-            String instruction = i18n.get("error." + item.name());
+            // Инструкция живёт в CheckItem (шаг 06-01). Бандл error.<name> —
+            // запасной вариант для проверок, которые не заполнили поле.
+            String instruction = item.instruction() != null
+                    ? item.instruction()
+                    : i18n.get("error." + item.name());
             if (!instruction.startsWith("!")) {
                 Label instr = new Label("     " + instruction);
                 instr.setStyle("-fx-text-fill: #b00020;");

@@ -11,6 +11,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -51,7 +52,13 @@ class SessionEndServiceTest {
     @Mock
     private SummaryService summaryService;
     @Mock
+    private PendingOperationsService pendingOperationsService;
+    @Mock
+    private SummarizePendingHandler summarizePendingHandler;
+    @Mock
     private ObjectProvider<DialogStreamControl> streamControlProvider;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
     @Mock
     private TaskScheduler sessionTimeoutScheduler;
 
@@ -59,7 +66,8 @@ class SessionEndServiceTest {
         RemembrancerProperties properties = TestProperties.defaults();
         return new SessionEndService(sessionRepository, sessionService, archiveService, messageRepository,
                 processingRepository, concurrencyGuard, transactionTemplate, properties,
-                summarizationService, summaryService, streamControlProvider, sessionTimeoutScheduler);
+                summarizationService, summaryService, pendingOperationsService, summarizePendingHandler,
+                streamControlProvider, eventPublisher, sessionTimeoutScheduler);
     }
 
     @Test

@@ -147,11 +147,13 @@ public class StartupChecker {
         Path path = workspaceInitializer.getWorkspaceRoot();
         if (!Files.isDirectory(path)) {
             return new CheckItem(WORKSPACE, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "workspace: директория не найдена (" + path + ")");
+                    "workspace: директория не найдена (" + path + ")",
+                    "Создайте директорию: mkdir -p \"" + path + "\"");
         }
         if (!Files.isWritable(path)) {
             return new CheckItem(WORKSPACE, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "workspace: нет прав на запись (" + path + ")");
+                    "workspace: нет прав на запись (" + path + ")",
+                    "Выдайте права на запись: chmod u+w \"" + path + "\"");
         }
         return new CheckItem(WORKSPACE, CheckCategory.CRITICAL, CheckStatus.OK,
                 "workspace: OK (" + path + ")");
@@ -164,7 +166,9 @@ public class StartupChecker {
                     "sqlite: OK (version " + version + ")");
         } catch (RuntimeException e) {
             return new CheckItem(SQLITE, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "sqlite: недоступна (" + e.getMessage() + ")");
+                    "sqlite: недоступна (" + e.getMessage() + ")",
+                    "Проверьте права на рабочую директорию и целостность файла БД "
+                            + workspaceInitializer.getWorkspaceRoot().resolve("remembrancer.db"));
         }
     }
 
@@ -175,7 +179,9 @@ public class StartupChecker {
                     "sqlite-vec: OK (" + version + ")");
         } catch (RuntimeException e) {
             return new CheckItem(SQLITE_VEC, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "sqlite-vec: недоступен (" + e.getMessage() + ")");
+                    "sqlite-vec: недоступен (" + e.getMessage() + ")",
+                    "Проверьте нативные библиотеки sqlite-vec в каталоге app/native "
+                            + "рядом с workspace и пересоберите приложение, если файлов нет.");
         }
     }
 
@@ -189,14 +195,17 @@ public class StartupChecker {
             return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "llm: провайдер «" + provider + "» не поддерживается этой сборкой "
                             + "(доступен: ollama). Облачные провайдеры ещё не реализованы — "
-                            + "верните remembrancer.llm.provider: ollama.");
+                            + "верните remembrancer.llm.provider: ollama.",
+                    "В файле application.yml укажите remembrancer.llm.provider: ollama");
         }
         if (tags.reachable()) {
             return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.OK,
                     "llm: OK (" + provider + " @ " + baseUrl() + ")");
         }
         return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                "llm: Ollama недоступна (" + baseUrl() + "). Запустите `ollama serve`.");
+                "llm: Ollama недоступна (" + baseUrl() + "). Запустите `ollama serve`.",
+                "Запустите Ollama командой `ollama serve` (или откройте Ollama.app) "
+                        + "и повторите проверку.");
     }
 
     private CheckItem checkModel(OllamaTags tags) {
@@ -206,7 +215,8 @@ public class StartupChecker {
         }
         if (!tags.reachable()) {
             return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "model " + model() + ": не удалось проверить (" + tags.error() + ")");
+                    "model " + model() + ": не удалось проверить (" + tags.error() + ")",
+                    "Сначала верните доступность Ollama, затем повторите проверку.");
         }
         List<String> required = requiredModels();
         List<String> missing = required.stream()
@@ -215,7 +225,10 @@ public class StartupChecker {
         if (!missing.isEmpty()) {
             return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "model: не найдена: " + String.join(", ", missing)
-                            + ". Выполните `ollama pull <model>`");
+                            + ". Выполните `ollama pull <model>`",
+                    "Установите недостающие модели: "
+                            + missing.stream().map(name -> "ollama pull " + name)
+                            .collect(java.util.stream.Collectors.joining(", ")));
         }
         return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.OK,
                 "model: OK (" + String.join(", ", required) + ")");
@@ -277,7 +290,9 @@ public class StartupChecker {
         Path path = model.get();
         if (!Files.isReadable(path) || fileSize(path) == 0) {
             return new CheckItem(NLI, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "nli: модель " + path.getFileName() + " не читается или пуста");
+                    "nli: модель " + path.getFileName() + " не читается или пуста",
+                    "Скачайте модель заново в " + path.getParent()
+                            + " или отключите рефлексию (remembrancer.reflection.enabled=false).");
         }
         return new CheckItem(NLI, CheckCategory.CRITICAL, CheckStatus.OK,
                 "nli: OK (" + path.getFileName() + ")");
@@ -311,10 +326,14 @@ public class StartupChecker {
                         "seed-rows: восстановлены после внешнего удаления (soul, user_profile)");
             }
             return new CheckItem(SEED_ROWS, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "seed-rows: не удалось восстановить soul / user_profile");
+                    "seed-rows: не удалось восстановить soul / user_profile",
+                    "Восстановите базу из резервной копии либо вставьте seed-строки вручную "
+                            + "(id = 1) в таблицы soul и user_profile.");
         } catch (RuntimeException e) {
             return new CheckItem(SEED_ROWS, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "seed-rows: недоступны (" + e.getMessage() + ")");
+                    "seed-rows: недоступны (" + e.getMessage() + ")",
+                    "Проверьте права на файл БД: " + workspaceInitializer.getWorkspaceRoot()
+                            .resolve("remembrancer.db"));
         }
     }
 
@@ -334,7 +353,9 @@ public class StartupChecker {
             }
             return new CheckItem(SCHEMA_VERSION, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "schema-version: в базе " + applied + ", ожидается " + expected
-                            + " — пересоздайте workspace или перенесите базу из этой сборки");
+                            + " — пересоздайте workspace или перенесите базу из этой сборки",
+                    "Перенесите файл remembrancer.db из сборки с версией схемы " + expected
+                            + " или пересоздайте workspace.");
         } catch (RuntimeException e) {
             return new CheckItem(SCHEMA_VERSION, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "schema-version: недоступна (" + e.getMessage() + ")");
@@ -391,7 +412,9 @@ public class StartupChecker {
         }
         if (!problems.isEmpty()) {
             return new CheckItem(EXTERNAL_CLI, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                    "external-cli: " + String.join("; ", problems));
+                    "external-cli: " + String.join("; ", problems),
+                    "Исправьте remembrancer.external-tools.allowed: укажите существующие "
+                            + "исполняемые файлы, интерпретаторы (sh, bash, python, node) запрещены.");
         }
         return new CheckItem(EXTERNAL_CLI, CheckCategory.CRITICAL, CheckStatus.OK,
                 "external-cli: OK (" + String.join(", ", allowed) + ")");

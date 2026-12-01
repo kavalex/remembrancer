@@ -182,11 +182,11 @@
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
 | ✅ 06-01 | `step-01-startup-checker.md` | Pre-flight: **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); `sqlite-vec` — критичная; **seed-строки `soul`/`user_profile` — проверить наличие; восстановить при внешнем удалении (fallback D-F6), штатно не создавать**; crash-сессии. **Версия схемы — таблица `schema_version`** (не `db_schema_version`) | средняя | обязательный |
-| ⬜ 06-02 | `step-02-diagnostic-screen.md` | Экран диагностики с инструкциями | средняя | обязательный |
-| ⬜ 06-03 | `step-03-pending-service.md` | `PendingOperationsService`: `attempts = 1` (I-25), backoff 1/5/15/60 мин (I-26). **Тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22) | средняя | обязательный |
-| ⬜ 06-04 | `step-04-auto-retry.md` | Auto-retry; `ResourceMonitor`; retry по событию | высокая | обязательный |
-| ⬜ 06-05 | `step-05-pending-ui.md` | UI очереди; команды `/pending`, `/retry`, `/retry all`, `/cancel` | средняя | обязательный |
-| ⬜ 06-06 | `step-06-overlay-blocker.md` | `OverlayBlocker` — блокировка UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-CONCURRENCY, D-REFLECTION-NON-BLOCKING-UI, I-23). Шаги `reflect-*` **не блокируют UI** | средняя | обязательный |
+| ✅ 06-02 | `step-02-diagnostic-screen.md` | Экран диагностики с инструкциями (`CheckItem.instruction`, fallback на бандл) | средняя | обязательный |
+| ✅ 06-03 | `step-03-pending-service.md` | `PendingOperationsService`: `attempts = 1` (I-25), backoff 1/5/15/60 мин (I-26). **Тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22) | средняя | обязательный |
+| ✅ 06-04 | `step-04-auto-retry.md` | Auto-retry; `ResourceMonitor`; retry по событию | высокая | обязательный |
+| ✅ 06-05 | `step-05-pending-ui.md` | UI очереди; команды `/pending`, `/retry`, `/retry all`, `/cancel`; уведомления в чате | средняя | обязательный |
+| ✅ 06-06 | `step-06-overlay-blocker.md` | `OverlayBlocker` — блокировка UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-CONCURRENCY, D-REFLECTION-NON-BLOCKING-UI, I-23). Шаги `reflect-*` **не блокируют UI** | средняя | обязательный |
 
 **Критерий завершения:** pre-flight работает (NLI блокирует запуск при включённой рефлексии); **seed-строки `soul`/`user_profile` присутствуют и восстанавливаются при внешнем удалении**; `attempts` с 1; `failed` после 4; команды очереди работают; **UI блокируется только на `archive/summarize/persist`**; `dialog` не попадает в очередь.
 

@@ -118,7 +118,8 @@ class MainWindowLayoutTest {
                 mock(SessionListView.class),
                 mock(ArtifactListView.class),
                 mock(KnowledgeListView.class),
-                mock(LlmRuntimeInfo.class));
+                mock(LlmRuntimeInfo.class),
+                new OverlayBlocker(i18n));
 
         CountDownLatch done = new CountDownLatch(1);
         LayoutProbe[] result = new LayoutProbe[1];

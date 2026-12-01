@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -50,13 +51,13 @@ public class SessionEndService {
     private static final long TIMEOUT_CHECK_PERIOD_SECONDS = 60;
 
     /** Шаг «архивация сырого диалога» (I-23: правка заблокирована). */
-    public static final String STEP_ARCHIVE = "archive";
+    public static final String STEP_ARCHIVE = ProcessingSteps.ARCHIVE;
 
     /** Шаг «суммаризация» (I-23: правка заблокирована). */
-    public static final String STEP_SUMMARIZE = "summarize";
+    public static final String STEP_SUMMARIZE = ProcessingSteps.SUMMARIZE;
 
     /** Шаг «сохранение результата» (I-23: правка заблокирована). */
-    public static final String STEP_PERSIST = "persist";
+    public static final String STEP_PERSIST = ProcessingSteps.PERSIST;
 
     private final SessionRepository sessionRepository;
     private final SessionService sessionService;
@@ -68,7 +69,10 @@ public class SessionEndService {
     private final RemembrancerProperties properties;
     private final SummarizationService summarizationService;
     private final SummaryService summaryService;
+    private final PendingOperationsService pendingOperationsService;
+    private final SummarizePendingHandler summarizePendingHandler;
     private final ObjectProvider<DialogStreamControl> streamControlProvider;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Qualifier("sessionTimeoutScheduler")
     private final TaskScheduler sessionTimeoutScheduler;
@@ -161,7 +165,25 @@ public class SessionEndService {
                 // Маркер шага — под локом (быстрая запись), сам LLM-вызов — вне лока.
                 concurrencyGuard.withWriteLock(
                         () -> processingRepository.setActive(STEP_SUMMARIZE, ended.sessionId()));
-                SummaryContent c = summarizationService.summarize(ended.messages());
+                eventPublisher.publishEvent(new ProcessingStepChanged(STEP_SUMMARIZE));
+                SummaryContent c;
+                try {
+                    c = summarizationService.summarize(ended.messages());
+                } catch (RuntimeException e) {
+                    // LLM недоступна: операция уходит в очередь и повторится сама
+                    // (шаг 06-03, FR-S-08). Ошибка по-прежнему пробрасывается наружу —
+                    // пользователь видит, что саммари не создано (D-FAIL-FAST).
+                    pendingOperationsService.enqueue(
+                            PendingOperationType.SUMMARIZE,
+                            ended.sessionId(),
+                            summarizePendingHandler.payload(ended.sessionId()));
+                    throw e;
+                }
+                // Последний критичный шаг — запись саммари (I-23): блокировка снимается
+                // только в finally, когда processing очищен.
+                concurrencyGuard.withWriteLock(
+                        () -> processingRepository.setActive(STEP_PERSIST, ended.sessionId()));
+                eventPublisher.publishEvent(new ProcessingStepChanged(STEP_PERSIST));
                 String id = summaryService.persistSessionSummary(
                         ended.sessionId(), ended.topicId(), c);
                 summaryOpt = Optional.of(c);
@@ -179,6 +201,7 @@ public class SessionEndService {
             }
             sessionService.resetAfterSessionEnd();
             concurrencyGuard.withWriteLock(() -> processingRepository.clear());
+            eventPublisher.publishEvent(ProcessingStepChanged.idle());
         }
 
         log.info("Сессия {} завершена (endReason={}, реплик={}, archivePath={})",
@@ -208,6 +231,7 @@ public class SessionEndService {
         }
 
         processingRepository.setActive(STEP_ARCHIVE, sessionId);
+        eventPublisher.publishEvent(new ProcessingStepChanged(STEP_ARCHIVE));
 
         List<MessageRow> messages = messageRepository.findBySessionId(sessionId);
         Instant endedAt = Instant.now();

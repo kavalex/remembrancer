@@ -1466,3 +1466,68 @@ whitelist не выполняется. Если whitelist задан, прове
 `check_missingTable_returnsFail`, `check_forbiddenExternalTool_returnsFail`,
 `check_nliModelAbsent_doesNotBlock`, `check_unfinishedSession_isWarning`.
 `OllamaTagsTest` — `hasModel_matchesModelInstalledAsLatest`, `hasModel_doesNotMixDifferentTags`.
+
+## 06/02 — инструкции диагностики: один источник в CheckItem
+
+Спецификация требует экран диагностики с инструкциями. Шаг 06-01 уже положил
+конкретную инструкцию в `CheckItem.instruction`, но в `messages*.properties` есть
+параллельные ключи `error.<name>` — два источника текста.
+
+Реализовано: `DiagnosticScreen.renderItem()` берёт `item.instruction()`, а при
+`null` откатывается на `error.<name>` (старые проверки без поля). Бандл оставлен
+запасным вариантом, чтобы не ломать проверки, у которых инструкции нет. Добавлен
+`DiagnosticScreenTest`: инструкция из `CheckItem`, fallback и отсутствие инструкции
+у успешной проверки.
+
+## 06/03 — восстановление прерванных операций после миграций
+
+Исходная реализация вызывала `recoverInterruptedOperations()` в `@PostConstruct`:
+таблица `pending_operations` создаётся Flyway в `StartupInitializer`
+(`ApplicationRunner`), то есть после подъёма контекста. На первой установке запрос
+к несуществующей таблице упал бы до миграций — та же причина, по которой
+планировщики 06-04 стартуют с задержкой.
+
+Реализовано: метод публичный, вызывается из `StartupInitializer.run()` сразу после
+`processingRepository.clearStaleProcessing()`. Попутно публикуется
+`PendingQueueChanged`, чтобы счётчик в статус-баре был актуален сразу после старта.
+
+**Отклонение 1 — payload `summarize` — идентификатор сессии.** Реплики и тема
+дочитываются из БД, а не кладутся в payload: тема в `sessions` неизменна после
+закрытия сессии, а копирование реплик дублировало бы данные.
+
+**Отклонение 2 — идемпотентность через `ArchiveProcessingService.createSummary()`.**
+Повтор возможен после сбоя уже после вставки саммари; сервис сверяет `content_hash`
+и не создаёт дубликат (I-27).
+
+## 06/04 — период и имя события
+
+WF-11 §13.3 описывает планировщик «раз в минуту» и `ResourceAvailableEvent`.
+Реализовано: плановый тик раз в 30 с; событие называется `LlmAvailabilityChanged`
+и публикуется `ResourceMonitor` только при смене состояния. 30 с — частота проверки
+доступности (совпадает с FR-PF-04), а не backoff операций: паузы 1/5/15/60 мин
+заданы I-26 и не изменились. Начальное состояние «доступна» опирается на успешный
+pre-flight; первая фоновая проверка — с задержкой 30 с (05-audit-58: бины создаются
+до миграций). Планировщики разведены: обработка очереди делает HTTP-вызов к модели,
+монитор не должен её ждать.
+
+## 06/05 — уведомления в чат
+
+WF-11 §2.3/§13.6 и FR-Q-10 требуют уведомлений при постановке в очередь, после
+выполнения и при старте. Сервисы не зависят от i18n/UI (правило ArchUnit), поэтому
+введено событие `PendingOperationNotice` (kind/id/type), а `PendingCommandHandler`
+печатает его в чат на FX-потоке. Стартовое уведомление приходит по
+`MainWindowReadyEvent`: в момент pre-flight чата ещё нет. Отменённые операции в
+счётчик уведомления не попадают.
+
+## 06/06 — шаг persist и блокировка UI
+
+`STEP_PERSIST` был объявлен, но не публиковался: оверлей включался только на
+`archive`/`summarize`. Теперь перед `persistSessionSummary()` шаг пишется в
+`processing` и публикуется `ProcessingStepChanged(persist)`; снятие — `idle()` в
+`finally`. Правило блокировки вынесено в `ProcessingSteps.blocksUi()` — один
+источник для `EditingGuard` и `OverlayBlocker`; шаги `reflect-*` не блокируют UI.
+
+**Проверка (06/02–06/06):** `./gradlew test` — SUCCESS, **677 тестов в 83 классах,
+0 провалов**. Новые/обновлённые тесты: `DiagnosticScreenTest`,
+`PendingOperationsServiceTest` (уведомления), `PendingCommandHandlerTest`
+(уведомления и старт), `ChatCommandHandlerTest` (справка).

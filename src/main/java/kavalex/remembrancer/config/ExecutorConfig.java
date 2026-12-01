@@ -16,7 +16,12 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  * <p>{@code sessionTimeoutScheduler} — демонический планировщик монитора таймаута
  * неактивности сессии (шаг 01-04, WF-2 §4.1).
  *
- * <p>Все три бина — управляемые Spring {@code ThreadPoolTask*} без {@code Executors.new*}
+ * <p>{@code resourceMonitorScheduler} и {@code pendingScheduler} — планировщики фазы 6
+ * (шаг 06-04): первый опрашивает доступность LLM, второй повторяет отложенные
+ * операции. Они разведены намеренно: обработка очереди занимает время (суммаризация —
+ * HTTP-вызов к модели), и в общем пуле она заблокировала бы проверку доступности.
+ *
+ * <p>Все бины — управляемые Spring {@code ThreadPoolTask*} без {@code Executors.new*}
  * (ENGINEERING §3.5). Каждый закрывается явным {@link PreDestroy} (§3.4: у каждого
  * владеемого ресурса должна быть явная точка освобождения, а не только inferred
  * {@code DisposableBean}).
@@ -27,6 +32,8 @@ public class ExecutorConfig {
     private ThreadPoolTaskExecutor preFlightExecutor;
     private ThreadPoolTaskExecutor chatExecutor;
     private ThreadPoolTaskScheduler sessionTimeoutScheduler;
+    private ThreadPoolTaskScheduler resourceMonitorScheduler;
+    private ThreadPoolTaskScheduler pendingScheduler;
 
     @Bean("preFlightExecutor")
     public ThreadPoolTaskExecutor preFlightExecutor() {
@@ -52,6 +59,37 @@ public class ExecutorConfig {
     }
 
     /**
+     * Планировщик монитора доступности LLM (шаг 06-04).
+     */
+    @Bean("resourceMonitorScheduler")
+    public ThreadPoolTaskScheduler resourceMonitorScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setDaemon(true);
+        scheduler.setThreadNamePrefix("resource-monitor-scheduler-");
+        scheduler.initialize();
+        this.resourceMonitorScheduler = scheduler;
+        return scheduler;
+    }
+
+    /**
+     * Планировщик auto-retry очереди отложенных операций (шаг 06-04).
+     *
+     * <p>Отдельный от монитора: обработка очереди выполняет HTTP-вызовы к модели и
+     * занимает секунды-минуты, а монитор должен опрашивать доступность независимо.
+     */
+    @Bean("pendingScheduler")
+    public ThreadPoolTaskScheduler pendingScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setDaemon(true);
+        scheduler.setThreadNamePrefix("pending-retry-scheduler-");
+        scheduler.initialize();
+        this.pendingScheduler = scheduler;
+        return scheduler;
+    }
+
+    /**
      * Явное закрытие пулов (ENGINEERING §3.4/§3.5). {@code shutdown()} не блокирует
      * остановку контекста дольше разумного: пулы демонические и однопоточные.
      */
@@ -61,6 +99,12 @@ public class ExecutorConfig {
         shutdownQuietly(chatExecutor);
         if (sessionTimeoutScheduler != null) {
             sessionTimeoutScheduler.shutdown();
+        }
+        if (resourceMonitorScheduler != null) {
+            resourceMonitorScheduler.shutdown();
+        }
+        if (pendingScheduler != null) {
+            pendingScheduler.shutdown();
         }
     }
 

@@ -53,7 +53,8 @@ class MainWindowTest {
                 mock(SessionListView.class),
                 mock(ArtifactListView.class),
                 mock(KnowledgeListView.class),
-                mock(LlmRuntimeInfo.class));
+                mock(LlmRuntimeInfo.class),
+                mock(OverlayBlocker.class));
         setField(window, "stage", stage);
         return window;
     }

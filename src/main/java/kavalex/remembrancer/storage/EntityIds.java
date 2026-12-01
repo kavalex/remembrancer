@@ -21,6 +21,9 @@ public final class EntityIds {
     /** Префикс идентификатора знания (DATA_MODEL §3.6). */
     private static final String KNOWLEDGE_PREFIX = "kn-";
 
+    /** Префикс идентификатора отложенной операции (DATA_MODEL §3.14). */
+    private static final String PENDING_OPERATION_PREFIX = "po-";
+
     /** Длина hex-части идентификатора. */
     private static final int HEX_LENGTH = 16;
 
@@ -37,6 +40,11 @@ public final class EntityIds {
     /** Идентификатор знания: {@code kn-<16 hex>}. */
     public static String knowledge() {
         return KNOWLEDGE_PREFIX + hex();
+    }
+
+    /** Идентификатор отложенной операции: {@code po-<16 hex>}. */
+    public static String pendingOperation() {
+        return PENDING_OPERATION_PREFIX + hex();
     }
 
     private static String hex() {

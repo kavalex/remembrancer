@@ -52,6 +52,9 @@ public class ChatCommandHandler {
     private static final String KNOWLEDGE_COMMAND = "/knowledge";
     private static final String EDIT_COMMAND = "/edit";
     private static final String HELP_COMMAND = "/help";
+    private static final String PENDING_COMMAND = "/pending";
+    private static final String RETRY_COMMAND = "/retry";
+    private static final String CANCEL_COMMAND = "/cancel";
 
     /**
      * Справка по командам: команда → ключ описания в i18n-бандле (D-G4, Phase 0).
@@ -70,7 +73,10 @@ public class ChatCommandHandler {
             new HelpEntry("/search", "help.cmd.search"),
             new HelpEntry("/reindex", "help.cmd.reindex"),
             new HelpEntry("/edit", "help.cmd.edit"),
-            new HelpEntry("/knowledge", "help.cmd.knowledge"));
+            new HelpEntry("/knowledge", "help.cmd.knowledge"),
+            new HelpEntry("/pending", "help.cmd.pending"),
+            new HelpEntry("/retry", "help.cmd.retry"),
+            new HelpEntry("/cancel", "help.cmd.cancel"));
 
     /** Одна строка справки: команда и ключ её описания в i18n-бандле. */
     private record HelpEntry(String command, String descriptionKey) {
@@ -89,6 +95,7 @@ public class ChatCommandHandler {
     private final ChatView chatView;
     private final I18n i18n;
     private final KnowledgeCommandHandler knowledgeCommandHandler;
+    private final PendingCommandHandler pendingCommandHandler;
     private final EditCoordinator editCoordinator;
 
     @Qualifier("chatExecutor")
@@ -132,6 +139,9 @@ public class ChatCommandHandler {
         }
         if (KNOWLEDGE_COMMAND.equals(cmd)) {
             return knowledgeCommandHandler.handle(parts);
+        }
+        if (PENDING_COMMAND.equals(cmd) || RETRY_COMMAND.equals(cmd) || CANCEL_COMMAND.equals(cmd)) {
+            return pendingCommandHandler.handle(parts);
         }
         if (EDIT_COMMAND.equals(cmd)) {
             handleEditCommand(parts);

@@ -7,6 +7,7 @@ import javafx.scene.control.SplitPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import kavalex.remembrancer.i18n.I18n;
 import kavalex.remembrancer.llm.LlmRuntimeInfo;
@@ -35,6 +36,7 @@ public class MainWindow {
     private final ArtifactListView artifactListView;
     private final KnowledgeListView knowledgeListView;
     private final LlmRuntimeInfo llmRuntimeInfo;
+    private final OverlayBlocker overlayBlocker;
 
     /** Защита от повторной публикации события завершения при повторном закрытии окна. */
     private boolean shuttingDown;
@@ -95,12 +97,18 @@ public class MainWindow {
         root.setCenter(tabPane);
         root.setBottom(statusBar.getRoot());
 
+        // Оверлей блокировки живёт поверх содержимого окна (шаг 06-06): он перехватывает
+        // клики, пока идёт критичная операция завершения сессии.
+        StackPane host = new StackPane();
+        host.getChildren().add(root);
+        overlayBlocker.attach(host);
+
         // Окно открывается только после успешного pre-flight — LLM уже доступна (шаг 01-05).
         statusBar.setLlmOk();
         statusBar.setModel(llmRuntimeInfo.chatModel());
 
         stage.setTitle(i18n.get("app.title"));
-        stage.setScene(new Scene(root, 1280, 800));
+        stage.setScene(new Scene(host, 1280, 800));
         stage.setMinWidth(800);
         stage.setMinHeight(600);
         // Закрытие окна — не мгновенный выход, а «сохрани сессию и выйди» (05-audit-19):

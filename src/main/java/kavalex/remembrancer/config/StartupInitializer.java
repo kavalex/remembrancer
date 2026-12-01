@@ -1,6 +1,7 @@
 package kavalex.remembrancer.config;
 
 import kavalex.remembrancer.services.KnowledgeInitializer;
+import kavalex.remembrancer.services.PendingOperationsService;
 import kavalex.remembrancer.services.SessionEndService;
 import kavalex.remembrancer.services.TopicSeedService;
 import kavalex.remembrancer.storage.FlywayRunner;
@@ -31,6 +32,7 @@ public class StartupInitializer implements ApplicationRunner {
     private final FlywayRunner flywayRunner;
     private final ProcessingRepository processingRepository;
     private final SessionEndService sessionEndService;
+    private final PendingOperationsService pendingOperationsService;
     private final TopicSeedService topicSeedService;
     private final KnowledgeInitializer knowledgeInitializer;
 
@@ -43,6 +45,9 @@ public class StartupInitializer implements ApplicationRunner {
         // Знания инициализируются после тем: scope знания может ссылаться на topic_id.
         knowledgeInitializer.initializeIfEmpty();
         processingRepository.clearStaleProcessing();
+        // Возврат прерванных операций в очередь — только после миграций: таблица
+        // pending_operations создаётся Flyway, в @PostConstruct её ещё нет (шаг 06-03).
+        pendingOperationsService.recoverInterruptedOperations();
         sessionEndService.recoverCrashedSession();
     }
 }

@@ -35,9 +35,7 @@ public class EditingGuard {
      */
     public boolean isBlocked() {
         String step = processingRepository.getActiveStep();
-        boolean blocked = SessionEndService.STEP_ARCHIVE.equals(step)
-                || SessionEndService.STEP_SUMMARIZE.equals(step)
-                || SessionEndService.STEP_PERSIST.equals(step);
+        boolean blocked = ProcessingSteps.blocksUi(step);
         if (blocked) {
             log.debug("Правка заблокирована: шаг завершения сессии {}", step);
         }
