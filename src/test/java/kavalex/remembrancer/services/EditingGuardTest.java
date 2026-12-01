@@ -9,10 +9,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
  * Юнит-тесты {@link EditingGuard} (шаг 05-09, I-23).
+ *
+ * <p>Проверяется <b>активный</b> шаг: блокировка действует только во время шага
+ * завершения сессии, а не после него.
  */
 @ExtendWith(MockitoExtension.class)
 class EditingGuardTest {
@@ -29,35 +33,48 @@ class EditingGuardTest {
 
     @Test
     void blockedWhileArchiving() {
-        when(processingRepository.getStep()).thenReturn(SessionEndService.STEP_ARCHIVE);
+        when(processingRepository.getActiveStep()).thenReturn(SessionEndService.STEP_ARCHIVE);
 
         assertTrue(guard.isBlocked());
     }
 
     @Test
     void blockedWhileSummarizing() {
-        when(processingRepository.getStep()).thenReturn(SessionEndService.STEP_SUMMARIZE);
+        when(processingRepository.getActiveStep()).thenReturn(SessionEndService.STEP_SUMMARIZE);
 
         assertTrue(guard.isBlocked());
     }
 
     @Test
     void blockedWhilePersisting() {
-        when(processingRepository.getStep()).thenReturn(SessionEndService.STEP_PERSIST);
+        when(processingRepository.getActiveStep()).thenReturn(SessionEndService.STEP_PERSIST);
 
         assertTrue(guard.isBlocked());
     }
 
     @Test
     void idleIsNotBlocked() {
-        when(processingRepository.getStep()).thenReturn(null);
+        when(processingRepository.getActiveStep()).thenReturn(null);
 
         assertFalse(guard.isBlocked());
     }
 
     @Test
     void reflectionDoesNotBlock() {
-        when(processingRepository.getStep()).thenReturn("reflect-L3");
+        when(processingRepository.getActiveStep()).thenReturn("reflect-L3");
+
+        assertFalse(guard.isBlocked());
+    }
+
+    /**
+     * Регрессия: после завершения сессии шаг оставался в строке {@code processing},
+     * а правка проверяла только шаг — редактор блокировался навсегда (в том числе
+     * после перезапуска приложения). Сейчас блокировка опирается на активный шаг.
+     */
+    @Test
+    void staleStepOfFinishedSessionDoesNotBlock() {
+        when(processingRepository.getActiveStep()).thenReturn(null);
+        lenient().when(processingRepository.getStep()).thenReturn(SessionEndService.STEP_SUMMARIZE);
 
         assertFalse(guard.isBlocked());
     }

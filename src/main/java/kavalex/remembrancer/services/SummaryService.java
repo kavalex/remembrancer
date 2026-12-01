@@ -53,11 +53,15 @@ public class SummaryService {
      * HTTP-вызов, а writer-pool ограничен одним соединением (D-CONCURRENCY). В транзакции
      * остаются только {@code INSERT} и запись вектора (I-16).
      *
+     * <p><b>Тема</b> берётся из сессии: саммари без темы не попадало ни в дерево тем,
+     * ни в тематический поиск (WF-8 шаг 5). {@code null} — сессия была без темы.
+     *
      * @param sessionId идентификатор сессии
+     * @param topicId   тема сессии; {@code null} — без темы
      * @param content   результат суммаризации
      * @return {@code summary_id} (16 hex)
      */
-    public String persistSessionSummary(String sessionId, SummaryContent content) {
+    public String persistSessionSummary(String sessionId, String topicId, SummaryContent content) {
         String markdown = renderMarkdown(content);
         String hash = sha256Hex(markdown);
         String model = properties.tasks().summarize().model();
@@ -65,7 +69,7 @@ public class SummaryService {
         SummaryRow row = new SummaryRow(
                 generateSummaryId(),
                 sessionId,
-                null,
+                topicId,
                 SummaryLevel.L1.dbValue(),
                 SummaryStatus.ON_CLARIFICATION.dbValue(),
                 1,

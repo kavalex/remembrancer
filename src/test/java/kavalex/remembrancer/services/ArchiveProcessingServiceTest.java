@@ -2,6 +2,8 @@ package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.storage.MessageRepository;
 import kavalex.remembrancer.storage.MessageRow;
+import kavalex.remembrancer.storage.SessionRepository;
+import kavalex.remembrancer.storage.SessionRow;
 import kavalex.remembrancer.storage.SummaryRepository;
 import kavalex.remembrancer.storage.SummaryRow;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -27,12 +30,16 @@ class ArchiveProcessingServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-10-02T08:00:00Z");
     private static final String SESSION_ID = "s-1";
+    private static final String TOPIC_ID = "payments";
 
     @Mock
     private SummaryRepository summaryRepository;
 
     @Mock
     private MessageRepository messageRepository;
+
+    @Mock
+    private SessionRepository sessionRepository;
 
     @Mock
     private SummarizationService summarizationService;
@@ -71,13 +78,17 @@ class ArchiveProcessingServiceTest {
         SummaryContent content = new SummaryContent("Кратко", List.of(), List.of(), List.of());
         when(messageRepository.findBySessionId(SESSION_ID)).thenReturn(transcript);
         when(summarizationService.summarize(transcript)).thenReturn(content);
-        when(summaryService.persistSessionSummary(SESSION_ID, content)).thenReturn("sum-new");
+        when(sessionRepository.findById(SESSION_ID))
+                .thenReturn(Optional.of(new SessionRow(SESSION_ID, NOW, NOW, TOPIC_ID,
+                        "qwen2.5:14b", 2, "user_command", null, true)));
+        when(summaryService.persistSessionSummary(eq(SESSION_ID), eq(TOPIC_ID), eq(content)))
+                .thenReturn("sum-new");
 
         String summaryId = service.createSummary(SESSION_ID);
 
         assertThat(summaryId).isEqualTo("sum-new");
         verify(summarizationService).summarize(transcript);
-        verify(summaryService).persistSessionSummary(SESSION_ID, content);
+        verify(summaryService).persistSessionSummary(SESSION_ID, TOPIC_ID, content);
     }
 
     @Test
@@ -89,7 +100,7 @@ class ArchiveProcessingServiceTest {
         assertThat(error).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(SESSION_ID);
         verify(summarizationService, never()).summarize(any());
-        verify(summaryService, never()).persistSessionSummary(anyString(), any());
+        verify(summaryService, never()).persistSessionSummary(anyString(), any(), any());
     }
 
     @Test
@@ -104,7 +115,7 @@ class ArchiveProcessingServiceTest {
 
         assertThat(error).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ollama down");
-        verify(summaryService, never()).persistSessionSummary(anyString(), any());
+        verify(summaryService, never()).persistSessionSummary(anyString(), any(), any());
     }
 
     /**
@@ -124,7 +135,7 @@ class ArchiveProcessingServiceTest {
 
         assertThat(service.createSummary(SESSION_ID)).isEqualTo("sum-existing");
 
-        verify(summaryService, never()).persistSessionSummary(anyString(), any());
+        verify(summaryService, never()).persistSessionSummary(anyString(), any(), any());
     }
 
     /**
@@ -137,11 +148,15 @@ class ArchiveProcessingServiceTest {
         SummaryContent content = new SummaryContent("Другое", List.of(), List.of(), List.of());
         when(messageRepository.findBySessionId(SESSION_ID)).thenReturn(transcript);
         when(summarizationService.summarize(transcript)).thenReturn(content);
-        when(summaryService.persistSessionSummary(SESSION_ID, content)).thenReturn("sum-new");
+        when(sessionRepository.findById(SESSION_ID))
+                .thenReturn(Optional.of(new SessionRow(SESSION_ID, NOW, NOW, TOPIC_ID,
+                        "qwen2.5:14b", 2, "user_command", null, true)));
+        when(summaryService.persistSessionSummary(eq(SESSION_ID), eq(TOPIC_ID), eq(content)))
+                .thenReturn("sum-new");
 
         assertThat(service.createSummary(SESSION_ID)).isEqualTo("sum-new");
 
-        verify(summaryService).persistSessionSummary(SESSION_ID, content);
+        verify(summaryService).persistSessionSummary(SESSION_ID, TOPIC_ID, content);
     }
 
     @Test

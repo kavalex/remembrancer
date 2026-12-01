@@ -81,7 +81,7 @@ class SummaryServiceIT {
                 List.of("Решение 1"),
                 List.of("Вопрос 1"));
 
-        String summaryId = summaryService.persistSessionSummary("session-1", content);
+        String summaryId = summaryService.persistSessionSummary("session-1", null, content);
 
         // summary_id — 16 hex (длина согласована с session-identifier'ами).
         assertNotNull(summaryId);
@@ -156,7 +156,7 @@ class SummaryServiceIT {
                 List.of());
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-                () -> failingService.persistSessionSummary("session-rollback", content));
+                () -> failingService.persistSessionSummary("session-rollback", null, content));
 
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries", Integer.class),
                 "строка summaries откатилась (FR-S-04)");
@@ -190,7 +190,7 @@ class SummaryServiceIT {
                 List.of());
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-                () -> failingService.persistSessionSummary("session-no-embed", content));
+                () -> failingService.persistSessionSummary("session-no-embed", null, content));
 
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM summaries_fts", Integer.class));
@@ -202,7 +202,7 @@ class SummaryServiceIT {
      */
     @Test
     void deleteSummary_removesRowFtsAndEmbedding() {
-        String summaryId = summaryService.persistSessionSummary("session-del",
+        String summaryId = summaryService.persistSessionSummary("session-del", null,
                 new SummaryContent("К удалению", List.of("Факт"), List.of(), List.of()));
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary' AND entity_id = ?",
@@ -230,7 +230,7 @@ class SummaryServiceIT {
                 "SELECT COUNT(*) FROM topics WHERE topic_id = 'payments'", Integer.class),
                 "seed-тема payments есть");
 
-        String summaryId = summaryService.persistSessionSummary("session-re",
+        String summaryId = summaryService.persistSessionSummary("session-re", null,
                 new SummaryContent("К перепривязке", List.of(), List.of(), List.of()));
         Integer before = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM vec_embeddings WHERE scope = 'summary' AND entity_id = ?",
@@ -255,7 +255,7 @@ class SummaryServiceIT {
      */
     @Test
     void regenerate_createsRevisionAndMarksOldSuperseded() {
-        String oldId = summaryService.persistSessionSummary("session-regen",
+        String oldId = summaryService.persistSessionSummary("session-regen", null,
                 new SummaryContent("старое", List.of(), List.of(), List.of()));
         jdbc.update("INSERT INTO messages(session_id, role, content, ts) VALUES (?,?,?,?)",
                 "session-regen", "user", "привет", "2026-10-30T10:00:00Z");

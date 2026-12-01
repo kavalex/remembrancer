@@ -14,6 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -39,6 +41,17 @@ public class StartupChecker {
     public static final String FREE_DISK = "free-disk";
 
     private static final long MIN_FREE_BYTES = 1024L * 1024 * 1024; // 1 GB
+
+    /**
+     * Провайдеры LLM, поддерживаемые текущей сборкой.
+     *
+     * <p>D-A6 перечисляет {@code ollama | openai | anthropic}, но в коде есть только
+     * Ollama: стартеры облачных провайдеров не подключены, {@code ChatModel} создаётся
+     * из {@code spring.ai.ollama.*}. Поэтому значение {@code remembrancer.llm.provider}
+     * проверяется явно: иначе конфигурация {@code provider: openai} молча оставила бы
+     * приложение на локальной модели — скрытый fallback вопреки D-FAIL-FAST.
+     */
+    private static final Set<String> SUPPORTED_PROVIDERS = Set.of("ollama");
 
     /**
      * Число проверок в {@link #check(Consumer)} (05-audit-29).
@@ -143,9 +156,16 @@ public class StartupChecker {
             return new CheckItem(LLM, CheckCategory.INFO, CheckStatus.OK,
                     "llm: проверка отключена настройкой remembrancer.preflight.checks.llm");
         }
+        String provider = properties.llm().provider();
+        if (!SUPPORTED_PROVIDERS.contains(provider.toLowerCase(Locale.ROOT))) {
+            return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.FAIL,
+                    "llm: провайдер «" + provider + "» не поддерживается этой сборкой "
+                            + "(доступен: ollama). Облачные провайдеры ещё не реализованы — "
+                            + "верните remembrancer.llm.provider: ollama.");
+        }
         if (tags.reachable()) {
             return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.OK,
-                    "llm: OK (" + properties.llm().provider() + " @ " + baseUrl() + ")");
+                    "llm: OK (" + provider + " @ " + baseUrl() + ")");
         }
         return new CheckItem(LLM, CheckCategory.CRITICAL, CheckStatus.FAIL,
                 "llm: Ollama недоступна (" + baseUrl() + "). Запустите `ollama serve`.");
@@ -160,12 +180,46 @@ public class StartupChecker {
             return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
                     "model " + model() + ": не удалось проверить (" + tags.error() + ")");
         }
-        if (tags.hasModel(model())) {
-            return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.OK,
-                    "model " + model() + ": OK");
+        List<String> required = requiredModels();
+        List<String> missing = required.stream()
+                .filter(name -> !tags.hasModel(name))
+                .toList();
+        if (!missing.isEmpty()) {
+            return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
+                    "model: не найдена: " + String.join(", ", missing)
+                            + ". Выполните `ollama pull <model>`");
         }
-        return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.FAIL,
-                "model " + model() + ": не найдена. Выполните `ollama pull " + model() + "`");
+        return new CheckItem(MODEL, CheckCategory.CRITICAL, CheckStatus.OK,
+                "model: OK (" + String.join(", ", required) + ")");
+    }
+
+    /**
+     * Модели, без которых приложение работать не может.
+     *
+     * <ul>
+     *   <li>диалоговая — {@code spring.ai.ollama.chat.model};</li>
+     *   <li>LLM-судья — входной guardrail и оценка уверенности: вызывается на каждой
+     *       реплике и на каждом ответе;</li>
+     *   <li>суммаризатор — вызывается при завершении сессии.</li>
+     * </ul>
+     *
+     * <p>Раньше проверялась только диалоговая модель: при отсутствующем судье
+     * приложение проходило pre-flight, а ошибка «model not found» прилетала из Ollama
+     * уже посреди диалога. Теперь отсутствие любой из моделей видно на старте —
+     * по D-FAIL-FAST.
+     */
+    private List<String> requiredModels() {
+        List<String> models = new ArrayList<>();
+        models.add(model());
+        addIfAbsent(models, properties.judge().model());
+        addIfAbsent(models, properties.tasks().summarize().model());
+        return models;
+    }
+
+    private static void addIfAbsent(List<String> models, String candidate) {
+        if (candidate != null && !candidate.isBlank() && !models.contains(candidate)) {
+            models.add(candidate);
+        }
     }
 
     private CheckItem checkFreeDisk() {

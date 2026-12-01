@@ -36,8 +36,12 @@ public class JdbcProcessingRepository implements ProcessingRepository {
 
     @Override
     public void clear() {
+        // step тоже сбрасывается: 'cleanup' — допустимое значение CHECK-ограничения,
+        // означающее «обработка не идёт». Иначе шаг последней операции остался бы в
+        // строке навсегда.
         jdbcTemplate.update(
-                "UPDATE processing SET active = 0, session_id = NULL, pid = NULL WHERE id = 1");
+                "UPDATE processing SET active = 0, session_id = NULL, pid = NULL, "
+                        + "step = 'cleanup' WHERE id = 1");
     }
 
     @Override
@@ -52,6 +56,13 @@ public class JdbcProcessingRepository implements ProcessingRepository {
     public String getStep() {
         return jdbcTemplate.query(
                 "SELECT step FROM processing WHERE id = 1",
+                resultSet -> resultSet.next() ? resultSet.getString(1) : null);
+    }
+
+    @Override
+    public String getActiveStep() {
+        return jdbcTemplate.query(
+                "SELECT step FROM processing WHERE id = 1 AND active = 1",
                 resultSet -> resultSet.next() ? resultSet.getString(1) : null);
     }
 

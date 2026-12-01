@@ -23,14 +23,15 @@ import java.util.Optional;
 /**
  * Оркестратор завершения сессии (шаг 01-04, WF-2 §4.2, шаги 02-02).
  *
- * <p>Порядок: под writer-lock (весь поток целиком, аудит фазы 01 — риск 3):
+ * <p>Порядок: под writer-lock (транзакционные шаги — аудит 2026-11-20):
  * отменить активный стрим и сохранить частичный ответ (порт
  * {@link DialogStreamControl}, до снапшота сообщений — FR-RP-03), пометить
  * {@code processing=archive}, собрать ZIP из {@code messages} (только при непустой
- * сессии, D-SESSION-WITHOUT-MESSAGES), затем {@code closeSession} (одна транзакция),
- * суммаризация (шаг 02-02), очистить {@code chat_memory} по
- * {@code conversationId = session_id} (D-B2) и снять флаг {@code processing}.
- * {@code messages} не удаляются (ARCHITECTURE §17).
+ * сессии, D-SESSION-WITHOUT-MESSAGES), затем {@code closeSession} (одна транзакция).
+ * Суммаризация (шаг 02-02) идёт <b>вне лока</b> — это HTTP-вызов к локальной модели,
+ * и держать единственное соединение writer-пула десятки секунд нельзя. Затем очищается
+ * {@code chat_memory} по {@code conversationId = session_id} (D-B2) и снимается флаг
+ * {@code processing}. {@code messages} не удаляются (ARCHITECTURE §17).
  *
  * <p>Второй одновременный триггер (кнопка/таймаут/shutdown) ждёт лок и находит
  * сессию уже закрытой — no-op. {@link ObjectProvider} разрывает конструкторный цикл
@@ -127,70 +128,111 @@ public class SessionEndService {
     }
 
     /**
-     * Основная логика завершения сессии под writer-lock целиком
-     * (шаг 01-04, риск 3): отмена стрима → архивация → закрытие → суммаризация → очистка.
-     * Активная сессия повторно выбирается уже под локом — второй триггер получает no-op.
+     * Основная логика завершения сессии.
+     *
+     * <p><b>Две фазы (аудит 2026-11-20).</b> Раньше весь поток целиком шёл под
+     * writer-lock, включая LLM-вызов суммаризации и HTTP-вызов эмбеддинга. Writer-pool
+     * имеет одно соединение, поэтому на время суммаризации (десятки секунд на локальной
+     * модели) <b>все</b> записи приложения вставали в очередь — включая сохранение
+     * реплик диалога. Теперь лок держится только на транзакционных шагах:
+     *
+     * <ol>
+     *   <li><b>под локом</b> — выбор активной сессии, отмена стрима, архив, закрытие
+     *       сессии; второй одновременный триггер после этого находит сессию закрытой и
+     *       получает no-op;</li>
+     *   <li><b>вне лока</b> — LLM-суммаризация и запись саммари: HTTP-вызовы не должны
+     *       держать единственное соединение writer-пула. Правка при этом остаётся
+     *       заблокированной: {@code processing} переводится в шаг {@code summarize}
+     *       (I-23), а {@link EditingGuard} смотрит именно на активный шаг.</li>
+     * </ol>
      *
      * @param endReason причина завершения
      * @return результат завершения; {@code Optional.empty()} — активной сессии нет
      */
     private Optional<SessionEndOutcome> doEndActiveSession(String endReason) {
-        return concurrencyGuard.withWriteLock(() -> {
-            Optional<SessionRow> active = sessionRepository.findActive();
-            if (active.isEmpty()) {
-                log.info("Завершение сессии: активной сессии нет (endReason={}) — no-op", endReason);
-                return Optional.<SessionEndOutcome>empty();
+        EndedSession ended = concurrencyGuard.withWriteLock(() -> closeActiveSession(endReason));
+        if (ended == null) {
+            return Optional.empty();
+        }
+
+        Optional<SummaryContent> summaryOpt = Optional.empty();
+        try {
+            if (!ended.messages().isEmpty()) {
+                // Маркер шага — под локом (быстрая запись), сам LLM-вызов — вне лока.
+                concurrencyGuard.withWriteLock(
+                        () -> processingRepository.setActive(STEP_SUMMARIZE, ended.sessionId()));
+                SummaryContent c = summarizationService.summarize(ended.messages());
+                String id = summaryService.persistSessionSummary(
+                        ended.sessionId(), ended.topicId(), c);
+                summaryOpt = Optional.of(c);
+                log.info("Саммари сессии {} создано (summaryId={})", ended.sessionId(), id);
+            } else {
+                log.info("Сессия {} без реплик — саммари не создаётся", ended.sessionId());
             }
-            String sessionId = active.get().sessionId();
-
-            // Любая причина закрытия сначала отменяет активный стрим и сохраняет
-            // частичный ответ ассистента — до снапшота messages (FR-RP-03, риск 5).
-            DialogStreamControl control = streamControlProvider.getIfAvailable();
-            if (control != null) {
-                control.abortAndPersistPartial();
-            }
-
-            processingRepository.setActive(STEP_ARCHIVE, sessionId);
-
-            List<MessageRow> messages = messageRepository.findBySessionId(sessionId);
-            Instant endedAt = Instant.now();
-            String archivePath = messages.isEmpty()
-                    ? null
-                    : archiveService.archive(active.get(), messages, endReason, endedAt);
-
-            // ZIP создан вне транзакции; закрытие строки — одной транзакцией
-            // под тем же writer-lock.
-            transactionTemplate.executeWithoutResult(status ->
-                    sessionRepository.closeSession(
-                            sessionId, endedAt, endReason, archivePath, messages.size()));
-
-            Optional<SummaryContent> summaryOpt = Optional.empty();
+        } finally {
+            // chat_memory: очистка по conversationId (D-B2); сессия уже закрыта, сбой не блокирует.
             try {
-                if (!messages.isEmpty()) {
-                    processingRepository.setActive(STEP_SUMMARIZE, sessionId);
-                    SummaryContent c = summarizationService.summarize(messages);
-                    String id = summaryService.persistSessionSummary(sessionId, c);
-                    summaryOpt = Optional.of(c);
-                    log.info("Саммари сессии {} создано (summaryId={})", sessionId, id);
-                } else {
-                    log.info("Сессия {} без реплик — саммари не создаётся", sessionId);
-                }
-            } finally {
-                // chat_memory: очистка по conversationId (D-B2); сессия уже закрыта, сбой не блокирует.
-                try {
-                    sessionService.clearHistory(sessionId);
-                } catch (RuntimeException ex) {
-                    log.error("Не удалось очистить chat_memory сессии {}: {}",
-                            sessionId, ex.getMessage(), ex);
-                }
-                sessionService.resetAfterSessionEnd();
-                processingRepository.clear();
+                concurrencyGuard.withWriteLock(() -> sessionService.clearHistory(ended.sessionId()));
+            } catch (RuntimeException ex) {
+                log.error("Не удалось очистить chat_memory сессии {}: {}",
+                        ended.sessionId(), ex.getMessage(), ex);
             }
+            sessionService.resetAfterSessionEnd();
+            concurrencyGuard.withWriteLock(() -> processingRepository.clear());
+        }
 
-            log.info("Сессия {} завершена (endReason={}, реплик={}, archivePath={})",
-                    sessionId, endReason, messages.size(), archivePath);
-            return Optional.of(new SessionEndOutcome(sessionId, summaryOpt));
-        });
+        log.info("Сессия {} завершена (endReason={}, реплик={}, archivePath={})",
+                ended.sessionId(), endReason, ended.messages().size(), ended.archivePath());
+        return Optional.of(new SessionEndOutcome(ended.sessionId(), summaryOpt));
+    }
+
+    /**
+     * Первая фаза завершения — целиком под writer-lock: выбор сессии, отмена стрима,
+     * архив и закрытие сессии (одна транзакция).
+     *
+     * @return закрытая сессия или {@code null}, если активной сессии не было
+     */
+    private EndedSession closeActiveSession(String endReason) {
+        Optional<SessionRow> active = sessionRepository.findActive();
+        if (active.isEmpty()) {
+            log.info("Завершение сессии: активной сессии нет (endReason={}) — no-op", endReason);
+            return null;
+        }
+        String sessionId = active.get().sessionId();
+
+        // Любая причина закрытия сначала отменяет активный стрим и сохраняет
+        // частичный ответ ассистента — до снапшота messages (FR-RP-03, риск 5).
+        DialogStreamControl control = streamControlProvider.getIfAvailable();
+        if (control != null) {
+            control.abortAndPersistPartial();
+        }
+
+        processingRepository.setActive(STEP_ARCHIVE, sessionId);
+
+        List<MessageRow> messages = messageRepository.findBySessionId(sessionId);
+        Instant endedAt = Instant.now();
+        String archivePath = messages.isEmpty()
+                ? null
+                : archiveService.archive(active.get(), messages, endReason, endedAt);
+
+        // ZIP создан вне транзакции; закрытие строки — одной транзакцией.
+        transactionTemplate.executeWithoutResult(status ->
+                sessionRepository.closeSession(
+                        sessionId, endedAt, endReason, archivePath, messages.size()));
+
+        return new EndedSession(sessionId, active.get().topicId(), messages, archivePath);
+    }
+
+    /**
+     * Закрытая сессия: всё, что нужно для второй фазы (суммаризация).
+     *
+     * @param sessionId   идентификатор сессии
+     * @param topicId     тема сессии на момент закрытия (может быть {@code null})
+     * @param messages    снимок реплик диалога
+     * @param archivePath путь к ZIP-архиву (может быть {@code null})
+     */
+    private record EndedSession(String sessionId, String topicId, List<MessageRow> messages,
+                                String archivePath) {
     }
 
     private void checkIdleTimeout() {

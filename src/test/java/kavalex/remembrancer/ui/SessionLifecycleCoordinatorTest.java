@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -90,8 +91,10 @@ class SessionLifecycleCoordinatorTest {
         startShutdown();
 
         // На FX-потоке сессия не завершается: только отмена стрима и индикация прогресса.
+        // Записи в БД на FX-потоке нет — она брала writer-lock и могла заморозить окно.
         verifyNoInteractions(sessionEndService);
-        verify(streamCoordinator).abortAndPersistPartial();
+        verify(streamCoordinator).abortStream();
+        verify(streamCoordinator, never()).abortAndPersistPartial();
         verify(chatView).setBusy(true);
     }
 
@@ -100,7 +103,7 @@ class SessionLifecycleCoordinatorTest {
         startShutdown();
 
         InOrder order = inOrder(streamCoordinator, chatView);
-        order.verify(streamCoordinator).abortAndPersistPartial();
+        order.verify(streamCoordinator).abortStream();
         order.verify(chatView).showInfo(any());
         order.verify(chatView).setBusy(true);
     }

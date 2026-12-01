@@ -6,7 +6,6 @@ import javafx.geometry.Orientation;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
-import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.SplitPane;
@@ -30,7 +29,6 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -308,21 +306,16 @@ public class SummaryView {
             return;
         }
 
-        List<String> names = new ArrayList<>();
-        names.add(i18n.get("summary.reassign.none"));
-        topics.forEach(t -> names.add(t.displayName()));
-
-        ChoiceDialog<String> dialog = new ChoiceDialog<>(names.get(0), names);
-        dialog.setTitle(i18n.get("summary.reassign.title"));
-        dialog.setHeaderText(null);
-        dialog.setContentText(i18n.get("summary.reassign"));
-        Optional<String> choice = dialog.showAndWait();
-        if (choice.isEmpty()) {
+        TopicChoiceDialog.Selection selection = TopicChoiceDialog.show(
+                i18n.get("summary.reassign.title"),
+                i18n.get("summary.reassign"),
+                i18n.get("summary.reassign.none"),
+                topics);
+        if (selection.cancelled()) {
             return;
         }
 
-        int index = names.indexOf(choice.get());
-        String topicId = index <= 0 ? null : topics.get(index - 1).topicId();
+        String topicId = selection.topicId();
         executor.execute(() -> {
             try {
                 summaryService.reassignSummary(summaryId, topicId);

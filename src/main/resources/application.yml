@@ -31,7 +31,11 @@ spring:
     ollama:
       base-url: http://localhost:11434
       chat:
-        model: qwen2.5:14b-instruct
+        # Канонический тег библиотеки Ollama. Тегов вида «qwen2.5:14b-instruct»
+        # в библиотеке НЕТ (есть только qwen2.5:14b и qwen2.5:14b-instruct-q*_K_M),
+        # поэтому pre-flight считал бы модель отсутствующей и не пустил бы приложение.
+        # Переопределение без правки файла: SPRING_AI_OLLAMA_CHAT_MODEL=...
+        model: qwen2.5:14b
         temperature: 0.7
         num-ctx: 16384
       embedding:
@@ -93,5 +97,7 @@ remembrancer:
     allowed-extensions: [ png, jpg, jpeg, gif, webp, svg ]
   tasks:
     summarize:
-      model: qwen2.5:7b-instruct
+      # Канонический тег библиотеки Ollama (см. комментарий у chat.model).
+      # Переопределение: REMEMBRANCER_TASKS_SUMMARIZE_MODEL=...
+      model: qwen2.5:7b
       temperature: 0.1

@@ -25,11 +25,16 @@ public class I18n {
     /**
      * Возвращает строку по ключу с форматированием через {@link MessageFormat}.
      *
+     * <p>Форматирование — в локали бандла, а не в локали JVM (аудит 2026-11-20):
+     * {@code MessageFormat.format(String, Object...)} берёт
+     * {@code Locale.getDefault(Locale.Category.FORMAT)}, и при {@code locale=en} на
+     * русской машине числа выходили с русским разделителем разрядов.
+     *
      * @param key  ключ в {@code messages_<lang>.properties}
      * @param args аргументы для {@code {0}}, {1}}, …
      * @return отформатированная строка
      */
     public String get(String key, Object... args) {
-        return MessageFormat.format(get(key), args);
+        return new MessageFormat(get(key), bundle.getLocale()).format(args);
     }
 }

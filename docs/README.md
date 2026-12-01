@@ -6,24 +6,27 @@
 
 ## Что это даёт
 
-- Диалог с LLM, который помнит, о чём вы говорили месяц назад.
-- Автоматическое сохранение знаний: после каждой сессии — саммари по темам.
-- Курируемая база знаний: документация, репозитории, знания секретаря о себе.
-- Артефакты исследований: заметки, выдержки, черновики — отдельно от саммари.
-- Повышение артефакта до знания одной командой.
-- Встроенный редактор Markdown для души, профиля, знаний и артефактов.
-- Ночная рефлексия: поиск противоречий, L2 (между темами), L3 (обзоры).
-- Утренний бриф: что проверено, где конфликты, что требует внимания.
-- Профиль пользователя: секретарь учитывает ваши интересы и стиль.
-- Душа секретаря: характер и ценности, которые не дрейфуют без вашего согласия.
-- Календарь и напоминания прямо в чате, с догоняющими напоминаниями.
-- Запуск внешних CLI-инструментов из диалога с result-marker контрактом.
-- Изображения, диаграммы (PlantUML + ELK) и графики (JFreeChart) — без Docker.
-- Голосовой ввод и озвучка реплик.
-- Векторный семантический поиск (RRF: FTS5 + vector).
-- Естественно-языковой доступ ко всем командам.
-- Мультиязычный интерфейс (русский + английский).
-- Все данные — в SQLite с полнотекстовым и векторным поиском; файлами остаются только архивы, промпты, сгенерированные медиа и логи.
+Ниже — **целевое состояние продукта** (MVP = фазы 0–20 по [ROADMAP.md](ROADMAP.md)).
+Статус каждой возможности: ✅ — работает сейчас, ⬜ — запланировано, номер фазы указан.
+
+- ✅ Диалог с LLM, который помнит, о чём вы говорили месяц назад. *(фазы 0–2)*
+- ✅ Автоматическое сохранение знаний: после каждой сессии — саммари по темам. *(фаза 2)*
+- ✅ Курируемая база знаний: документация, репозитории, знания секретаря о себе. *(фаза 5)*
+- ✅ Артефакты исследований: заметки, выдержки, черновики — отдельно от саммари. *(фаза 5)*
+- ✅ Повышение артефакта до знания одной командой. *(фаза 5)*
+- ✅ Встроенный редактор Markdown для души, профиля, знаний и артефактов. *(фаза 5)*
+- ⬜ Ночная рефлексия: поиск противоречий, L2 (между темами), L3 (обзоры). *(фазы 7–10)*
+- ⬜ Утренний бриф: что проверено, где конфликты, что требует внимания. *(фаза 7)*
+- ⬜ Профиль пользователя: секретарь учитывает ваши интересы и стиль. *(фаза 7)*
+- ⬜ Душа секретаря: характер и ценности, которые не дрейфуют без вашего согласия. *(фаза 7)*
+- ⬜ Календарь и напоминания прямо в чате, с догоняющими напоминаниями. *(фаза 9)*
+- ⬜ Запуск внешних CLI-инструментов из диалога с result-marker контрактом. *(фаза 15)*
+- ⬜ Изображения, диаграммы (PlantUML + ELK) и графики (JFreeChart) — без Docker. *(фазы 16–17)*
+- ⬜ Голосовой ввод и озвучка реплик. *(фаза 18)*
+- ✅ Векторный семантический поиск (RRF: FTS5 + vector). *(фаза 4)*
+- ⬜ Естественно-языковой доступ ко всем командам. *(фаза 20)*
+- ✅ Мультиязычный интерфейс (русский + английский). *(каркас — фаза 0, полный UI — фаза 14)*
+- ✅ Все данные — в SQLite с полнотекстовым и векторным поиском; файлами остаются только архивы, промпты, сгенерированные медиа и логи. *(фазы 0, 4)*
 
 ---
 
@@ -47,9 +50,10 @@
 - **Ollama** — локальный сервер LLM ([ollama.com](https://ollama.com)).
 - **~16 ГБ RAM** — рекомендуется для комфортной работы.
 - **GPU** — опционально, но ускоряет работу моделей.
-- **Windows:** Whisper-бинарник требует CPU с AVX2/FMA/F16C. macOS и Linux — без ограничений.
+- **Windows:** Whisper-бинарник требует CPU с AVX2/FMA/F16C. macOS и Linux — без ограничений. *(Whisper — фаза 18, сейчас не используется)*
 
-Нативный дистрибутив через `jpackage` **не требует отдельно установленной JVM** — JRE включён.
+Нативный дистрибутив через `jpackage` появится в фазе 13: он не потребует отдельно
+установленной JVM (JRE включён в дистрибутив). Пока собирать нужно из исходников.
 
 ---
 
@@ -66,9 +70,22 @@ ollama serve
 ### 2. Загрузить модели
 
 ```bash
-ollama pull qwen2.5:14b-instruct
-ollama pull qwen2.5:7b-instruct
-ollama pull nomic-embed-text
+ollama pull qwen2.5:14b      # диалог
+ollama pull qwen2.5:7b       # суммаризация и LLM-судья
+ollama pull nomic-embed-text # эмбеддинги (768 измерений)
+```
+
+Теги `qwen2.5:14b-instruct` и `qwen2.5:7b-instruct` **в библиотеке Ollama не существуют**
+(есть только `qwen2.5:14b` / `qwen2.5:7b` и квантовые варианты `…-instruct-q4_K_M`).
+Pre-flight проверяет наличие модели и без установленного тега не пустит приложение.
+
+Если локальные модели называются иначе, переопределите их переменными окружения —
+править файлы не нужно:
+
+```bash
+export SPRING_AI_OLLAMA_CHAT_MODEL=qwen2.5:14b-ctx64k:latest
+export REMEMBRANCER_JUDGE_MODEL=qwen2.5:7b-instruct-q5_k_m
+export REMEMBRANCER_TASKS_SUMMARIZE_MODEL=qwen2.5:7b-instruct-q5_k_m
 ```
 
 ### 3. Запустить приложение
@@ -79,7 +96,8 @@ ollama pull nomic-embed-text
 ./gradlew run
 ```
 
-Или из готового дистрибутива (`.exe`, `.dmg`, `.deb`) — двойной клик.
+Готовый нативный дистрибутив (`.exe`, `.dmg`, `.deb`) появится в фазе 13 (jpackage) —
+сейчас его нет.
 
 ### 4. Первый запуск
 
@@ -103,53 +121,57 @@ ollama pull nomic-embed-text
 7. Редактируйте душу, профиль, знания и артефакты через `/edit` или кнопку «Редактировать».
 8. Нажмите «Завершить сессию» или подождите 1 час простоя.
 9. Приложение сохранит диалог в архив, создаст саммари, покажет итог.
-10. Ночью пройдёт рефлексия, утром увидите бриф с конфликтами, `reviews[]`, `self_stale[]`.
+10. Ночная рефлексия и утренний бриф с конфликтами, `reviews[]`, `self_stale[]` — появится в фазе 7.
 
 ---
 
 ## Команды
 
+### Работают сейчас (фазы 0–5)
+
 | Команда | Действие |
 |---|---|
 | `/topic <name>` | Привязать текущий чат к теме |
+| `/topic` | Выбрать тему из списка |
 | `/topics` | Показать список тем |
 | `/new` | Начать новый чат без темы |
 | `/end` | Завершить сессию немедленно |
-| `/reflect` | Запустить полную рефлексию |
-| `/reflect user` | Запустить только рефлексию пользователя |
-| `/brief` | Показать активные брифы |
-| `/pending` | Список отложенных операций |
-| `/retry <id>` | Повторить отложенную операцию |
-| `/retry all` | Повторить все отложенные операции |
-| `/cancel <id>` | Отменить отложенную операцию |
 | `/reindex` | Пересобрать агрегаты, FTS5 + vector |
-| `/search <query>` | Поиск по саммари (RRF: FTS5 + vector); артефакты и знания — Phase 5 |
-| `/profile` | Показать профиль пользователя |
-| `/soul` | Показать душу секретаря |
-| `/soul proposals` | Показать предложения по правкам души |
-| `/soul apply <id>` | Применить предложение |
-| `/soul reject <id>` | Отклонить предложение |
-| `/edit <entity> <id>` | Открыть UI-редактор (душа, профиль, знание, артефакт) |
-| `/export <entity> <id>` | Экспорт сущности в markdown (опционально) |
-| `/import <entity> <path>` | Импорт из markdown (опционально) |
+| `/search <query>` | Поиск по саммари и знаниям (RRF: FTS5 + vector) |
+| `/edit <entity> <id>` | Открыть UI-редактор (душа, профиль, знание, артефакт, саммари) |
+| `/help` | Список доступных команд |
 | `/knowledge` | Оглавление знаний |
 | `/knowledge self` | Знания секретаря о себе |
 | `/knowledge tools` | Знания об инструментах |
 | `/knowledge stale` | Знания, требующие проверки |
-| `/knowledge open <id>` | Открыть знание во внешнем редакторе |
+| `/knowledge open <id>` | Открыть знание в UI-редакторе |
 | `/knowledge verify <id>` | Подтвердить актуальность знания |
 | `/knowledge add <category> <name>` | Создать новое знание |
 | `/knowledge from <artifactId> <category> <displayName>` | Повысить артефакт до знания |
 | `/knowledge postpone <id> <duration>` | Отложить проверку (`1y`, `6m`, `3m`, `1m`, `1w`) |
-| `/knowledge refresh <id>` | Обновить знание (fetch sources, diff) |
+| `/knowledge refresh <id>` | Пересобрать знание из локального шаблона |
 | `/knowledge refresh self` | Пересобрать знания категории `self` |
-| `/knowledge refresh all` | Пакетный refresh знаний с sources |
-| `/tools` | Список разрешённых внешних инструментов |
-| `/run <tool> <task>` | Запустить внешний инструмент |
-| `/logs` | Открыть директорию логов во внешнем менеджере |
-| `/help` | Список команд |
+| `/knowledge refresh all` | Пакетный refresh знаний из локальных шаблонов |
 
-Все команды также доступны через естественный язык («запусти рефлексию», «покажи бриф», «отредактируй душу»).
+### Запланированы, но ещё не реализованы
+
+Эти команды описаны в ROADMAP и пока **не работают** — ввод такой команды даёт
+«неизвестная команда».
+
+| Команда | Действие | Фаза |
+|---|---|---|
+| `/pending` | Список отложенных операций | 6 |
+| `/retry <id>`, `/retry all` | Повторить отложенную операцию | 6 |
+| `/cancel <id>` | Отменить отложенную операцию | 6 |
+| `/reflect`, `/reflect user` | Запустить рефлексию | 7 |
+| `/brief` | Показать активные брифы | 7 |
+| `/profile` | Показать профиль пользователя | 7 |
+| `/soul`, `/soul proposals`, `/soul apply <id>`, `/soul reject <id>` | Душа секретаря и предложения по правкам | 7 |
+| `/export <entity> <id>`, `/import <entity> <path>` | Экспорт/импорт markdown (опционально) | 5–8 |
+| `/tools`, `/run <tool> <task>`, `/logs` | Внешние инструменты и логи | 15 |
+
+Естественно-языковой доступ ко всем командам появится в фазе 20 — сейчас команды
+вводятся вручную.
 
 ---
 
@@ -175,7 +197,14 @@ ollama pull nomic-embed-text
 
 ## Облачные LLM
 
-Приложение работает локально с Ollama по умолчанию. Если нужны облачные модели (OpenAI, Anthropic), они подключаются **одной конфигурационной настройкой** (`remembrancer.llm.provider: openai`), без перекомпиляции и без смены стартера.
+Сейчас приложение работает **только с локальной Ollama**: стартеров облачных провайдеров
+в зависимостях нет, `ChatModel` создаётся из `spring.ai.ollama.*`. Ключ
+`remembrancer.llm.provider` существует, но принимает единственное значение — `ollama`.
+Любое другое значение pre-flight отклонит с понятным сообщением, а не оставит приложение
+молча работать на локальной модели (D-FAIL-FAST).
+
+Подключение OpenAI/Anthropic «одной конфигурационной настройкой» (D-A6) — в плане;
+отдельной фазы под него пока не заведено.
 
 **Важно:** NLI-модель, Whisper (STT), Voices (TTS) остаются локальными в обоих случаях.
 
@@ -183,7 +212,9 @@ ollama pull nomic-embed-text
 
 ## Внешние инструменты
 
-Приложение может запускать внешние CLI-инструменты (например, ваш агент для кодинга или OpenCode) по запросу из диалога. Инструменты задаются в белом списке в `application.yml`.
+**Фаза 15 — пока не реализовано.** Ниже описано целевое поведение.
+
+Приложение сможет запускать внешние CLI-инструменты (например, ваш агент для кодинга или OpenCode) по запросу из диалога. Инструменты задаются в белом списке в `application.yml`.
 
 - **cwd** — параметр `@Tool`, дефолт `workspace/`.
 - **env** — whitelist (`PATH`, `HOME`, `LANG`).
@@ -213,23 +244,26 @@ ollama pull nomic-embed-text
 
 ## Стек
 
-- **Java 25, Spring Boot 4.x**, Gradle (Kotlin DSL, Version Catalog).
-- **OpenJDK 25** — достаточно. GraalVM не используется.
-- **JavaFX** — нативный UI.
-- **RichTextFX** + **commonmark** — Markdown-редактор с live-превью.
-- **SQLite** + **sqlite-vec** — все структурированные и курируемые данные, FTS5, векторный индекс.
-- **Flyway** — миграции схемы БД (все таблицы, включая `chat_memory`).
-- **Spring AI** — оркестрация LLM; `ToolSearchToolCallingAdvisor`, `ToolCallingAdvisor`, `ToolExecutionEligibilityChecker`, `MediaFetcher`.
-- **Ollama** — локальные модели по умолчанию.
-- **Облачные LLM** (OpenAI, Anthropic) — опционально, одной настройкой.
-- **ONNX Runtime** — NLI.
-- **Whisper JNI** — STT (native-библиотеки в `app/native/`).
-- **Voices** (ONNX) — TTS.
-- **PlantUML** — диаграммы и схемы (SVG headless, ELK встроен; Graphviz не требуется).
-- **JFreeChart** — графики данных (SVG/PNG).
-- **Spring Scheduler** — cron-задачи.
-- **ical4j** — экспорт `.ics`.
-- **CalendarFX** — опциональное окно календаря.
+Целевой стек MVP (фазы 0–20). **Сейчас в коде используется** помеченное ⬛; остальное
+объявлено в `gradle/libs.versions.toml` заранее, под будущие фазы.
+
+- ⬛ **Java 25, Spring Boot 4.x**, Gradle (Kotlin DSL, Version Catalog).
+- ⬛ **OpenJDK 25** — достаточно. GraalVM не используется.
+- ⬛ **JavaFX** — нативный UI.
+- ⬛ **RichTextFX** + **commonmark** — Markdown-редактор с live-превью.
+- ⬛ **SQLite** + **sqlite-vec** — все структурированные и курируемые данные, FTS5, векторный индекс.
+- ⬛ **Flyway** — миграции схемы БД (все таблицы, включая `chat_memory`).
+- ⬛ **Spring AI** — оркестрация LLM; `ToolSearchToolCallingAdvisor`, `ToolCallingAdvisor`, `ToolExecutionEligibilityChecker`, `MediaFetcher`.
+- ⬛ **Ollama** — локальные модели по умолчанию.
+- ⬛ **Облачные LLM** (OpenAI, Anthropic) — опционально, одной настройкой.
+- ⬜ **ONNX Runtime** — NLI. *(фаза 7; зависимость подключена, кода нет)*
+- ⬜ **Whisper JNI** — STT. *(фаза 18; native-библиотеки в `app/native/`)*
+- ⬜ **Voices** (ONNX) — TTS. *(фаза 18)*
+- ⬜ **PlantUML** — диаграммы и схемы (SVG headless, ELK встроен; Graphviz не требуется). *(фаза 17)*
+- ⬜ **JFreeChart** — графики данных (SVG/PNG). *(фаза 17)*
+- ⬜ **Spring Scheduler** — cron-задачи (ночная рефлексия). *(фаза 7)*
+- ⬜ **ical4j** — экспорт `.ics`. *(фаза 9)*
+- ⬜ **CalendarFX** — опциональное окно календаря. *(фаза 9; в зависимостях пока **нет**)*
 
 Без браузера. Без внешних рантаймов. Без Docker. Без MCP.
 
@@ -245,15 +279,15 @@ ollama pull nomic-embed-text
 
 **Автономность.** Приложение не требует установки Python, Node.js, uvx, Docker или браузера.
 
-**Lazy retrieval.** В контекст диалога подгружается только лёгкое: душа, сжатый профиль, L3 темы, список названий саммари, оглавление знаний. Содержимое сущностей LLM запрашивает сама через `@Tool`.
+**Lazy retrieval.** В контекст диалога подгружается только лёгкое: душа, сжатый профиль, список названий саммари, оглавление знаний (L3-темы — с фазы 8). Содержимое сущностей LLM запрашивает сама через `@Tool`.
 
-**Приблизительная точность.** Система находит очевидные противоречия и передаёт их вам на разрешение.
+**Приблизительная точность.** Система находит очевидные противоречия и передаёт их вам на разрешение. *(фаза 7)*
 
 **Отменяемость.** Любое саммари или артефакт можно удалить без последствий. Архив остаётся.
 
 **Душа не дрейфует.** Характер секретаря меняется только с вашего согласия. История версий не хранится — только текущая версия и `version`.
 
-**Без MCP.** Web Search и URL Fetch реализованы нативно на Java; защита от SSRF — через `MediaFetcher` из Spring AI.
+**Без MCP.** Web Search и URL Fetch будут реализованы нативно на Java (фаза 11); защита от SSRF — через `MediaFetcher` из Spring AI.
 
 **Fail-fast.** Функциональные сбои видны сразу: ERROR в UI, без скрытых fallback. WARN — только для ресурсов (RAM, диск).
 
@@ -271,30 +305,35 @@ remembrancer/
 │   ├── main/java/kavalex/remembrancer/
 │   │   ├── ui/           # JavaFX, MarkdownEditorDialog, OverlayBlocker
 │   │   ├── core/         # оркестратор, @Tool, retrieval
-│   │   ├── tasks/        # задачи
 │   │   ├── services/     # сервисы, EditService, ConcurrencyGuard
 │   │   ├── storage/      # репозитории, DataSource/пулы, инфраструктура доступа к данным
 │   │   ├── llm/          # LLM-клиент (ChatClient, ChatClientConfig)
-│   │   ├── nli/          # ONNX Runtime (NLI)
-│   │   ├── media/        # PlantUML, JFreeChart, Images
-│   │   ├── voice/        # Whisper, Voices
-│   │   ├── web/          # Web Search, URL Fetch, MediaFetcher
-│   │   ├── external/     # внешние инструменты
-│   │   ├── scheduler/    # Spring Scheduler
 │   │   ├── config/       # @Configuration-классы, @ConfigurationProperties
-│   │   └── i18n/         # ResourceBundle, локализация UI
+│   │   ├── properties/   # RemembrancerProperties
+│   │   ├── i18n/         # ResourceBundle, локализация UI
+│   │   ├── tasks/        # задачи — план, фаза 7+
+│   │   ├── nli/          # ONNX Runtime (NLI) — план, фаза 7
+│   │   ├── media/        # PlantUML, JFreeChart, Images — план, фазы 16–17
+│   │   ├── voice/        # Whisper, Voices — план, фаза 18
+│   │   ├── web/          # Web Search, URL Fetch, MediaFetcher — план, фаза 11
+│   │   ├── external/     # внешние инструменты — план, фаза 15
+│   │   └── scheduler/    # Spring Scheduler — план, фаза 7
 │   └── main/resources/
 │       ├── application.yml
 │       ├── db/migration/         # Flyway-миграции (все таблицы)
+│       ├── app/native/           # бинарники sqlite-vec под платформы
 │       ├── knowledge-templates/  # шаблоны для категории self
-│       ├── models/nli/           # ONNX NLI
+│       ├── prompts-templates/    # дефолтные промпты задач
+│       ├── models/nli/           # ONNX NLI — план, фаза 7
+│       ├── messages.properties   # базовый бандл (русский)
 │       ├── messages_ru.properties
-│       ├── messages_en.properties
-│       └── icons/
+│       └── messages_en.properties
 ├── gradle/
 │   └── libs.versions.toml
 └── docs/
 ```
+
+Пометка «план» — пакет появится в соответствующей фазе; сейчас таких каталогов нет.
 
 На старте — один модуль. Расширение в multi-module — при появлении реальной потребности.
 
@@ -304,30 +343,61 @@ remembrancer/
 ./gradlew build          # собрать всё
 ./gradlew run            # запустить в dev-режиме
 ./gradlew test           # запустить тесты
-./gradlew jpackage       # собрать нативный дистрибутив
 ```
+
+Задачи `jpackage` (нативный дистрибутив) появится в фазе 13 — сейчас такой задачи в
+сборке нет.
 
 ### Конфигурация
 
-Основные настройки — в `src/main/resources/application.yml`:
+Основные настройки — в `src/main/resources/application.yml`. Любую из них можно переопределить
+переменной окружения (Spring Boot relaxed binding): `remembrancer.judge.model` →
+`REMEMBRANCER_JUDGE_MODEL`, `spring.ai.ollama.chat.model` → `SPRING_AI_OLLAMA_CHAT_MODEL`.
 
-- `remembrancer.workspace` — путь к рабочей директории.
+**Приложение (`remembrancer.*`):**
+
+- `remembrancer.workspace` — путь к рабочей директории (`REMEMBRANCER_WORKSPACE`).
+- `remembrancer.locale` — язык интерфейса: `ru` | `en`.
 - `remembrancer.llm.provider` — `ollama` | `openai` | `anthropic`.
-- `remembrancer.session.timeout-minutes` — таймаут простоя.
-- `remembrancer.reflection.schedule` — расписание рефлексии.
-- `remembrancer.reflection.knowledge-check.enabled` — проверка знаний по `review_after` и git-check категории `self`.
-- `remembrancer.knowledge.default-review-interval` — период по умолчанию (3 месяца).
+- `remembrancer.session.timeout-minutes` — таймаут простоя сессии (60).
+- `remembrancer.reflection.enabled`, `remembrancer.reflection.schedule` — расписание ночной
+  рефлексии (фаза 7; кодом пока не используется).
+- `remembrancer.reflection.knowledge-check.enabled` — проверка знаний по `review_after`
+  и git-check категории `self`. *(фаза 7, ключ ещё не заведён)*
+- `remembrancer.knowledge.default-review-interval` — период по умолчанию между ревью (3 месяца).
 - `remembrancer.knowledge.self-check.enabled` — git-check для категории `self`.
-- `remembrancer.guardrails` — `max-length`, `denylist` (детерминированный input guardrail).
-- `remembrancer.judge` — модель и температура LLM-судьи, `input-guard-enabled`.
-- `remembrancer.confidence` — порог пометки «низкая уверенность».
-- `remembrancer.soul.enabled` — включить рефлексию души.
+  *(фаза 7, ключ ещё не заведён)*
+- `remembrancer.guardrails.max-length`, `remembrancer.guardrails.denylist` — детерминированный
+  input guardrail.
+- `remembrancer.judge.model`, `.temperature`, `.input-guard-enabled`, `.context-tokens`,
+  `.answer-context-tokens` — LLM-судья (входной фильтр и оценка уверенности).
+- `remembrancer.confidence.threshold` — порог пометки «низкая уверенность».
+- `remembrancer.soul.enabled` — включить рефлексию души. *(фаза 7, ключ ещё не заведён)*
 - `remembrancer.user-profile.enabled` — включить рефлексию пользователя.
-- `remembrancer.tasks.<task>.model` — модель для каждой задачи.
-- `remembrancer.external-tools.allowed` — белый список внешних инструментов.
-- `spring.datasource.hikari` — writer-pool (max=1) и read-pool (4–8).
-- `spring.flyway` — `locations: classpath:db/migration`.
-- `spring.ai.chat.memory.repository.jdbc.initialize-schema` — `never`.
+  *(фаза 7, ключ ещё не заведён)*
+- `remembrancer.tasks.<task>.model` — модель для каждой задачи; сейчас реализована только
+  `summarize` (`model`, `temperature`, `transcript-max-chars`, `context-tokens`).
+- `remembrancer.preflight.checks.llm`, `remembrancer.preflight.checks.models` — отключение
+  отдельных проверок при старте.
+- `remembrancer.pending.max-attempts`, `remembrancer.pending.backoff-minutes` — очередь
+  отложенных операций (фаза 6).
+- `remembrancer.external-tools.allowed`, `.env-whitelist`, `.stdout-limit-mb` — белый список
+  внешних инструментов (фаза 15).
+- `remembrancer.websearch.rate-limit-per-minute` — фаза 11; `remembrancer.images.max-size-mb`,
+  `remembrancer.images.allowed-extensions` — фаза 16.
+- `remembrancer.db.writer.max-pool-size` (1) и `remembrancer.db.read.max-pool-size` (4) — размеры
+  пулов SQLite. Ключей `spring.datasource.*` в конфигурации **нет**: `DataSourceAutoConfiguration`
+  отключена, writer- и read-пулы создаются вручную (D-CONCURRENCY).
+
+**Ollama и хранилище:**
+
+- `spring.ai.ollama.base-url` — адрес Ollama (по умолчанию `http://localhost:11434`).
+- `spring.ai.ollama.chat.model`, `.temperature`, `.num-ctx` — диалоговая модель.
+- `spring.ai.ollama.embedding.model` — модель эмбеддингов (`nomic-embed-text`, 768 измерений).
+- `spring.flyway.enabled=false` — Flyway отключён как автоконфигурация; `locations`, `baseline`
+  и `validate` задаёт `FlywayRunner`, порядок миграций контролирует `StartupInitializer`.
+- `spring.ai.chat.memory.repository.jdbc.initialize-schema=never` — таблицу `chat_memory`
+  создаёт Flyway, а не Spring AI.
 
 **Промпты — в `workspace/prompts/<task>.md`**, правятся пользователем без пересборки приложения. Создаются при первом запуске из дефолтных шаблонов.
 
@@ -335,7 +405,7 @@ remembrancer/
 
 ## Лицензия
 
-Пет-проект. Лицензия не определена.
+[MIT](../LICENSE) — текст лицензии в файле `LICENSE` в корне репозитория.
 
 ---
 

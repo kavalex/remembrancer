@@ -37,6 +37,36 @@ class I18nBundleParityTest {
         assertEquals(base, keys(EN), "набор ключей messages_en.properties отличается от базового");
     }
 
+    /**
+     * Базовый бандл — fallback для любой локали, кроме {@code ru}/{@code en}, поэтому
+     * его значения должны совпадать с русскими (аудит 2026-11-20: базовый бандл разошёлся
+     * с русским на 21 строку, и пользователь с неподдерживаемой локалью видел устаревший
+     * текст). Сравнение только наборов ключей этого не ловило.
+     */
+    @Test
+    void baseBundleHasSameValuesAsRussian() throws IOException {
+        Properties base = load(BASE);
+        Properties ru = load(RU);
+
+        for (String key : ru.stringPropertyNames()) {
+            assertEquals(ru.getProperty(key), base.getProperty(key),
+                    "значение ключа '" + key + "' в базовом бандле отличается от русского");
+        }
+    }
+
+    private static Properties load(String resource) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream in = I18nBundleParityTest.class.getClassLoader().getResourceAsStream(resource)) {
+            if (in == null) {
+                throw new IllegalStateException("Бандл не найден в classpath: " + resource);
+            }
+            try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+                properties.load(reader);
+            }
+        }
+        return properties;
+    }
+
     private static Set<String> keys(String resource) throws IOException {
         Properties properties = new Properties();
         try (InputStream in = I18nBundleParityTest.class.getClassLoader().getResourceAsStream(resource)) {

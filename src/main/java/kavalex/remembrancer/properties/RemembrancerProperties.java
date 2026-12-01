@@ -68,7 +68,7 @@ public record RemembrancerProperties(
         reflection = reflection == null ? new Reflection(true, "0 0 2 * * *") : reflection;
         knowledge = knowledge == null ? new Knowledge("3m") : knowledge;
         guardrails = guardrails == null ? new Guardrails(4_000, List.of()) : guardrails;
-        judge = judge == null ? new Judge("qwen2.5:7b-instruct", 0.0, true, 4096, 8192) : judge;
+        judge = judge == null ? new Judge("qwen2.5:7b", 0.0, true, 4096, 8192) : judge;
         confidence = confidence == null ? new Confidence(0.6) : confidence;
         topics = topics == null ? new Topics(List.of()) : topics;
         preflight = preflight == null ? new Preflight(new Preflight.Checks(true, true)) : preflight;
@@ -81,14 +81,21 @@ public record RemembrancerProperties(
                 ? new Images(10, List.of("png", "jpg", "jpeg", "gif", "webp", "svg"))
                 : images;
         tasks = tasks == null
-                ? new Tasks(new Tasks.Summarize("qwen2.5:7b-instruct", 0.1, 12_000, 8192))
+                ? new Tasks(new Tasks.Summarize("qwen2.5:7b", 0.1, 12_000, 8192))
                 : tasks;
         db = db == null ? new Db(new Db.Writer(1), new Db.Read(4)) : db;
     }
 
     public record Llm(
             /**
-             * Провайдер LLM: {@code ollama} (локально), {@code openai}, {@code hybrid}.
+             * Провайдер LLM.
+             *
+             * <p><b>Сейчас поддерживается только {@code ollama}</b> (локально).
+             * Облачные провайдеры из D-A6 ({@code openai}, {@code anthropic}) ещё не
+             * реализованы: в коде нет их стартеров, {@code ChatModel} создаётся из
+             * {@code spring.ai.ollama.*}. Значение проверяется в pre-flight
+             * ({@code StartupChecker}), чтобы неверная настройка не приводила к молчаливой
+             * работе на локальной модели.
              */
             @DefaultValue("ollama") @NotBlank String provider
     ) {
@@ -149,7 +156,7 @@ public record RemembrancerProperties(
      * (qwen2.5:7b).
      */
     public record Judge(
-            @DefaultValue("qwen2.5:7b-instruct") @NotBlank String model,
+            @DefaultValue("qwen2.5:7b") @NotBlank String model,
 
             /**
              * Температура 0 — судейские вердикты должны быть воспроизводимыми.
@@ -321,12 +328,12 @@ public record RemembrancerProperties(
     ) {
         public Tasks {
             summarize = summarize == null
-                    ? new Summarize("qwen2.5:7b-instruct", 0.1, 12_000, 8192)
+                    ? new Summarize("qwen2.5:7b", 0.1, 12_000, 8192)
                     : summarize;
         }
 
         public record Summarize(
-                @DefaultValue("qwen2.5:7b-instruct") @NotBlank String model,
+                @DefaultValue("qwen2.5:7b") @NotBlank String model,
                 @DefaultValue("0.1") double temperature,
 
                 /**

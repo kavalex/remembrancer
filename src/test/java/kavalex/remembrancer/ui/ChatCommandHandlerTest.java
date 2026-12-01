@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -371,5 +372,29 @@ class ChatCommandHandlerTest {
         verify(chatView).showError("failed");
         verify(chatView, never()).showInfo(anyString());
         verify(chatView).setBusy(false);
+    }
+
+    /**
+     * {@code /help} (D-G4, Phase 0): показывает справочник по реализованным командам.
+     * Список формируется из кода, поэтому в справке не может оказаться команды,
+     * которой нет в обработчике.
+     */
+    @Test
+    void helpCommand_listsImplementedCommands() {
+        when(i18n.get(anyString())).thenReturn("описание");
+        when(i18n.get("help.title")).thenReturn("Доступные команды");
+
+        assertTrue(handler.handleCommand("/help"));
+
+        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        verify(chatView).showInfo(captor.capture());
+        String shown = captor.getValue();
+        assertTrue(shown.startsWith("Доступные команды"), shown);
+        assertTrue(shown.contains("/help — "), shown);
+        assertTrue(shown.contains("/end — "), shown);
+        assertTrue(shown.contains("/knowledge — "), shown);
+        // Команды, которых нет в обработчике, в справке быть не должно.
+        assertFalse(shown.contains("/reflect"), shown);
+        assertFalse(shown.contains("/pending"), shown);
     }
 }

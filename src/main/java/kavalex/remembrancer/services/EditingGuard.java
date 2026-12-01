@@ -24,9 +24,17 @@ public class EditingGuard {
 
     private final ProcessingRepository processingRepository;
 
-    /** {@code true}, если идёт завершение сессии и правка запрещена. */
+    /**
+     * {@code true}, если идёт завершение сессии и правка запрещена.
+     *
+     * <p>Проверяется <b>активный</b> шаг ({@code active = 1}), а не последний
+     * записанный: {@code clear()} снимает признак активности, и раньше правка
+     * оставалась заблокированной навсегда — до следующего завершения сессии,
+     * а после перезапуска приложения — уже навсегда (I-23: блокировка только
+     * <em>во время</em> шага).
+     */
     public boolean isBlocked() {
-        String step = processingRepository.getStep();
+        String step = processingRepository.getActiveStep();
         boolean blocked = SessionEndService.STEP_ARCHIVE.equals(step)
                 || SessionEndService.STEP_SUMMARIZE.equals(step)
                 || SessionEndService.STEP_PERSIST.equals(step);

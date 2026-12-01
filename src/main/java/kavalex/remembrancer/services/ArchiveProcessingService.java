@@ -2,6 +2,8 @@ package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.storage.MessageRepository;
 import kavalex.remembrancer.storage.MessageRow;
+import kavalex.remembrancer.storage.SessionRepository;
+import kavalex.remembrancer.storage.SessionRow;
 import kavalex.remembrancer.storage.SummaryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +30,7 @@ public class ArchiveProcessingService {
 
     private final SummaryRepository summaryRepository;
     private final MessageRepository messageRepository;
+    private final SessionRepository sessionRepository;
     private final SummarizationService summarizationService;
     private final SummaryService summaryService;
     private final SummaryRegenerationService regenerationService;
@@ -71,7 +74,10 @@ public class ArchiveProcessingService {
             return existing.get();
         }
 
-        String summaryId = summaryService.persistSessionSummary(sessionId, content);
+        String topicId = sessionRepository.findById(sessionId)
+                .map(SessionRow::topicId)
+                .orElse(null);
+        String summaryId = summaryService.persistSessionSummary(sessionId, topicId, content);
         log.info("Саммари создано вручную для сессии {}: {}", sessionId, summaryId);
         return summaryId;
     }

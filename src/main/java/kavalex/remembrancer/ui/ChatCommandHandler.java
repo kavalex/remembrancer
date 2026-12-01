@@ -18,9 +18,9 @@ import java.util.List;
 
 /**
  * Разбор и исполнение команд чата (шаг 03-08, выделено из {@code ChatController}, FX-10;
- * {@code /search} — шаг 04-05; {@code /reindex} — шаг 04-06): {@code /end},
+ * {@code /search} — шаг 04-05; {@code /reindex} — шаг 04-06; {@code /help} — D-G4, Phase 0): {@code /end},
  * {@code /topic <id>}, {@code /topic}, {@code /topics}, {@code /new},
- * {@code /search <query>}, {@code /reindex}, а также реакция на неизвестную команду.
+ * {@code /search <query>}, {@code /reindex}, {@code /help}, а также реакция на неизвестную команду.
  *
  * <p>Команда {@code /knowledge} с подкомандами ({@code add}, {@code self}, {@code tools},
  * {@code stale}, {@code open}, {@code verify}, {@code postpone}, {@code refresh}, {@code from})
@@ -51,6 +51,30 @@ public class ChatCommandHandler {
     private static final String REINDEX_COMMAND = "/reindex";
     private static final String KNOWLEDGE_COMMAND = "/knowledge";
     private static final String EDIT_COMMAND = "/edit";
+    private static final String HELP_COMMAND = "/help";
+
+    /**
+     * Справка по командам: команда → ключ описания в i18n-бандле (D-G4, Phase 0).
+     *
+     * <p><b>Список команд живёт здесь, а не в бандле</b>: иначе бандл молча разъезжается
+     * с обработчиком, и справочник показывает несуществующие команды. Тексты описаний —
+     * в {@code messages*.properties} (по ключу на команду), поэтому переводчику не нужно
+     * знать про код.
+     */
+    private static final List<HelpEntry> HELP_ENTRIES = List.of(
+            new HelpEntry("/help", "help.cmd.help"),
+            new HelpEntry("/end", "help.cmd.end"),
+            new HelpEntry("/topic", "help.cmd.topic"),
+            new HelpEntry("/topics", "help.cmd.topics"),
+            new HelpEntry("/new", "help.cmd.new"),
+            new HelpEntry("/search", "help.cmd.search"),
+            new HelpEntry("/reindex", "help.cmd.reindex"),
+            new HelpEntry("/edit", "help.cmd.edit"),
+            new HelpEntry("/knowledge", "help.cmd.knowledge"));
+
+    /** Одна строка справки: команда и ключ её описания в i18n-бандле. */
+    private record HelpEntry(String command, String descriptionKey) {
+    }
 
     /** Сколько результатов выводит команда {@code /search}. */
     private static final int SEARCH_LIMIT = 10;
@@ -119,8 +143,29 @@ public class ChatCommandHandler {
             sessionLifecycle.requestSessionEnd("user_command");
             return true;
         }
+        if (HELP_COMMAND.equals(cmd)) {
+            handleHelpCommand();
+            return true;
+        }
         chatView.showError(i18n.get("command.unknown", cmd));
         return true;
+    }
+
+    /**
+     * {@code /help} — справочник по доступным командам (D-G4, Phase 0).
+     *
+     * <p>Список формируется из {@link #HELP_ENTRIES}: в справку попадают только реально
+     * реализованные команды. Тексты — из i18n-бандла; если ключ отсутствует,
+     * {@link I18n#get(String)} вернёт сам ключ, и это будет видно в UI.
+     */
+    private void handleHelpCommand() {
+        StringBuilder sb = new StringBuilder(i18n.get("help.title")).append('\n');
+        for (HelpEntry entry : HELP_ENTRIES) {
+            sb.append(entry.command()).append(" — ")
+                    .append(i18n.get(entry.descriptionKey()))
+                    .append('\n');
+        }
+        chatView.showInfo(sb.toString().strip());
     }
 
     /**

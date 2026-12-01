@@ -1,6 +1,6 @@
 package kavalex.remembrancer.i18n;
 
-import org.springframework.beans.factory.annotation.Value;
+import kavalex.remembrancer.properties.RemembrancerProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -13,12 +13,17 @@ import java.util.ResourceBundle;
  * <p>Язык задаётся настройкой {@code remembrancer.locale} (default {@code ru}).
  * Добавление языка — новый файл {@code messages_<lang>.properties} без изменений кода
  * (FR-I18N-03).
+ *
+ * <p><b>Один источник языка</b> (аудит 2026-11-20): раньше язык читался здесь через
+ * {@code @Value}, а в {@link RemembrancerProperties} лежал второй, неиспользуемый
+ * дефолт {@code ru}. Теперь берётся {@code properties.locale()} — правило
+ * «дефолт в одном месте» (ENGINEERING §8) соблюдается.
  */
 @Configuration
 public class I18nConfig {
 
     @Bean
-    public ResourceBundle uiMessages(@Value("${remembrancer.locale:ru}") String locale) {
-        return ResourceBundle.getBundle("messages", Locale.forLanguageTag(locale));
+    public ResourceBundle uiMessages(RemembrancerProperties properties) {
+        return ResourceBundle.getBundle("messages", Locale.forLanguageTag(properties.locale()));
     }
 }

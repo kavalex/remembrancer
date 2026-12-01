@@ -127,10 +127,56 @@ class StartupCheckerTest {
     void check_allValid_returnsOk() throws Exception {
         Path tempDir = Files.createTempDirectory("remembrancer-test");
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
-        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(true, null, List.of("qwen2.5:14b-instruct")));
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b-instruct", "qwen2.5:7b")));
 
         CheckResult result = checker.check();
 
         assertTrue(result.ok());
+    }
+
+    /**
+     * Отсутствующая модель судьи или суммаризатора — тоже критичный сбой: без них
+     * диалог падает уже во время работы, поэтому pre-flight проверяет все модели,
+     * а не только диалоговую.
+     */
+    @Test
+    void check_judgeModelMissing_returnsFail() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b-instruct")));
+
+        CheckResult result = checker.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.MODEL));
+    }
+
+    /**
+     * Провайдер, которого нет в сборке, — критичная ошибка конфигурации, а не тихий
+     * переход на локальную модель (D-FAIL-FAST).
+     */
+    @Test
+    void check_unsupportedProvider_returnsFail() throws Exception {
+        RemembrancerProperties unsupported = new RemembrancerProperties(
+                "build/test-workspace",
+                null, new RemembrancerProperties.Llm("openai"), null, null, null, null, null, null, null,
+                new RemembrancerProperties.Preflight(new RemembrancerProperties.Preflight.Checks(true, true)),
+                null, null, null, null, null, null);
+        StartupChecker checkerWithOpenAi = new StartupChecker(
+                sqliteHealthProbe,
+                workspaceInitializer,
+                unsupported,
+                ollamaTagsClient,
+                llmRuntimeInfo);
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(true, null, List.of("qwen2.5:14b-instruct")));
+
+        CheckResult result = checkerWithOpenAi.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.LLM));
     }
 }
