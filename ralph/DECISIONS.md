@@ -1414,3 +1414,55 @@ fail-fast. Отклонены.
 `SummaryReadIT` — `findByIds_returnsOnlyRequestedRows`, `findByIds_emptyOrNullInputReturnsEmptyList`,
 `findByIds_unknownIdsAreSkipped`.
 `grep -n "findById" src/main/java/kavalex/remembrancer/services/SearchService.java` — пусто.
+
+## 06/01 — pre-flight фазы 6: критичность NLI, модель эмбеддингов, внешние CLI, seed-строки
+
+**Отклонение 1 — проверка NLI не критична, пока модель не установлена.**
+
+Спецификация (INDEX 06-01, D-NLI-CRITICAL-IF-REFLECTION, I-24) требует: NLI — критичная
+проверка при `remembrancer.reflection.enabled=true` (значение по умолчанию — `true`).
+Буквальное следование заблокировало бы старт приложения: подсистемы NLI в сборке нет
+(фаза 7), нет ни пакета `nli/`, ни модели ONNX, ни кода, который её грузил бы.
+
+Реализовано: проверка критична, когда модель **установлена** (тогда она обязана быть
+читаемой и непустой), и информационна, когда модели нет — рефлексия ещё не работает и
+ломаться нечему. Проверка начнёт блокировать старт сама, как только модель появится в
+`<workspace>/models/`. Отклонение вернётся к букве D-NLI-CRITICAL-IF-REFLECTION в фазе 7.
+
+**Дополнение 1 — модель эмбеддингов тоже обязательна.**
+
+Спецификация перечисляет модели, но не разделяет их по роли. Без модели эмбеддингов не
+сохраняются ни саммари, ни артефакты, ни знания, поэтому она включена в список
+обязательных наравне с диалоговой, судьёй и суммаризатором.
+
+**Дополнение 2 — сопоставление моделей нормализует суффикс `:latest`.**
+
+`OllamaTags.hasModel` сравнивал имена точным равенством. В `/api/tags` модель, скачанная
+без тега, лежит как `nomic-embed-text:latest`, а в конфигурации указано
+`nomic-embed-text` — pre-flight сообщал бы о несуществующей модели и не пустил бы
+приложение. Теперь «x» и «x:latest» — одна модель.
+
+**Дополнение 3 — проверка внешних CLI отклоняет интерпретаторы.**
+
+Whitelist внешних инструментов пуст по умолчанию (фаза 15), поэтому проверка при пустом
+whitelist не выполняется. Если whitelist задан, проверяется доступность каждого инструмента
+в `PATH`; интерпретаторы (`sh`, `bash`, `python`, `node`) отклоняются сразу по I-28 —
+раньше такая конфигурация всплыла бы только при первом запуске инструмента.
+
+**Дополнение 4 — дефолты seed-строк вынесены в ресурсы.**
+
+`V1__init.sql` заморожен Flyway (контрольная сумма), поэтому изменить seed в SQL нельзя.
+Изменяемый дефолт душа/профиля лежит в `src/main/resources/db/seed/*.md`; восстановление
+при внешнем удалении (D-F6) читает именно их.
+
+**Почему так.** Pre-flight — единственное место, где пользователь получает actionable
+ошибку до начала работы. Молчаливая поломка посреди диалога (нет модели судьи, нет модели
+эмбеддингов) хуже, чем отказ стартовать с понятной инструкцией.
+
+**Проверка:** `./gradlew test` — SUCCESS, **631 тест в 77 классах, 0 провалов**.
+`StartupCheckerTest` — `check_allValid_returnsOk`, `check_judgeModelMissing_returnsFail`,
+`check_embeddingModelMissing_returnsFail`, `check_seedRowsMissing_areRestored`,
+`check_seedRowsNotRestored_returnsFail`, `check_schemaVersionMismatch_returnsFail`,
+`check_missingTable_returnsFail`, `check_forbiddenExternalTool_returnsFail`,
+`check_nliModelAbsent_doesNotBlock`, `check_unfinishedSession_isWarning`.
+`OllamaTagsTest` — `hasModel_matchesModelInstalledAsLatest`, `hasModel_doesNotMixDifferentTags`.

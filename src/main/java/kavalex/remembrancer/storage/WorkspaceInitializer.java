@@ -9,6 +9,9 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
 
 /**
  * Создаёт корень workspace и поддиректории при старте (шаг 00-03).
@@ -83,5 +86,37 @@ public class WorkspaceInitializer {
      */
     public Path getDbPath() {
         return getWorkspaceRoot().resolve("remembrancer.db");
+    }
+
+    /**
+     * Файл ONNX-модели NLI, если он установлен (фаза 7).
+     *
+     * <p>Модель не входит в сборку — она кладётся в {@code <workspace>/models/}
+     * (папка не под git). Ищутся оба варианта: отдельная подпапка {@code nli/} и
+     * модели прямо в {@code models/}.
+     *
+     * @return путь к модели или {@link Optional#empty()}, если модель не установлена
+     */
+    public Optional<Path> nliModelFile() {
+        Path models = getWorkspaceRoot().resolve("models");
+        List<Path> candidates = List.of(
+                models.resolve("nli"),
+                models);
+        for (Path directory : candidates) {
+            if (!Files.isDirectory(directory)) {
+                continue;
+            }
+            try (Stream<Path> files = Files.list(directory)) {
+                Optional<Path> model = files
+                        .filter(path -> path.getFileName().toString().endsWith(".onnx"))
+                        .findFirst();
+                if (model.isPresent()) {
+                    return model;
+                }
+            } catch (IOException e) {
+                log.warn("Не удалось прочитать каталог моделей {}: {}", directory, e.getMessage());
+            }
+        }
+        return Optional.empty();
     }
 }

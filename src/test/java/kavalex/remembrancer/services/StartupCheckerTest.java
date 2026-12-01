@@ -2,6 +2,7 @@ package kavalex.remembrancer.services;
 
 import kavalex.remembrancer.llm.LlmRuntimeInfo;
 import kavalex.remembrancer.properties.RemembrancerProperties;
+import kavalex.remembrancer.storage.SessionRepository;
 import kavalex.remembrancer.storage.SqliteHealthProbe;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
 import kavalex.remembrancer.llm.OllamaTags;
@@ -15,10 +16,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class StartupCheckerTest {
@@ -36,6 +40,9 @@ class StartupCheckerTest {
 
     @Mock
     private LlmRuntimeInfo llmRuntimeInfo;
+
+    @Mock
+    private SessionRepository sessionRepository;
 
     private StartupChecker checker;
 
@@ -60,14 +67,25 @@ class StartupCheckerTest {
                 workspaceInitializer,
                 properties,
                 ollamaTagsClient,
-                llmRuntimeInfo);
+                llmRuntimeInfo,
+                sessionRepository);
 
         // Диагностика хранилища вынесена в порт storage (05-audit-13): SQL-детали больше
         // не проверяются в тесте сервиса, только маппинг результата в CheckItem.
         lenient().when(sqliteHealthProbe.productVersion()).thenReturn("3.40.0");
         lenient().when(sqliteHealthProbe.vecVersion()).thenReturn("v0.1.9");
         lenient().when(llmRuntimeInfo.baseUrl()).thenReturn("http://localhost:11434");
-        lenient().when(llmRuntimeInfo.chatModel()).thenReturn("qwen2.5:14b-instruct");
+        lenient().when(llmRuntimeInfo.chatModel()).thenReturn("qwen2.5:14b");
+        lenient().when(llmRuntimeInfo.embeddingModel()).thenReturn("nomic-embed-text");
+
+        // Проверки фазы 6 (шаг 06-01): seed-строки, версия схемы, состав таблиц.
+        lenient().when(sqliteHealthProbe.seedRowsPresent()).thenReturn(true);
+        lenient().when(sqliteHealthProbe.appliedSchemaVersion()).thenReturn(2);
+        lenient().when(sqliteHealthProbe.expectedSchemaVersion()).thenReturn(2);
+        lenient().when(sqliteHealthProbe.tableNames())
+                .thenReturn(Set.of("processing", "pending_operations", "knowledge"));
+        lenient().when(sessionRepository.findActive()).thenReturn(Optional.empty());
+        lenient().when(workspaceInitializer.nliModelFile()).thenReturn(Optional.empty());
     }
 
     @Test
@@ -128,7 +146,7 @@ class StartupCheckerTest {
         Path tempDir = Files.createTempDirectory("remembrancer-test");
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
         lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
-                true, null, List.of("qwen2.5:14b-instruct", "qwen2.5:7b")));
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
 
         CheckResult result = checker.check();
 
@@ -145,7 +163,7 @@ class StartupCheckerTest {
         Path tempDir = Files.createTempDirectory("remembrancer-test");
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
         lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
-                true, null, List.of("qwen2.5:14b-instruct")));
+                true, null, List.of("qwen2.5:14b", "nomic-embed-text")));
 
         CheckResult result = checker.check();
 
@@ -169,7 +187,8 @@ class StartupCheckerTest {
                 workspaceInitializer,
                 unsupported,
                 ollamaTagsClient,
-                llmRuntimeInfo);
+                llmRuntimeInfo,
+                sessionRepository);
         Path tempDir = Files.createTempDirectory("remembrancer-test");
         lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
         lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(true, null, List.of("qwen2.5:14b-instruct")));
@@ -178,5 +197,157 @@ class StartupCheckerTest {
 
         assertFalse(result.ok());
         assertTrue(result.failedCritical().contains(StartupChecker.LLM));
+    }
+
+    /**
+     * Seed-строки удалили внешним образом — pre-flight восстанавливает их из дефолта
+     * (D-F6) и не блокирует старт.
+     */
+    @Test
+    void check_seedRowsMissing_areRestored() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
+        lenient().when(sqliteHealthProbe.seedRowsPresent()).thenReturn(false, true);
+
+        CheckResult result = checker.check();
+
+        assertTrue(result.ok());
+        verify(sqliteHealthProbe).restoreSeedRows();
+    }
+
+    /**
+     * Восстановить seed-строки не удалось — это критично: без души и профиля ассистент
+     * работает вслепую.
+     */
+    @Test
+    void check_seedRowsNotRestored_returnsFail() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
+        lenient().when(sqliteHealthProbe.seedRowsPresent()).thenReturn(false);
+
+        CheckResult result = checker.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.SEED_ROWS));
+    }
+
+    /**
+     * Версия схемы в базе не совпадает с ожидаемой — миграции не применились.
+     */
+    @Test
+    void check_schemaVersionMismatch_returnsFail() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
+        lenient().when(sqliteHealthProbe.appliedSchemaVersion()).thenReturn(1);
+
+        CheckResult result = checker.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.SCHEMA_VERSION));
+    }
+
+    /**
+     * Обязательная таблица отсутствует — база повреждена.
+     */
+    @Test
+    void check_missingTable_returnsFail() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
+        lenient().when(sqliteHealthProbe.tableNames()).thenReturn(Set.of("processing", "knowledge"));
+
+        CheckResult result = checker.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.TABLES));
+    }
+
+    /**
+     * Без модели эмбеддингов не сохраняются ни саммари, ни артефакты, ни знания —
+     * модель тоже обязательна.
+     */
+    @Test
+    void check_embeddingModelMissing_returnsFail() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b")));
+
+        CheckResult result = checker.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.MODEL));
+    }
+
+    /**
+     * Интерпретатор в whitelist внешних инструментов запрещён (I-28) — конфигурация
+     * отклоняется на старте, а не при первом запуске инструмента.
+     */
+    @Test
+    void check_forbiddenExternalTool_returnsFail() throws Exception {
+        RemembrancerProperties withTools = new RemembrancerProperties(
+                "build/test-workspace",
+                null, null, null, null, null, null, null, null, null,
+                new RemembrancerProperties.Preflight(new RemembrancerProperties.Preflight.Checks(true, true)),
+                null,
+                new RemembrancerProperties.ExternalTools(List.of("bash"), List.of("PATH"), 1),
+                null, null, null, null);
+        StartupChecker checkerWithTools = new StartupChecker(
+                sqliteHealthProbe, workspaceInitializer, withTools,
+                ollamaTagsClient, llmRuntimeInfo, sessionRepository);
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
+
+        CheckResult result = checkerWithTools.check();
+
+        assertFalse(result.ok());
+        assertTrue(result.failedCritical().contains(StartupChecker.EXTERNAL_CLI));
+    }
+
+    /**
+     * NLI-модели нет (рефлексия — фаза 7) — старт не блокируется: ломаться нечему.
+     */
+    @Test
+    void check_nliModelAbsent_doesNotBlock() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
+
+        CheckResult result = checker.check();
+
+        assertTrue(result.ok());
+        assertTrue(result.items().stream()
+                .anyMatch(item -> item.name().equals(StartupChecker.NLI)
+                        && item.status() == CheckStatus.OK));
+    }
+
+    /**
+     * Незакрытая сессия прошлого запуска — предупреждение, а не блокировка.
+     */
+    @Test
+    void check_unfinishedSession_isWarning() throws Exception {
+        Path tempDir = Files.createTempDirectory("remembrancer-test");
+        lenient().when(workspaceInitializer.getWorkspaceRoot()).thenReturn(tempDir);
+        lenient().when(ollamaTagsClient.fetch()).thenReturn(new OllamaTags(
+                true, null, List.of("qwen2.5:14b", "qwen2.5:7b", "nomic-embed-text")));
+        lenient().when(sessionRepository.findActive())
+                .thenReturn(Optional.of(new kavalex.remembrancer.storage.SessionRow(
+                        "session-1", java.time.Instant.now(), null, null,
+                        "qwen2.5:14b", 3, null, null, false)));
+
+        CheckResult result = checker.check();
+
+        assertTrue(result.ok());
+        assertTrue(result.warnings().contains(StartupChecker.CRASH_SESSION));
     }
 }

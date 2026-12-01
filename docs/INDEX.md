@@ -181,7 +181,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 06-01 | `step-01-startup-checker.md` | Pre-flight: **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); `sqlite-vec` — критичная; **seed-строки `soul`/`user_profile` — проверить наличие; восстановить при внешнем удалении (fallback D-F6), штатно не создавать**; crash-сессии. **Версия схемы — таблица `schema_version`** (не `db_schema_version`) | средняя | обязательный |
+| ✅ 06-01 | `step-01-startup-checker.md` | Pre-flight: **NLI — критичная, если `remembrancer.reflection.enabled=true`** (D-NLI-CRITICAL-IF-REFLECTION, замена D-NLI-NOT-CRITICAL, I-24); `sqlite-vec` — критичная; **seed-строки `soul`/`user_profile` — проверить наличие; восстановить при внешнем удалении (fallback D-F6), штатно не создавать**; crash-сессии. **Версия схемы — таблица `schema_version`** (не `db_schema_version`) | средняя | обязательный |
 | ⬜ 06-02 | `step-02-diagnostic-screen.md` | Экран диагностики с инструкциями | средняя | обязательный |
 | ⬜ 06-03 | `step-03-pending-service.md` | `PendingOperationsService`: `attempts = 1` (I-25), backoff 1/5/15/60 мин (I-26). **Тип `dialog` не используется** (D-DIALOG-NO-QUEUE, I-22) | средняя | обязательный |
 | ⬜ 06-04 | `step-04-auto-retry.md` | Auto-retry; `ResourceMonitor`; retry по событию | высокая | обязательный |
