@@ -3,13 +3,16 @@ package kavalex.remembrancer.properties;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -49,6 +52,7 @@ public record RemembrancerProperties(
         @Valid Topics topics,
         @Valid Preflight preflight,
         @Valid Pending pending,
+        @Valid Background background,
         @Valid ExternalTools externalTools,
         @Valid Websearch websearch,
         @Valid Images images,
@@ -73,6 +77,8 @@ public record RemembrancerProperties(
         topics = topics == null ? new Topics(List.of()) : topics;
         preflight = preflight == null ? new Preflight(new Preflight.Checks(true, true)) : preflight;
         pending = pending == null ? new Pending(4, List.of(1, 5, 15, 60)) : pending;
+        background = background == null ? new Background(
+                Duration.ofSeconds(60), Duration.ofSeconds(30), Duration.ofSeconds(30)) : background;
         externalTools = externalTools == null
                 ? new ExternalTools(List.of(), List.of("PATH", "HOME", "LANG"), 1)
                 : externalTools;
@@ -258,11 +264,33 @@ public record RemembrancerProperties(
 
     public record Pending(
             @DefaultValue("4") @Positive int maxAttempts,
-            @NotEmpty List<Integer> backoffMinutes
+            @NotEmpty @Size(min = 1) List<@Positive Integer> backoffMinutes
     ) {
         public Pending {
             backoffMinutes = backoffMinutes == null ? List.of(1, 5, 15, 60) : List.copyOf(backoffMinutes);
         }
+
+        /**
+         * Каждая попытка должна иметь свою паузу: иначе сервис молча клампировал бы
+         * индекс и расписание перестало бы соответствовать I-26. Ошибка конфигурации
+         * обязана останавливать старт (ENGINEERING §3.3).
+         */
+        @AssertTrue(message = "backoff-minutes должен покрывать все попытки (размер >= max-attempts)")
+        public boolean isBackoffCoversAttempts() {
+            return backoffMinutes != null && backoffMinutes.size() >= maxAttempts;
+        }
+    }
+
+    /**
+     * Периоды фоновых задач. Запускаются после миграций Flyway из
+     * {@code StartupInitializer} через {@code BackgroundJobsStarter}, а не в
+     * {@code @PostConstruct} бинов (05-audit-58; аудит фазы 06).
+     */
+    public record Background(
+            @DefaultValue("60s") Duration sessionTimeout,
+            @DefaultValue("30s") Duration resourceCheck,
+            @DefaultValue("30s") Duration retry
+    ) {
     }
 
     public record ExternalTools(

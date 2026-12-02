@@ -2,6 +2,7 @@ package kavalex.remembrancer;
 
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -9,13 +10,18 @@ import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
+import javafx.application.Platform;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.event.EventListener;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 import java.util.concurrent.ScheduledExecutorService;
 
 import kavalex.remembrancer.storage.SyntheticUpperLayerUser;
+import kavalex.remembrancer.ui.SyntheticUiListener;
 
 import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
@@ -148,6 +154,67 @@ class ArchitectureTest {
                         .matching("kavalex.remembrancer.(*)..")
                         .should().beFreeOfCycles(),
                 "packages must be free of cycles");
+    }
+
+    /**
+     * Аудит фазы 06: UI-слушатели событий, приходящих из сервисов, обязаны уходить
+     * в FX-поток. Слушатели UI-событий ({@code MainWindowReadyEvent},
+     * {@code ApplicationShutdownEvent}) уже вызываются на FX-потоке и не подпадают
+     * под правило. Проверка транзитивна на один уровень —
+     * {@code PendingCommandHandler.onMainWindowReady()} вызывает приватный
+     * {@code submit()}, внутри которого и есть {@code Platform.runLater}.
+     */
+    @Test
+    void uiEventListenersMarshalToFxThread() {
+        ArchRule rule = classes().should(uiEventListenerMarshalsToFx());
+        rule(rule, "UI @EventListener methods must marshal to the FX thread");
+
+        // Канарейка: слушатель без runLater обязан ловиться правилом.
+        JavaClasses synthetic = new ClassFileImporter().importClasses(SyntheticUiListener.class);
+        List<String> violations = rule.evaluate(synthetic).getFailureReport().getDetails();
+        assertFalse(violations.isEmpty(),
+                "правило обязано ловить UI-слушатель без Platform.runLater");
+    }
+
+    private ArchCondition<JavaClass> uiEventListenerMarshalsToFx() {
+        return new ArchCondition<JavaClass>("marshal Spring events to the JavaFX thread") {
+            @Override
+            public void check(JavaClass javaClass, ConditionEvents events) {
+                if (!javaClass.getPackageName().startsWith(BASE + ".ui")) {
+                    return;
+                }
+                for (JavaMethod listener : javaClass.getMethods()) {
+                    if (listener.tryGetAnnotationOfType(EventListener.class.getName()).isEmpty()) {
+                        continue;
+                    }
+                    String eventPackage = listener.getParameters().stream()
+                            .findFirst()
+                            .map(parameter -> parameter.getRawType().getPackageName())
+                            .orElse("");
+                    if (!eventPackage.startsWith(BASE + ".services")) {
+                        continue;
+                    }
+                    Set<String> called = listener.getMethodCallsFromSelf().stream()
+                            .map(call -> call.getTarget().getName())
+                            .collect(Collectors.toSet());
+                    boolean direct = callsRunLater(listener);
+                    boolean viaHelper = javaClass.getMethods().stream()
+                            .filter(method -> called.contains(method.getName()))
+                            .anyMatch(ArchitectureTest::callsRunLater);
+                    if (!direct && !viaHelper) {
+                        events.add(SimpleConditionEvent.violated(listener,
+                                javaClass.getName() + "." + listener.getName()
+                                        + " is a UI event listener without Platform.runLater"));
+                    }
+                }
+            }
+        };
+    }
+
+    private static boolean callsRunLater(JavaMethod method) {
+        return method.getMethodCallsFromSelf().stream()
+                .anyMatch(call -> call.getTarget().getOwner().isEquivalentTo(Platform.class)
+                        && "runLater".equals(call.getTarget().getName()));
     }
 
     @Test

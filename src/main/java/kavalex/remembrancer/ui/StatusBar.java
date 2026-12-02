@@ -99,7 +99,7 @@ public class StatusBar {
      */
     @EventListener
     public void onQueueChanged(PendingQueueChanged event) {
-        Platform.runLater(() -> setQueueCount(event.activeCount()));
+        onFx(() -> setQueueCount(event.activeCount()));
     }
 
     /**
@@ -107,13 +107,27 @@ public class StatusBar {
      */
     @EventListener
     public void onLlmAvailabilityChanged(LlmAvailabilityChanged event) {
-        Platform.runLater(() -> {
+        onFx(() -> {
             if (event.available()) {
                 setLlmOk();
             } else {
                 setLlmError(i18n.get("status.llm.unreachable"));
             }
         });
+    }
+
+    /**
+     * {@code Platform.runLater} на неинициализированном тулките бросает
+     * {@code IllegalStateException}. В проде тулкит поднят до старта Spring
+     * ({@code RemembrancerApplication.init()}), но Spring-тесты без UI получают
+     * сервисные события до его создания — такие обновления просто не нужны.
+     */
+    private void onFx(Runnable action) {
+        try {
+            Platform.runLater(action);
+        } catch (IllegalStateException toolkitNotStarted) {
+            // нет окна — нечего обновлять
+        }
     }
 
     private void ensureBuilt() {

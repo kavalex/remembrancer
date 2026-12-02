@@ -75,7 +75,7 @@ class KnowledgeInitializerTest {
     void setUp() {
         RemembrancerProperties properties = new RemembrancerProperties(workspace.toString(), null, null,
                 null, null, new RemembrancerProperties.Knowledge("3m"), null, null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
         transactionTemplate = new TransactionTemplate() {
             @Override
             public <T> T execute(TransactionCallback<T> action) {

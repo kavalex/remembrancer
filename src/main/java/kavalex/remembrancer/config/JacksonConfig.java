@@ -16,7 +16,8 @@ import org.springframework.context.annotation.Configuration;
  * <p>Настройки (05-audit-36): {@code findAndRegisterModules()} подключает найденные в
  * classpath модули (в частности, типы даты/времени), а неизвестные поля не ломают разбор —
  * формат ответов Ollama и архивных файлов может расширяться, и падать из-за нового поля
- * не нужно. Потребители: {@code web/OllamaTagsClient}, {@code services/SessionArchiveService}.
+ * не нужно. Потребители: {@code services/SessionArchiveService} и другие компоненты,
+ * разбирающие JSON локальных архивов (ответ Ollama разбирается самим Spring AI).
  */
 @Configuration
 public class JacksonConfig {

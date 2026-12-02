@@ -1,6 +1,6 @@
 package kavalex.remembrancer.services;
 
-import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -8,8 +8,11 @@ import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Auto-retry очереди отложенных операций (шаг 06-04, ROADMAP §9).
@@ -27,32 +30,44 @@ import java.time.Instant;
  * сжигала бы счётчик попыток (I-25) впустую: операция стала бы {@code failed} после
  * четырёх проверок, не получив ни одной реальной попытки.
  *
- * <p><b>Первая задача — с задержкой</b> (05-audit-58): бины создаются до применения
- * миграций Flyway, и ранний тик обращался бы к ещё не созданной таблице.
+ * <p><b>Запуск после миграций</b> (аудит фазы 06): {@code start()} вызывается из
+ * {@code BackgroundJobsStarter} в конце {@code StartupInitializer}; период берётся из
+ * конфигурации. До этого {@code started == false} и события доступности LLM игнорируются —
+ * иначе retry по событию обратился бы к ещё не созданной таблице.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class PendingRetryScheduler {
 
-    /** Период плановой обработки очереди. */
-    private static final Duration RETRY_PERIOD = Duration.ofSeconds(30);
-
     private final PendingOperationsService pendingOperationsService;
     private final ResourceMonitor resourceMonitor;
 
     @Qualifier("pendingScheduler")
     private final TaskScheduler scheduler;
+    private final Clock clock;
+
+    private ScheduledFuture<?> retryTask;
+    private final AtomicBoolean started = new AtomicBoolean(false);
 
     /**
-     * Запускает плановый повтор очереди.
+     * Запускает плановый повтор очереди с периодом из конфигурации.
      */
-    @PostConstruct
-    void start() {
-        scheduler.scheduleWithFixedDelay(
+    void start(Duration period) {
+        started.set(true);
+        retryTask = scheduler.scheduleWithFixedDelay(
                 this::processDue,
-                Instant.now().plus(RETRY_PERIOD),
-                RETRY_PERIOD);
+                Instant.now(clock).plus(period),
+                period);
+    }
+
+    /** Явная остановка задачи при закрытии контекста. */
+    @PreDestroy
+    void stop() {
+        started.set(false);
+        if (retryTask != null) {
+            retryTask.cancel(false);
+        }
     }
 
     /**
@@ -64,7 +79,7 @@ public class PendingRetryScheduler {
      */
     @EventListener
     void onLlmAvailabilityChanged(LlmAvailabilityChanged event) {
-        if (!event.available()) {
+        if (!started.get() || !event.available()) {
             return;
         }
         log.info("LLM снова доступна — повтор отложенных операций");

@@ -91,33 +91,44 @@ public class JdbcPendingOperationRepository implements PendingOperationRepositor
     }
 
     @Override
-    public int markRetry(String id, int attempts, String error, Instant nextRetry) {
+    public int markRetry(String id, int attempts, String error, Instant nextRetry, String expectedStatus) {
         return jdbcTemplate.update(
                 "UPDATE pending_operations SET status = 'pending', attempts = ?, last_error = ?, "
-                        + "next_retry = ? WHERE id = ?",
-                attempts, error, nextRetry.toString(), id);
+                        + "next_retry = ? WHERE id = ? AND status = ?",
+                attempts, error, nextRetry.toString(), id, expectedStatus);
     }
 
     @Override
-    public int markFailed(String id, int attempts, String error) {
+    public int markFailed(String id, int attempts, String error, String expectedStatus) {
         return jdbcTemplate.update(
                 "UPDATE pending_operations SET status = 'failed', attempts = ?, last_error = ?, "
-                        + "next_retry = NULL WHERE id = ?",
-                attempts, error, id);
+                        + "next_retry = NULL WHERE id = ? AND status = ?",
+                attempts, error, id, expectedStatus);
     }
 
     @Override
     public int markCancelled(String id) {
         return jdbcTemplate.update(
-                "UPDATE pending_operations SET status = 'cancelled' WHERE id = ?", id);
+                "UPDATE pending_operations SET status = 'cancelled' "
+                        + "WHERE id = ? AND status != 'cancelled'", id);
     }
 
     @Override
-    public int scheduleManualRetry(String id, Instant nextRetry) {
+    public int scheduleManualRetry(String id, Instant nextRetry, List<String> expectedStatuses) {
+        if (expectedStatuses.isEmpty()) {
+            return 0;
+        }
+        String placeholders = String.join(", ", expectedStatuses.stream().map(s -> "?").toList());
+        Object[] args = new Object[expectedStatuses.size() + 2];
+        args[0] = nextRetry.toString();
+        args[1] = id;
+        for (int i = 0; i < expectedStatuses.size(); i++) {
+            args[i + 2] = expectedStatuses.get(i);
+        }
         return jdbcTemplate.update(
                 "UPDATE pending_operations SET status = 'pending', attempts = 1, last_error = NULL, "
-                        + "next_retry = ? WHERE id = ? AND status != 'cancelled'",
-                nextRetry.toString(), id);
+                        + "next_retry = ? WHERE id = ? AND status IN (" + placeholders + ")",
+                args);
     }
 
     @Override
@@ -129,8 +140,9 @@ public class JdbcPendingOperationRepository implements PendingOperationRepositor
     }
 
     @Override
-    public int delete(String id) {
-        return jdbcTemplate.update("DELETE FROM pending_operations WHERE id = ?", id);
+    public int delete(String id, String expectedStatus) {
+        return jdbcTemplate.update(
+                "DELETE FROM pending_operations WHERE id = ? AND status = ?", id, expectedStatus);
     }
 
     @Override

@@ -4,7 +4,6 @@ import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.EntityIds;
 import kavalex.remembrancer.storage.PendingOperationRepository;
 import kavalex.remembrancer.storage.PendingOperationRow;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -43,14 +42,44 @@ import java.util.Optional;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PendingOperationsService {
+
+    /** Ручной повтор разрешён только из этих статусов (не cancelled, не running). */
+    private static final List<String> RETRYABLE_STATUSES = List.of(
+            PendingOperationStatus.PENDING.dbValue(), PendingOperationStatus.FAILED.dbValue());
 
     private final PendingOperationRepository repository;
     private final RemembrancerProperties properties;
-    private final List<PendingOperationHandler> handlers;
+    private final Map<PendingOperationType, PendingOperationHandler> handlersByType;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
+
+    public PendingOperationsService(PendingOperationRepository repository,
+                                    RemembrancerProperties properties,
+                                    List<PendingOperationHandler> handlers,
+                                    ApplicationEventPublisher eventPublisher,
+                                    Clock clock) {
+        this.repository = repository;
+        this.properties = properties;
+        this.eventPublisher = eventPublisher;
+        this.clock = clock;
+
+        Map<PendingOperationType, PendingOperationHandler> byType =
+                new EnumMap<>(PendingOperationType.class);
+        for (PendingOperationHandler handler : handlers) {
+            PendingOperationHandler previous = byType.putIfAbsent(handler.type(), handler);
+            if (previous != null) {
+                throw new IllegalStateException(
+                        "Два обработчика для типа " + handler.type() + ": "
+                                + previous.getClass().getSimpleName() + " и "
+                                + handler.getClass().getSimpleName());
+            }
+        }
+        // Не каждый тип имеет обработчик (сейчас реализован только summarize):
+        // отсутствующий обработчик — не ошибка конфигурации, а ожидаемый сценарий,
+        // операция с таким типом честно помечается failed во время выполнения.
+        this.handlersByType = Map.copyOf(byType);
+    }
 
     /**
      * Возвращает в очередку операции, застрявшие в статусе {@code running}
@@ -94,7 +123,7 @@ public class PendingOperationsService {
         repository.insert(row);
         log.info("Операция {} поставлена в очередь (тип={}, сессия={})", row.id(), type.dbValue(), sessionId);
         publishQueueChanged();
-        eventPublisher.publishEvent(PendingOperationNotice.enqueued(row));
+        eventPublisher.publishEvent(PendingOperationNotice.enqueued(row, now()));
         return row.id();
     }
 
@@ -133,13 +162,10 @@ public class PendingOperationsService {
      */
     public boolean retry(String id) {
         Optional<PendingOperationRow> operation = repository.findById(id);
-        if (operation.isEmpty()) {
+        if (operation.isEmpty() || !isManuallyRetryable(operation.get())) {
             return false;
         }
-        if (PendingOperationStatus.CANCELLED.dbValue().equals(operation.get().status())) {
-            return false;
-        }
-        int updated = repository.scheduleManualRetry(id, now());
+        int updated = repository.scheduleManualRetry(id, now(), RETRYABLE_STATUSES);
         if (updated > 0) {
             log.info("Операция {} повторена по команде пользователя", id);
             publishQueueChanged();
@@ -148,7 +174,8 @@ public class PendingOperationsService {
     }
 
     /**
-     * Повторяет все неотменённые операции ({@code /retry all}).
+     * Повторяет все операции в статусах {@code pending}/{@code failed}
+     * ({@code /retry all}); отменённые и уже выполняющиеся не трогаются.
      *
      * @return число перезапущенных операций
      */
@@ -156,10 +183,10 @@ public class PendingOperationsService {
         Instant now = now();
         int count = 0;
         for (PendingOperationRow operation : repository.findAll()) {
-            if (PendingOperationStatus.CANCELLED.dbValue().equals(operation.status())) {
+            if (!isManuallyRetryable(operation)) {
                 continue;
             }
-            if (repository.scheduleManualRetry(operation.id(), now) > 0) {
+            if (repository.scheduleManualRetry(operation.id(), now, RETRYABLE_STATUSES) > 0) {
                 count++;
             }
         }
@@ -208,23 +235,46 @@ public class PendingOperationsService {
     }
 
     private void execute(PendingOperationRow operation) {
+        String running = PendingOperationStatus.RUNNING.dbValue();
         PendingOperationHandler handler = handlerFor(operation.type());
         if (handler == null) {
-            repository.markFailed(operation.id(), operation.attempts(),
-                    "Обработчик для типа «" + operation.type() + "» не реализован");
-            log.error("Операция {}: нет обработчика для типа {}", operation.id(), operation.type());
-            eventPublisher.publishEvent(PendingOperationNotice.failed(operation));
+            int updated = repository.markFailed(operation.id(), operation.attempts(),
+                    "Обработчик для типа «" + operation.type() + "» не реализован", running);
+            if (updated > 0) {
+                log.error("Операция {}: нет обработчика для типа {}", operation.id(), operation.type());
+                eventPublisher.publishEvent(PendingOperationNotice.failed(operation, now()));
+            } else {
+                log.warn("Операция {} изменила статус, пока искался обработчик — провал не публикуем",
+                        operation.id());
+            }
             return;
         }
         try {
             handler.handle(operation);
-            repository.delete(operation.id());
+            // Пока шел HTTP-вызов к модели, операцию могли отменить (или забрать другой
+            // поток). Повторно читаем статус, чтобы не рапортовать об успехе отменённой.
+            Optional<PendingOperationRow> current = repository.findById(operation.id());
+            if (current.isEmpty() || !running.equals(current.get().status())) {
+                log.warn("Операция {} больше не в статусе running — результат не публикуем",
+                        operation.id());
+                return;
+            }
+            int deleted = repository.delete(operation.id(), running);
+            if (deleted == 0) {
+                log.warn("Операция {} не удалена CAS-переходом — результат не публикуем",
+                        operation.id());
+                return;
+            }
             log.info("Отложенная операция {} выполнена (тип={})", operation.id(), operation.type());
-            eventPublisher.publishEvent(PendingOperationNotice.completed(operation));
+            eventPublisher.publishEvent(PendingOperationNotice.completed(operation, now()));
         } catch (PermanentOperationException e) {
-            repository.markFailed(operation.id(), operation.attempts(), e.getMessage());
-            log.error("Отложенная операция {} не может быть выполнена: {}", operation.id(), e.getMessage());
-            eventPublisher.publishEvent(PendingOperationNotice.failed(operation));
+            int updated = repository.markFailed(operation.id(), operation.attempts(),
+                    e.getMessage(), running);
+            if (updated > 0) {
+                log.error("Отложенная операция {} не может быть выполнена: {}",
+                        operation.id(), e.getMessage());
+                eventPublisher.publishEvent(PendingOperationNotice.failed(operation, now()));
+            }
         } catch (RuntimeException e) {
             recordFailure(operation, e);
         }
@@ -238,29 +288,25 @@ public class PendingOperationsService {
      * неудачи попыток не осталось: {@code failed}, {@code next_retry = NULL}.
      */
     private void recordFailure(PendingOperationRow operation, RuntimeException error) {
+        String running = PendingOperationStatus.RUNNING.dbValue();
         int maxAttempts = properties.pending().maxAttempts();
         int nextAttempt = operation.attempts() + 1;
         String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
         if (nextAttempt > maxAttempts) {
-            repository.markFailed(operation.id(), operation.attempts(), message);
-            log.error("Отложенная операция {} исчерпала {} попыток: {}",
-                    operation.id(), maxAttempts, message, error);
-            eventPublisher.publishEvent(PendingOperationNotice.failed(operation));
+            int updated = repository.markFailed(operation.id(), operation.attempts(), message, running);
+            if (updated > 0) {
+                log.error("Отложенная операция {} исчерпала {} попыток: {}",
+                        operation.id(), maxAttempts, message, error);
+                eventPublisher.publishEvent(PendingOperationNotice.failed(operation, now()));
+            }
             return;
         }
         Instant nextRetry = now().plusSeconds(minutesToSeconds(backoffMinutes(nextAttempt - 1)));
-        repository.markRetry(operation.id(), nextAttempt, message, nextRetry);
-        log.warn("Отложенная операция {} не удалась (попытка {}/{}), следующая попытка в {}: {}",
-                operation.id(), nextAttempt, maxAttempts, nextRetry, message);
-    }
-
-    private Map<PendingOperationType, PendingOperationHandler> handlersByType() {
-        Map<PendingOperationType, PendingOperationHandler> byType =
-                new EnumMap<>(PendingOperationType.class);
-        for (PendingOperationHandler handler : handlers) {
-            byType.put(handler.type(), handler);
+        int updated = repository.markRetry(operation.id(), nextAttempt, message, nextRetry, running);
+        if (updated > 0) {
+            log.warn("Отложенная операция {} не удалась (попытка {}/{}), следующая попытка в {}: {}",
+                    operation.id(), nextAttempt, maxAttempts, nextRetry, message);
         }
-        return byType;
     }
 
     private PendingOperationHandler handlerFor(String dbType) {
@@ -270,19 +316,20 @@ public class PendingOperationsService {
         } catch (IllegalArgumentException e) {
             return null;
         }
-        return handlersByType().get(type);
+        return handlersByType.get(type);
+    }
+
+    private boolean isManuallyRetryable(PendingOperationRow operation) {
+        return RETRYABLE_STATUSES.contains(operation.status());
     }
 
     /**
-     * Пауза backoff по индексу (0-based) с клампом в границы списка.
+     * Пауза backoff по индексу (0-based). Конфигурация проверена при старте: список
+     * покрывает все попытки, поэтому кламп здесь больше не нужен — некорректная
+     * конфигурация обязана падать на старте, а не молча менять расписание (FR-Q-08).
      */
     private int backoffMinutes(int index) {
-        List<Integer> backoff = properties.pending().backoffMinutes();
-        if (backoff.isEmpty()) {
-            return 0;
-        }
-        int clamped = Math.max(0, Math.min(index, backoff.size() - 1));
-        return backoff.get(clamped);
+        return properties.pending().backoffMinutes().get(index);
     }
 
     private static long minutesToSeconds(int minutes) {

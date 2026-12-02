@@ -9,10 +9,12 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
-import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -26,17 +28,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p><b>Начальное состояние — «доступна»</b>: pre-flight уже проверил LLM, иначе
  * приложение не стартовало бы (I-24). Первая фоновая проверка уточняет состояние.
  *
- * <p><b>Первая проверка — с задержкой</b> (как у монитора таймаута сессии, 05-audit-58):
- * бины создаются до применения миграций, поэтому ранняя проверка могла бы обратиться
- * к ещё не созданной базе.
+ * <p><b>Запуск — после миграций и pre-flight</b> (аудит фазы 06): {@code start()} вызывается
+ * из {@code BackgroundJobsStarter} в конце {@code StartupInitializer}. Pre-flight уже
+ * опрашивал Ollama, поэтому повторного HTTP-запроса при старте нет: первая фоновая
+ * проверка идёт через период из конфигурации.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class ResourceMonitor {
-
-    /** Период фоновой проверки доступности LLM (ROADMAP §9). */
-    private static final Duration CHECK_PERIOD = Duration.ofSeconds(30);
 
     private final OllamaTagsClient ollamaTagsClient;
     private final ApplicationEventPublisher eventPublisher;
@@ -48,16 +48,26 @@ public class ResourceMonitor {
 
     @Qualifier("resourceMonitorScheduler")
     private final TaskScheduler scheduler;
+    private final Clock clock;
+
+    private ScheduledFuture<?> monitorTask;
 
     /**
-     * Запускает фоновые проверки доступности.
+     * Запускает фоновые проверки доступности с периодом из конфигурации.
      */
-    @PostConstruct
-    void start() {
-        scheduler.scheduleWithFixedDelay(
+    void start(Duration period) {
+        monitorTask = scheduler.scheduleWithFixedDelay(
                 this::check,
-                Instant.now().plus(CHECK_PERIOD),
-                CHECK_PERIOD);
+                Instant.now(clock).plus(period),
+                period);
+    }
+
+    /** Явная остановка задачи при закрытии контекста. */
+    @PreDestroy
+    void stop() {
+        if (monitorTask != null) {
+            monitorTask.cancel(false);
+        }
     }
 
     /**

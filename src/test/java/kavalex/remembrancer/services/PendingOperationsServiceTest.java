@@ -3,6 +3,7 @@ package kavalex.remembrancer.services;
 import kavalex.remembrancer.properties.TestProperties;
 import kavalex.remembrancer.storage.PendingOperationRepository;
 import kavalex.remembrancer.storage.PendingOperationRow;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -19,13 +20,17 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -59,8 +64,29 @@ class PendingOperationsServiceTest {
     }
 
     private PendingOperationRow operation(int attempts, String status) {
-        return new PendingOperationRow("po-1", "summarize", "sess-1", "sess-1",
+        return operation("po-1", attempts, status);
+    }
+
+    private PendingOperationRow operation(String id, int attempts, String status) {
+        return new PendingOperationRow(id, "summarize", "sess-1", "sess-1",
                 NOW.minusSeconds(600), attempts, NOW.minusSeconds(300), null, NOW.minusSeconds(60), status);
+    }
+
+    /**
+     * CAS-переходы по умолчанию успешны; конкретные тесты переопределяют результат.
+     * После handle() сервис повторно читает статус — по умолчанию по-прежнему running.
+     */
+    @BeforeEach
+    void setUp() {
+        lenient().when(repository.findById("po-1"))
+                .thenReturn(Optional.of(operation(1, "running")));
+        lenient().when(repository.delete(anyString(), anyString())).thenReturn(1);
+        lenient().when(repository.markRetry(anyString(), anyInt(), anyString(), any(), anyString()))
+                .thenReturn(1);
+        lenient().when(repository.markFailed(anyString(), anyInt(), anyString(), anyString()))
+                .thenReturn(1);
+        lenient().when(repository.scheduleManualRetry(anyString(), any(), anyList()))
+                .thenReturn(1);
     }
 
     @Test
@@ -87,8 +113,8 @@ class PendingOperationsServiceTest {
 
         assertEquals(1, processed);
         verify(handler).handle(any());
-        verify(repository).delete("po-1");
-        verify(repository, never()).markRetry(anyString(), anyInt(), anyString(), any());
+        verify(repository).delete("po-1", "running");
+        verify(repository, never()).markRetry(anyString(), anyInt(), anyString(), any(), anyString());
     }
 
     @Test
@@ -100,8 +126,8 @@ class PendingOperationsServiceTest {
 
         service(handler).processDue();
 
-        verify(repository).markRetry(eq("po-1"), eq(2), anyString(), eq(NOW.plusSeconds(300)));
-        verify(repository, never()).markFailed(anyString(), anyInt(), anyString());
+        verify(repository).markRetry(eq("po-1"), eq(2), anyString(), eq(NOW.plusSeconds(300)), eq("running"));
+        verify(repository, never()).markFailed(anyString(), anyInt(), anyString(), anyString());
     }
 
     @Test
@@ -113,7 +139,7 @@ class PendingOperationsServiceTest {
 
         service(handler).processDue();
 
-        verify(repository).markRetry(eq("po-1"), eq(4), anyString(), eq(NOW.plusSeconds(3600)));
+        verify(repository).markRetry(eq("po-1"), eq(4), anyString(), eq(NOW.plusSeconds(3600)), eq("running"));
     }
 
     @Test
@@ -125,8 +151,8 @@ class PendingOperationsServiceTest {
 
         service(handler).processDue();
 
-        verify(repository).markFailed(eq("po-1"), eq(4), anyString());
-        verify(repository, never()).markRetry(anyString(), anyInt(), anyString(), any());
+        verify(repository).markFailed(eq("po-1"), eq(4), anyString(), eq("running"));
+        verify(repository, never()).markRetry(anyString(), anyInt(), anyString(), any(), anyString());
     }
 
     @Test
@@ -138,8 +164,8 @@ class PendingOperationsServiceTest {
 
         service(handler).processDue();
 
-        verify(repository).markFailed(eq("po-1"), eq(1), anyString());
-        verify(repository, never()).markRetry(anyString(), anyInt(), anyString(), any());
+        verify(repository).markFailed(eq("po-1"), eq(1), anyString(), eq("running"));
+        verify(repository, never()).markRetry(anyString(), anyInt(), anyString(), any(), anyString());
     }
 
     @Test
@@ -149,13 +175,14 @@ class PendingOperationsServiceTest {
 
         service().processDue();
 
-        verify(repository).markFailed(eq("po-1"), eq(1), anyString());
+        verify(repository).markFailed(eq("po-1"), eq(1), anyString(), eq("running"));
     }
 
     @Test
     void operationAlreadyTakenByAnotherThreadIsSkipped() {
         when(repository.findDue(any())).thenReturn(List.of(operation(1, "pending")));
         when(repository.markRunning(anyString(), any())).thenReturn(0);
+        when(handler.type()).thenReturn(PendingOperationType.SUMMARIZE);
 
         int processed = service(handler).processDue();
 
@@ -166,12 +193,12 @@ class PendingOperationsServiceTest {
     @Test
     void manualRetryRestartsAttemptCounter() {
         when(repository.findById("po-1")).thenReturn(Optional.of(operation(4, "failed")));
-        when(repository.scheduleManualRetry(anyString(), any())).thenReturn(1);
+        when(repository.scheduleManualRetry(anyString(), any(), anyList())).thenReturn(1);
 
         boolean retried = service().retry("po-1");
 
         assertTrue(retried);
-        verify(repository).scheduleManualRetry("po-1", NOW);
+        verify(repository).scheduleManualRetry("po-1", NOW, List.of("pending", "failed"));
     }
 
     @Test
@@ -179,7 +206,7 @@ class PendingOperationsServiceTest {
         when(repository.findById("po-1")).thenReturn(Optional.of(operation(1, "cancelled")));
 
         assertFalse(service().retry("po-1"));
-        verify(repository, never()).scheduleManualRetry(anyString(), any());
+        verify(repository, never()).scheduleManualRetry(anyString(), any(), anyList());
     }
 
     @Test
@@ -187,13 +214,33 @@ class PendingOperationsServiceTest {
         when(repository.findAll()).thenReturn(List.of(
                 operation(1, "failed"),
                 operation(1, "cancelled")));
-        when(repository.scheduleManualRetry(anyString(), any())).thenReturn(1);
+        when(repository.scheduleManualRetry(anyString(), any(), anyList())).thenReturn(1);
 
         int count = service().retryAll();
 
         assertEquals(1, count);
-        verify(repository).scheduleManualRetry("po-1", NOW);
-        verify(repository, never()).scheduleManualRetry(eq("po-2"), any());
+        verify(repository).scheduleManualRetry("po-1", NOW, List.of("pending", "failed"));
+        verify(repository, never()).scheduleManualRetry(eq("po-2"), any(), anyList());
+    }
+
+    @Test
+    void runningOperationCannotBeRetriedManually() {
+        when(repository.findById("po-1")).thenReturn(Optional.of(operation(1, "running")));
+
+        assertFalse(service().retry("po-1"));
+        verify(repository, never()).scheduleManualRetry(anyString(), any(), anyList());
+    }
+
+    @Test
+    void retryAllSkipsRunningOperations() {
+        when(repository.findAll()).thenReturn(List.of(
+                operation("po-1", 1, "failed"),
+                operation("po-2", 1, "cancelled"),
+                operation("po-3", 1, "running")));
+
+        assertEquals(1, service().retryAll());
+        verify(repository).scheduleManualRetry(eq("po-1"), any(), anyList());
+        verify(repository, never()).scheduleManualRetry(eq("po-3"), any(), anyList());
     }
 
     @Test
@@ -241,6 +288,38 @@ class PendingOperationsServiceTest {
         service(handler).processDue();
 
         assertNotice(PendingOperationNotice.Kind.FAILED);
+    }
+
+    @Test
+    void cancelDuringExecutionSuppressesCompletionNotice() {
+        when(repository.findDue(any())).thenReturn(List.of(operation(1, "pending")));
+        when(repository.markRunning(anyString(), any())).thenReturn(1);
+        when(handler.type()).thenReturn(PendingOperationType.SUMMARIZE);
+        doAnswer(invocation -> {
+            when(repository.findById("po-1")).thenReturn(Optional.of(operation(1, "cancelled")));
+            return null;
+        }).when(handler).handle(any());
+
+        service(handler).processDue();
+
+        verify(repository, never()).delete(anyString(), anyString());
+        assertNoNotice(PendingOperationNotice.Kind.COMPLETED);
+    }
+
+    @Test
+    void duplicateHandlersAreRejected() {
+        when(handler.type()).thenReturn(PendingOperationType.SUMMARIZE);
+
+        assertThrows(IllegalStateException.class, () -> service(handler, handler));
+    }
+
+    private void assertNoNotice(PendingOperationNotice.Kind kind) {
+        ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, atLeastOnce()).publishEvent(events.capture());
+        assertTrue(events.getAllValues().stream()
+                        .noneMatch(event -> event instanceof PendingOperationNotice notice
+                                && notice.kind() == kind),
+                "событие " + kind + " не должно публиковаться");
     }
 
     private void assertNotice(PendingOperationNotice.Kind kind) {

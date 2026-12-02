@@ -53,6 +53,10 @@ public class SqliteVecDataSource implements DataSource {
 
         this.delegate = new SQLiteDataSource(config);
         this.delegate.setUrl("jdbc:sqlite:" + dbPath);
+        // Две отдельные @PostConstruct-инструкции в одном бине не имеют гарантированного
+        // порядка (на практике он меняется при добавлении новых бинов). Вызываем проверку
+        // явно, чтобы delegate никогда не был null.
+        verifyAtStartup();
     }
 
     /**
@@ -60,7 +64,6 @@ public class SqliteVecDataSource implements DataSource {
      * выполнить {@code SELECT vec_version()}, вывести диагностику.
      * При любой ошибке — ERROR и прерывание старта (D-FAIL-FAST).
      */
-    @jakarta.annotation.PostConstruct
     void verifyAtStartup() {
         try (Connection connection = getConnection()) {
             log.info("SQLite version: {}", vecExtensionLoader.sqliteVersion(connection));

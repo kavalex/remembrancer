@@ -1,6 +1,6 @@
 package kavalex.remembrancer.services;
 
-import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.MessageRepository;
 import kavalex.remembrancer.storage.MessageRow;
@@ -16,10 +16,12 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ScheduledFuture;
 
 /**
  * Оркестратор завершения сессии (шаг 01-04, WF-2 §4.2, шаги 02-02).
@@ -47,9 +49,6 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class SessionEndService {
 
-    /** Период проверки таймаута неактивности (WF-2 §4.1). */
-    private static final long TIMEOUT_CHECK_PERIOD_SECONDS = 60;
-
     /** Шаг «архивация сырого диалога» (I-23: правка заблокирована). */
     public static final String STEP_ARCHIVE = ProcessingSteps.ARCHIVE;
 
@@ -76,26 +75,32 @@ public class SessionEndService {
 
     @Qualifier("sessionTimeoutScheduler")
     private final TaskScheduler sessionTimeoutScheduler;
+    private final Clock clock;
+
+    private ScheduledFuture<?> timeoutMonitorTask;
 
     /**
      * Запускает периодическую проверку таймаута неактивности (WF-2 §4.1).
      *
-     * <p><b>Почему с начальной задержкой (05-audit-58).</b> Перегрузка
-     * {@code scheduleWithFixedDelay(task, Duration)} по контракту Spring стартует
-     * «as soon as possible», то есть первый тик уходит <b>сразу при создании бина</b> —
-     * а {@code @PostConstruct} выполняется до {@code ApplicationRunner}, где
-     * {@code StartupInitializer} прогоняет Flyway. На чистом workspace монитор
-     * обращался к ещё не созданной таблице {@code sessions} и писал ERROR в лог
-     * при каждом первом старте. Проверка таймаута не имеет смысла раньше, чем через
-     * период: активной сессии в этот момент быть не может.
+     * <p><b>Вызывается после миграций</b> ({@code BackgroundJobsStarter} из
+     * {@code StartupInitializer}), а не в {@code @PostConstruct}: на чистом workspace
+     * таблица {@code sessions} ещё не создана, пока работает {@code ApplicationRunner}.
+     * Период приходит из конфигурации ({@code remembrancer.background.session-timeout}),
+     * а не из константы в коде.
      */
-    @PostConstruct
-    public void startTimeoutMonitor() {
-        Duration period = Duration.ofSeconds(TIMEOUT_CHECK_PERIOD_SECONDS);
-        sessionTimeoutScheduler.scheduleWithFixedDelay(
+    void startTimeoutMonitor(Duration period) {
+        timeoutMonitorTask = sessionTimeoutScheduler.scheduleWithFixedDelay(
                 this::checkIdleTimeout,
-                Instant.now().plus(period),
+                Instant.now(clock).plus(period),
                 period);
+    }
+
+    /** Явная остановка задачи: владелец — этот бин (ENGINEERING §3.4). */
+    @PreDestroy
+    void stopTimeoutMonitor() {
+        if (timeoutMonitorTask != null) {
+            timeoutMonitorTask.cancel(false);
+        }
     }
 
     /**

@@ -300,7 +300,8 @@ class SessionEndServiceIT {
                 mock(kavalex.remembrancer.services.SummarizePendingHandler.class),
                 providerWithNoControl(),
                 mock(org.springframework.context.ApplicationEventPublisher.class),
-                mock(TaskScheduler.class));
+                mock(TaskScheduler.class),
+                java.time.Clock.systemUTC());
 
         assertThrows(UncheckedIOException.class, () -> failingService.endActiveSession("user_command"));
 

@@ -187,7 +187,7 @@ class PendingCommandHandlerTest {
 
     @Test
     void enqueueNoticeIsShownInChat() throws Exception {
-        handler.onNotice(PendingOperationNotice.enqueued(operation("po-1", "pending")));
+        handler.onNotice(PendingOperationNotice.enqueued(operation("po-1", "pending"), java.time.Instant.parse("2026-12-01T10:00:00Z")));
 
         awaitJfx();
 
@@ -196,7 +196,7 @@ class PendingCommandHandlerTest {
 
     @Test
     void failureNoticeIsShownAsError() throws Exception {
-        handler.onNotice(PendingOperationNotice.failed(operation("po-1", "failed")));
+        handler.onNotice(PendingOperationNotice.failed(operation("po-1", "failed"), java.time.Instant.parse("2026-12-01T10:00:00Z")));
 
         awaitJfx();
 

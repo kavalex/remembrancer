@@ -1531,3 +1531,53 @@ WF-11 §2.3/§13.6 и FR-Q-10 требуют уведомлений при по�
 0 провалов**. Новые/обновлённые тесты: `DiagnosticScreenTest`,
 `PendingOperationsServiceTest` (уведомления), `PendingCommandHandlerTest`
 (уведомления и старт), `ChatCommandHandlerTest` (справка).
+
+## Аудит 2026-12-02 — устранение замечаний фазы 06
+
+Нормативные `docs/WORKFLOWS.md` / `docs/REQUIREMENTS.md` не менялись: отклонения
+от WF-11 уже описаны в §§06/01–06/06. Ниже — новые решения по коду.
+
+**1. CAS вместо «просто UPDATE по id».** `markRetry`, `markFailed`, `delete` и
+`scheduleManualRetry` получили ожидаемый статус (последний — список `pending|failed`);
+`markCancelled` запрещает переход из `cancelled`. Число обновлённых строк проверяется.
+После вызова обработчика сервис перечитывает строку: если её уже отменили, COMPLETED
+не публикуется. `retry`/`retryAll` не трогают `running`. `ConcurrencyGuard` намеренно
+не держится вокруг LLM-вызова — короткие переходы защищены CAS, долго блокировать
+потоки не нужно. `releaseRunning()` остался единственным массовым UPDATE без условия по id.
+
+**2. Единый startup-gate.** Три монитора больше не планируют себя сами в
+`@PostConstruct` (там таблиц ещё нет: Flyway работает в `ApplicationRunner`).
+`BackgroundJobsStarter.start()` вызывается последним в `StartupInitializer.run()` и
+запускает строго: retry → resource → timeout. Периоды перенесены в
+`remembrancer.background.{retry,resource-check,session-timeout}` (по умолчанию 30/30/60 с);
+магических задержек в коде нет. `ScheduledFuture` отменяются в `@PreDestroy`,
+`PendingRetryScheduler` игнорирует событие доступности до `start()`. `SmartLifecycle`
+не подходит: он стартует раньше `ApplicationRunner`.
+
+**3. Spring AI вместо ручного HTTP.** `OllamaTagsClient.fetch()` вызывает
+автоконфигурируемый `OllamaApi.listModels()`; контракт `OllamaTags` (включая
+нормализацию `:latest`) сохранён. `LlmRuntimeInfo.baseUrl()` оставлен — он нужен
+для диагностических сообщений `StartupChecker`.
+
+**4. События и FX-поток.** Вместо нового dispatch-слоя (это традиция проекта)
+добавлен ArchUnit-тест: UI-слушатели событий из `services..` обязаны выводить
+`Platform.runLater` — прямо или через helper. `PendingOperationNotice` получил
+`occurredAt` из `Clock`. `StatusBar` переживает вызов события до старта тулкита
+(в Spring-тестах без окна): `IllegalStateException` от `Platform.runLater` гасится.
+
+**5. Реестр обработчиков и валидация.** Карта обработчиков строится один раз;
+дубликаты типов — `IllegalStateException`. Отсутствующий обработчик (5 из 6 типов
+пока не реализованы) остаётся штатным `markFailed`, а не падением старта. Backoff
+проверяется записью конфигурации: `@Positive` элементы, `@Size(min=1)` и
+`isBackoffCoversAttempts()` (размер >= maxAttempts); молчаливого clamp больше нет.
+
+**6. Тесты и попутные находки.** Добавлен `PendingOperationsRepositoryIT` на реальной
+SQLite-схеме (CAS, отмена во время выполнения, CHECK-ограничения, сценарий
+failed-summarize → queue → retry → ровно одно саммари) и
+`RemembrancerPropertiesValidationTest`. Обнаружены и исправлены две скрытые проблемы:
+два `@PostConstruct` в `SqliteVecDataSource` имели неопределённый порядок (проверка
+могла возникнуть до инициализации `delegate`) и startup-событие очереди падало в
+Spring-тестах без FX-тулкита.
+
+**Проверка:** `./gradlew test` — SUCCESS, **701 тест в 87 классах, 0 провалов**
+(было 677/83). ArchUnit зелёный, включая канарейку для нового правила.

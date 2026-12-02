@@ -15,6 +15,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -67,14 +68,14 @@ class SessionEndServiceTest {
         return new SessionEndService(sessionRepository, sessionService, archiveService, messageRepository,
                 processingRepository, concurrencyGuard, transactionTemplate, properties,
                 summarizationService, summaryService, pendingOperationsService, summarizePendingHandler,
-                streamControlProvider, eventPublisher, sessionTimeoutScheduler);
+                streamControlProvider, eventPublisher, sessionTimeoutScheduler, Clock.systemUTC());
     }
 
     @Test
     void startTimeoutMonitor_doesNotFireImmediately() {
         Instant before = Instant.now();
 
-        service().startTimeoutMonitor();
+        service().startTimeoutMonitor(Duration.ofSeconds(60));
 
         ArgumentCaptor<Instant> startTime = ArgumentCaptor.forClass(Instant.class);
         verify(sessionTimeoutScheduler).scheduleWithFixedDelay(any(Runnable.class),
@@ -87,7 +88,7 @@ class SessionEndServiceTest {
 
     @Test
     void startTimeoutMonitor_repeatsWithPeriod() {
-        service().startTimeoutMonitor();
+        service().startTimeoutMonitor(Duration.ofSeconds(60));
 
         ArgumentCaptor<Instant> startTime = ArgumentCaptor.forClass(Instant.class);
         ArgumentCaptor<Duration> period = ArgumentCaptor.forClass(Duration.class);

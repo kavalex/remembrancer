@@ -1,57 +1,44 @@
 package kavalex.remembrancer.llm;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.ollama.api.OllamaApi;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Клиент Ollama {@code GET /api/tags} (шаг 00-06, WORKFLOWS §3 WF-1).
  *
- * <p>Возвращает {@link OllamaTags} с разобранным списком моделей (Jackson), не бросая
- * исключений — недоступность сервера передаётся в {@link OllamaTags#reachable()}.
+ * <p>Использует автоконфигурируемый Spring AI {@link OllamaApi#listModels()}: тот же
+ * вызов, который делает сам фреймворк, вместо ручного {@code HttpClient} + Jackson.
+ * Это убирает дублирование адреса, таймаутов и разбора ответа (аудит фазы 06).
+ *
+ * <p>Возвращает {@link OllamaTags} с разобранным списком моделей, не бросая исключений —
+ * недоступность сервера передаётся в {@link OllamaTags#reachable()}.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class OllamaTagsClient {
 
-    private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
-
-    private final HttpClient httpClient;
-    private final LlmRuntimeInfo llmRuntimeInfo;
-    private final ObjectMapper objectMapper;
+    private final OllamaApi ollamaApi;
 
     public OllamaTags fetch() {
         try {
-            HttpRequest request = HttpRequest.newBuilder(
-                            URI.create(llmRuntimeInfo.baseUrl() + "/api/tags"))
-                    .timeout(HTTP_TIMEOUT)
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                return new OllamaTags(false, "HTTP " + response.statusCode(), List.of());
-            }
-            JsonNode root = objectMapper.readTree(response.body());
+            OllamaApi.ListModelResponse response = ollamaApi.listModels();
             List<String> models = new ArrayList<>();
-            for (JsonNode node : root.path("models")) {
-                String name = node.path("name").asText(null);
-                if (name != null) {
-                    models.add(name);
+            if (response != null && response.models() != null) {
+                for (OllamaApi.Model model : response.models()) {
+                    if (model != null && model.name() != null) {
+                        models.add(model.name());
+                    }
                 }
             }
             return new OllamaTags(true, null, models);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
+            log.debug("Ollama /api/tags недоступна: {}", e.getMessage());
             return new OllamaTags(false, e.getMessage(), List.of());
         }
     }

@@ -54,20 +54,29 @@ public interface PendingOperationRepository {
     /**
      * Возвращает операцию в очередь после неудачной попытки.
      *
+     * <p><b>CAS.</b> Переход разрешён только из ожидаемого статуса {@code running}:
+     * пока обработчик делал HTTP-вызов, операцию могли отменить. Без условия на статус
+     * отмена была бы перезаписана (TOCTOU).
+     *
      * @param attempts новое значение счётчика попыток (1..4, I-4)
      * @param error    текст ошибки
      * @param nextRetry момент следующей попытки (I-26)
+     * @param expectedStatus ожидаемый статус (обычно {@code running})
+     * @return число обновлённых строк (0 — состояние изменилось concurrently)
      */
-    int markRetry(String id, int attempts, String error, Instant nextRetry);
+    int markRetry(String id, int attempts, String error, Instant nextRetry, String expectedStatus);
 
     /**
      * Помечает операцию как исчерпавшую попытки ({@code status = 'failed'},
-     * {@code next_retry = NULL} — I-26).
+     * {@code next_retry = NULL} — I-26). Переход — CAS из {@code expectedStatus}.
      */
-    int markFailed(String id, int attempts, String error);
+    int markFailed(String id, int attempts, String error, String expectedStatus);
 
     /**
      * Отменяет операцию по требованию пользователя ({@code status = 'cancelled'}).
+     *
+     * <p>Отмена допустима из любого статуса, кроме {@code cancelled}: в том числе
+     * из {@code running}, если пользователь нажал /cancel во время HTTP-вызова к модели.
      */
     int markCancelled(String id);
 
@@ -75,8 +84,13 @@ public interface PendingOperationRepository {
      * Возвращает операцию в очередь по ручной команде {@code /retry}: счётчик попыток
      * сбрасывается к 1 (I-25 — цикл начинается заново), {@code next_retry} — момент
      * запуска.
+     *
+     * <p><b>CAS.</b> Разрешены только ожидаемые статусы из {@code expectedStatuses}
+     * (обычно {@code pending} и {@code failed}): отменённую операцию повторять нельзя,
+     * а выполняемую ({@code running}) — нельзя сбрасывать, иначе её попытка начнётся
+     * параллельно с уже идущей.
      */
-    int scheduleManualRetry(String id, Instant nextRetry);
+    int scheduleManualRetry(String id, Instant nextRetry, List<String> expectedStatuses);
 
     /**
      * Возвращает в очереду операции, застрявшие в статусе {@code running}
@@ -91,9 +105,11 @@ public interface PendingOperationRepository {
      * Удаляет выполненную операцию: в очереди её больше нет.
      *
      * <p>Отдельного статуса «выполнено» в схеме нет, поэтому успех означает удаление
-     * строки, а не изменение {@code status}.
+     * строки, а не изменение {@code status}. Удаление — CAS из {@code expectedStatus}
+     * (обычно {@code running}): если операцию отменили, пока обработчик работал, строка
+     * останется на месте как {@code cancelled}, и сервис не опубликует «выполнено».
      */
-    int delete(String id);
+    int delete(String id, String expectedStatus);
 
     /**
      * Число активных операций ({@code pending} + {@code running}) — счётчик для

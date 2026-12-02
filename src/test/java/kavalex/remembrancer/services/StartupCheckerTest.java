@@ -55,7 +55,7 @@ class StartupCheckerTest {
                 "build/test-workspace",
                 null, null, null, null, null, null, null, null, null,
                 new RemembrancerProperties.Preflight(new RemembrancerProperties.Preflight.Checks(true, true)),
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     @BeforeEach
@@ -181,7 +181,7 @@ class StartupCheckerTest {
                 "build/test-workspace",
                 null, new RemembrancerProperties.Llm("openai"), null, null, null, null, null, null, null,
                 new RemembrancerProperties.Preflight(new RemembrancerProperties.Preflight.Checks(true, true)),
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
         StartupChecker checkerWithOpenAi = new StartupChecker(
                 sqliteHealthProbe,
                 workspaceInitializer,
@@ -296,7 +296,7 @@ class StartupCheckerTest {
                 "build/test-workspace",
                 null, null, null, null, null, null, null, null, null,
                 new RemembrancerProperties.Preflight(new RemembrancerProperties.Preflight.Checks(true, true)),
-                null,
+                null, null,
                 new RemembrancerProperties.ExternalTools(List.of("bash"), List.of("PATH"), 1),
                 null, null, null, null);
         StartupChecker checkerWithTools = new StartupChecker(

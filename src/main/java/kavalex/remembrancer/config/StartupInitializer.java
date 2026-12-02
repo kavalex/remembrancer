@@ -1,5 +1,6 @@
 package kavalex.remembrancer.config;
 
+import kavalex.remembrancer.services.BackgroundJobsStarter;
 import kavalex.remembrancer.services.KnowledgeInitializer;
 import kavalex.remembrancer.services.PendingOperationsService;
 import kavalex.remembrancer.services.SessionEndService;
@@ -35,6 +36,7 @@ public class StartupInitializer implements ApplicationRunner {
     private final PendingOperationsService pendingOperationsService;
     private final TopicSeedService topicSeedService;
     private final KnowledgeInitializer knowledgeInitializer;
+    private final BackgroundJobsStarter backgroundJobsStarter;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -49,5 +51,8 @@ public class StartupInitializer implements ApplicationRunner {
         // pending_operations создаётся Flyway, в @PostConstruct её ещё нет (шаг 06-03).
         pendingOperationsService.recoverInterruptedOperations();
         sessionEndService.recoverCrashedSession();
+        // Фоновые задачи — самые последние: им нужны и миграции, и восстановленное
+        // состояние очереди, и закрытая аварийная сессия (аудит фазы 06).
+        backgroundJobsStarter.start();
     }
 }
