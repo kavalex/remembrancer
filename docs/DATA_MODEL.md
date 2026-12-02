@@ -24,6 +24,15 @@ workspace/
 │
 ├── prompts/                        # пользовательские промпты (<task>.md)
 │
+├── knowledge/                      # редактируемые шаблоны знаний
+│
+├── config/
+│   └── remembrancer.yml            # пользовательские настройки профиля
+│
+├── backups/                        # резервные копии профиля и БД
+│   ├── remembrancer-profile-<timestamp>.zip
+│   └── workspace-backup-<timestamp>/
+│
 ├── plugins/                        # зарезервировано под будущие плагины
 │   └── data/                       # зарезервировано: данные плагинов
 │
@@ -42,12 +51,15 @@ workspace/
 - `remembrancer.db` — источник истины для всего структурированного и курируемого.
 - `archives/` — иммутабельно, генерируется из `messages` при завершении сессии. Промежуточный `.jsonl.tmp` не используется (D-NO-TMP).
 - `prompts/` — правятся без пересборки (D-A3).
+- `config/remembrancer.yml` — пользовательские настройки профиля (YAML, атомарная запись через `.tmp`). Файл внутри рабочей директории, поэтому переезжает вместе с ней; `remembrancer.workspace` в нём запрещён.
+- `backups/` — снимки профиля (`remembrancer-profile-*.zip`) и автоматические копии БД перед заменой при восстановлении (`workspace-backup-<timestamp>/`). Роль `DERIVED`: в резервную копию не входит, при восстановлении не трогается.
 - `plugins/`, `plugins/data/` — зарезервированные каталоги под будущие плагины; сейчас приложением не используются и при старте не создаются (подготовка, `ARCHITECTURE §27`).
 - `generated/` — выход PlantUML (SVG), JFreeChart (SVG/PNG), изображений.
 - `scratch/` — только пользователь; приложение не пишет.
 - `logs/` — app.log + логи внешних инструментов.
+- `models/` — скачанные модели NLI; не создаётся при старте, в профиль не входит.
 
-**Не используются:** `.state/`, `knowledge/`, `topics/`, `calendar.json`, `file_schema_version`, `.state/migrations/`.
+**Не используются:** `.state/`, `topics/`, `calendar.json`, `file_schema_version`, `.state/migrations/`.
 
 ---
 
@@ -654,11 +666,12 @@ session-a1b2c3.zip
 
 ## 8. Конфигурация
 
-Все настройки — в `application.yml`. Ключевые namespace:
+Настройки по умолчанию — в `application.yml` (внутри сборки). Пользовательские — в `workspace/config/remembrancer.yml`: файл лежит внутри рабочей директории, поэтому переезжает вместе с профилем.
 
 | Namespace | Назначение |
 |---|---|
 | `remembrancer.workspace` | Корневая директория |
+| `remembrancer.background` | Периоды фоновых задач: `session-timeout`, `resource-check`, `retry` (по умолчанию 60s/30s/30s) |
 | `remembrancer.llm` | Провайдер LLM и параметры (эмбеддинги всегда локальные, D-EMBEDDINGS-LOCAL-ONLY) |
 | `remembrancer.session` | Таймаут сессии |
 | `remembrancer.reflection` | Расписание, ограничения, knowledge-check, `enabled` (влияет на критичность NLI, D-NLI-CRITICAL-IF-REFLECTION) |
@@ -683,7 +696,49 @@ session-a1b2c3.zip
 
 **Правило pre-flight** (D-NLI-CRITICAL-IF-REFLECTION): при `remembrancer.reflection.enabled=true` (default) NLI — критичная проверка. При `false` — не проверяется.
 
+**Приоритет значений** (D-PORTABLE-USER-SETTINGS): переменная окружения (`REMEMBRANCER_*`) → `workspace/config/remembrancer.yml` → значение по умолчанию из `application.yml`. `remembrancer.workspace` в пользовательском файле запрещён: он определяет, где этот файл лежит. Читает и пишет файл `UserSettingsService`; `spring.config.import` не используется, иначе тесты подхватывали бы реальный файл пользователя.
+
 Полные примеры — в `ARCHITECTURE.md`.
+
+---
+
+## 8a. Профиль: резервные копии и перенос
+
+**Единица переноса — вся рабочая директория.** `backups/remembrancer-profile-<timestamp>.zip` содержит один согласованный снимок профиля: БД, пользовательские файлы, настройки, архивы и `workspace-manifest.json` в корне архива.
+
+| Компонент | Роль | В копию | При восстановлении |
+|---|---|---|---|
+| `remembrancer.db` | `CORE` | да | замена |
+| `prompts/`, `knowledge/` | `USER_INPUT` | да | слияние без перезаписи |
+| `config/remembrancer.yml` | `CONFIG` | да | замена |
+| `archives/` | `ARCHIVE` | да (можно отключить `--no-archives`) | слияние без перезаписи |
+| `generated/`, `logs/`, `backups/` | `DERIVED` | нет | не восстанавливается |
+| `models/` | `MODELS` | нет | не восстанавливается |
+| `scratch/` | `USER_ZONE` | нет | не восстанавливается |
+| всё прочее | `SECRET` | нет | не восстанавливается |
+
+Раскладка ролей — единственный источник истины (`WorkspaceLayout`): по ней же решается, что создаётся при старте.
+
+**Манифест** `workspace-manifest.json`:
+
+| Поле | Смысл |
+|---|---|
+| `format` | `remembrancer-profile/1` |
+| `createdAt` | момент снимка (UTC) |
+| `appVersion` | версия сборки |
+| `schemaVersion` | `schema_version` — версия core-схемы |
+| `flywayVersion` | последняя успешная миграция (`flyway_schema_history`) |
+| `components[]` | `path`, `role`, `sha256`, `size` — workspace-относительные пути |
+| `plugins[]` | `id`, `version` — зарезервировано |
+| `flags` | `includesArchives`, `includesModels`, `includesScratch` |
+
+`schema_version` остаётся **единственной версией core-схемы**; `flywayVersion` нужен для диагностики «профиль новее приложения». Профиль новее текущей схемы отклоняется до распаковки.
+
+**Снимок БД** — `VACUUM INTO` на writer-соединении под `ConcurrencyGuard.withWriteLock` (I-49), не копия файла: в режиме WAL копия на живой базе несогласована. Целевой файл обязан не существовать.
+
+**Восстановление** — две фазы (I-50). Фаза A (`RestoreService`) проверяет архив, манифест, контрольные суммы и открываемость БД с `vec0`, распаковывает в `.restore/staged`, пишет `.restore/plan.json`; после успеха приложение завершается. Фаза B (`RestoreApplier`) выполняется при следующем старте из `WorkspaceInitializer.initialize()` до открытия соединений: текущая БД с `-wal`/`-shm` уезжает в `backups/workspace-backup-<timestamp>/`, затем применяются компоненты по ролям.
+
+**Секреты** в ZIP не попадают: `plugins.settings_json` не экспортируется, неизвестные пути трактуются как `SECRET`.
 
 ---
 

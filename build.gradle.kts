@@ -83,6 +83,7 @@ dependencies {
 
     // --- JSON ---
     implementation(libs.jackson.databind)
+    implementation(libs.jackson.dataformat.yaml)
 
     // --- Test ---
     testImplementation(libs.spring.boot.starter.test)

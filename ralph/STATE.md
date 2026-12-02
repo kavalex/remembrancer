@@ -113,3 +113,11 @@
   `docs/GLOSSARY.md`, `docs/DECISIONS.md §10d`, а также в описания шагов
   `docs/INDEX.md`/`docs/ROADMAP.md` (12-01, 13-04, 14-01, 14-02, 14-03, 15-01, 15-02,
   15-05, 19-01, 19-02, 20-04). Новых шагов в план не добавлено; STATUS фазы 06 не менялся
+- 2026-12-02 — реализован **фундамент переноса и резервного копирования профиля**:
+  `WorkspaceLayout` с ролями компонентов, `WorkspaceManifest` с `schemaVersion` и
+  `flywayVersion`, `BackupService` (`VACUUM INTO` + ZIP + манифест), двухфазное
+  восстановление (`RestoreService` → `.restore/` → `RestoreApplier` при следующем старте),
+  `UserSettingsService` для `workspace/config/remembrancer.yml`, команды `/backup`,
+  `/restore`, `/profile`, проверка `restore` в pre-flight. Инварианты I-48…I-50,
+  решения `D-PORTABLE-*`, `ARCHITECTURE §28`, `DATA_MODEL §8a`. Итог: **745 тестов в
+  93 классах, 0 провалов**. Решения — `ralph/DECISIONS.md` § «portability-foundation»

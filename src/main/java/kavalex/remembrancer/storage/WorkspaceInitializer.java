@@ -25,6 +25,12 @@ import java.util.stream.Stream;
  * {@link PromptInitializer}. Создание директорий остаётся в {@code @PostConstruct}:
  * это предусловие для {@link SqliteVecDataSource}, чей пул открывает соединение при
  * создании бина. При ошибке — ERROR и прерывание старта (D-FAIL-FAST).
+ *
+ * <p><b>Восстановление профиля применяется здесь же</b> и до всего остального: это
+ * единственная точка, где ещё нет ни одного открытого соединения с БД, поэтому файл
+ * {@code remembrancer.db} можно безопасно заменить (см. {@link RestoreApplier}).
+ * Перечень каталогов берётся из {@link WorkspaceLayout}: роли данных — единственный
+ * источник истины о структуре workspace (фундамент переноса и бэкапа).
  */
 @Slf4j
 @Component
@@ -36,22 +42,25 @@ public class WorkspaceInitializer {
      */
     private static final long LOW_DISK_THRESHOLD_BYTES = 1024L * 1024 * 1024;
 
-    private static final String[] SUBDIRECTORIES = {
-            "archives", "prompts", "generated", "scratch", "logs", "logs/external", "knowledge"
-    };
-
     private final RemembrancerProperties properties;
+    private final RestoreApplier restoreApplier;
 
     @PostConstruct
     void initialize() {
         Path workspaceRoot = getWorkspaceRoot();
 
         try {
-            for (String subdirectory : SUBDIRECTORIES) {
+            for (String subdirectory : WorkspaceLayout.directoriesToCreate()) {
                 Files.createDirectories(workspaceRoot.resolve(subdirectory));
             }
         } catch (IOException e) {
             fail("Не удалось создать workspace " + workspaceRoot, e);
+        }
+
+        // Восстановление профиля — до открытия соединений: SqliteVecDataSource создаёт
+        // пул при первом обращении, и после этого заменить файл БД уже нельзя.
+        if (restoreApplier.applyIfPending(workspaceRoot)) {
+            log.info("Workspace восстановлен из профиля: {}", workspaceRoot);
         }
 
         if (!Files.isWritable(workspaceRoot)) {

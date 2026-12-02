@@ -1648,3 +1648,75 @@ Spring-тестах без FX-тулкита.
 
 **Проверка:** код и тесты не менялись; `./gradlew test` остаётся 701 тест / 87 классов /
 0 провалов. Документы проверены на отсутствие посторонних символов.
+
+## portability-foundation — фундамент переноса и резервного копирования профиля
+
+**Дата:** 2026-12-02
+**Тип:** architectural + реализация
+
+1. **Единица переноса — рабочая директория.** Markdown-экспорт (`/export`, `FR-EDIT-06`)
+   обменивается отдельными сущностями и не сохраняет связи, архивы, настройки и очередь,
+   поэтому механизмом переноса не является (D-PORTABLE-WORKSPACE-UNIT).
+
+2. **Роли компонентов декларативны.** `WorkspaceLayout` — единственный источник истины:
+   запись `(путь, роль, каталог)`, роль задаёт `includedInBackup()`, `restoreMode()` и
+   `createdAtStartup()`. Роли: `CORE`, `USER_INPUT`, `CONFIG`, `ARCHIVE`, `DERIVED`,
+   `MODELS`, `USER_ZONE`, `SECRET`; неизвестный путь — `SECRET` (D-PORTABLE-ROLES).
+
+3. **Пути только относительные.** `WorkspaceLayout.isPortablePath()` отвергает абсолютные
+   пути, буквы дисков и `..`; `resolvePortable()` не выпускает результат за корень. Это и
+   инвариант I-48, и защита от zip-slip при распаковке (D-PORTABLE-RELATIVE-PATHS).
+
+4. **Снимок БД — `VACUUM INTO`,** на writer-соединении под `ConcurrencyGuard.withWriteLock`;
+   целевой файл обязан не существовать. Копирование файла на живой базе в режиме WAL даёт
+   несогласованный снимок (I-49, D-PORTABLE-VACUUM-SNAPSHOT).
+
+5. **Манифест профиля** `workspace-manifest.json`: формат `remembrancer-profile/1`, время,
+   версия приложения, `schemaVersion` и `flywayVersion`, компоненты с SHA-256 и размером,
+   плагины `(id, version)`, флаги включения. Версия для сравнения — `flywayVersion`, при
+   отсутствии — `schemaVersion`; профиль новее текущей схемы отклоняется до распаковки
+   (D-PORTABLE-MANIFEST-VERSIONS).
+
+6. **Восстановление двухфазное** (I-50, D-PORTABLE-TWO-PHASE-RESTORE). Фаза A на работающем
+   приложении: проверка манифеста, контрольных сумм и открываемости БД с загруженным `vec0`,
+   распаковка в `.restore/staged`, `.restore/plan.json`; сразу после успеха — штатное
+   завершение через `ApplicationShutdownEvent`. Команда запрещена при активной сессии и
+   непустой очереди. Фаза B — при следующем старте в `WorkspaceInitializer.initialize()`
+   (до открытия соединений): текущая БД с `-wal`/`-shm` уезжает в
+   `backups/workspace-backup-<timestamp>/`, затем применяются компоненты по ролям.
+
+7. **Настройки пользователя — файл в профиле.** `workspace/config/remembrancer.yml` читает и
+   пишет `UserSettingsService` (YAML, атомарная запись через `.tmp`). `spring.config.import`
+   отвергнут: плейсхолдер разрешается до свойств текущего документа, а в тестах
+   `REMEMBRANCER_WORKSPACE` не задан — все `@SpringBootTest` подхватили бы реальный файл
+   `~/.remembrancer/config/remembrancer.yml`. Приоритет: env → файл → умолчание; ключ
+   `remembrancer.workspace` в файле запрещён (D-PORTABLE-USER-SETTINGS).
+
+8. **Pre-flight видит неприменённое восстановление.** Проверка `restore` в `StartupChecker`
+   предупреждает, если `.restore/` остался после старта: значит применение упало и следующий
+   старт снова попробует заменить БД. Число проверок выросло до 13 (`CHECKS`).
+
+9. **Архивы входят в копию по умолчанию.** `sessions.archive_path` указывает на
+   `archives/YYYY-MM-DD/session-<id>.zip`; без архивов после восстановления пути висели бы и
+   «перегенерировать саммари» ломалось. Отключение — явным флагом `/backup --no-archives`.
+
+10. **Слои не нарушены.** `WorkspaceManifest`, `RestorePlan`, `RestoreApplier` и
+    `WorkspaceLayout` живут в `storage`: `storage` может обращаться только к `properties`,
+    поэтому применение плана обязано быть там, где ему доступны файлы рабочей директории.
+    `BackupService`, `RestoreService` и `UserSettingsService` — в `services`.
+
+**Новые файлы:** `storage/WorkspaceLayout`, `storage/WorkspaceManifest`, `storage/RestorePlan`,
+`storage/RestoreApplier`, `services/BackupService`, `services/RestoreService`,
+`services/UserSettingsService`, `ui/PortabilityCommandHandler`.
+**Изменённые:** `storage/WorkspaceInitializer`, `services/StartupChecker`,
+`config/JacksonConfig` (`@Primary` + `yamlMapper`), `ui/ChatCommandHandler`,
+`resources/messages*.properties` (17 ключей + `diagnostic.check.restore`),
+`gradle/libs.versions.toml`, `build.gradle.kts`.
+
+**Не сделано намеренно:** подписи архивов, шифрование, облачная синхронизация, слияние
+конфликтов, перенос плагинов внутри архива, автоматический бэкап по расписанию.
+
+**Проверка:** `./gradlew test` — SUCCESS, **745 тестов в 93 классах, 0 провалов**
+(было 701/87). Новые тесты: `WorkspaceLayoutTest` (10), `UserSettingsServiceTest` (7),
+`BackupServiceTest` (6), `RestoreApplierTest` (6), `RestoreServiceTest` (7),
+`PortabilityCommandHandlerTest` (8).

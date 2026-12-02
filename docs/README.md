@@ -143,6 +143,9 @@ export REMEMBRANCER_TASKS_SUMMARIZE_MODEL=qwen2.5:7b-instruct-q5_k_m
 | `/pending` | Список отложенных операций |
 | `/retry <id>`, `/retry all` | Повторить отложенную операцию |
 | `/cancel <id>` | Отменить отложенную операцию |
+| `/backup [--no-archives]` | Создать резервную копию профиля в `backups/` |
+| `/restore <file> [--dry-run]` | Подготовить восстановление профиля и завершить приложение |
+| `/profile` | Показать рабочую директорию, настройки и ожидающее восстановление |
 | `/knowledge` | Оглавление знаний |
 | `/knowledge self` | Знания секретаря о себе |
 | `/knowledge tools` | Знания об инструментах |

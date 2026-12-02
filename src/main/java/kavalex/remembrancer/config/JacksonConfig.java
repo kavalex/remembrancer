@@ -2,8 +2,10 @@ package kavalex.remembrancer.config;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 
 /**
  * Единый {@link ObjectMapper} приложения (C-01).
@@ -23,8 +25,24 @@ import org.springframework.context.annotation.Configuration;
 public class JacksonConfig {
 
     @Bean
+    @Primary
     public ObjectMapper objectMapper() {
         return new ObjectMapper()
+                .findAndRegisterModules()
+                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    }
+
+    /**
+     * Маппер для пользовательских настроек {@code config/remembrancer.yml} (шаг F1
+     * фундамента переноса).
+     *
+     * <p>Отдельный бин, а не {@code new YAMLMapper()} в сервисе: конфигурация маппера —
+     * тоже конфигурация (ENGINEERING §3.5). JSON-маппер здесь не годится — файл
+     * редактируется человеком и обязан оставаться YAML.
+     */
+    @Bean
+    public ObjectMapper yamlMapper() {
+        return new ObjectMapper(new YAMLFactory())
                 .findAndRegisterModules()
                 .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
     }

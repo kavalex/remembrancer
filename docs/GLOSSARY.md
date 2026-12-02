@@ -297,9 +297,25 @@ UI-вклад плагина в слот `UiSlot`: `MENU`, `SETTINGS_TAB`, `STAT
 
 ### Workspace
 
-Корневая директория приложения (`~/.remembrancer/`). Содержит `remembrancer.db`, `archives/`, `prompts/`, `generated/`, `scratch/`, `logs/`.
+Корневая директория приложения (`~/.remembrancer/`). Содержит `remembrancer.db`, `archives/`, `prompts/`, `knowledge/`, `config/`, `backups/`, `generated/`, `scratch/`, `logs/`.
 
-Все структурированные и курируемые данные — в `remembrancer.db`. Архивы (ZIP), промпты, сгенерированные изображения и логи остаются файлами.
+Все структурированные и курируемые данные — в `remembrancer.db`. Архивы (ZIP), промпты, настройки, сгенерированные изображения и логи остаются файлами.
+
+### Профиль рабочей директории (Workspace profile)
+
+Содержимое рабочей директории целиком — единица переноса и резервного копирования. Не путать с «профилем пользователя» (`user_profile`): профиль — это файлы и БД, а не характеристики личности. Один ZIP (`backups/remembrancer-profile-<timestamp>.zip`) содержит согласованный снимок БД, пользовательские файлы, настройки, архивы и `workspace-manifest.json`. Состав и поведение при восстановлении задаются ролями `WorkspaceLayout` (D-PORTABLE-WORKSPACE-UNIT, D-PORTABLE-ROLES).
+
+### Роль компонента (Component role)
+
+Классификация записи рабочей директории в `WorkspaceLayout`: `CORE`, `USER_INPUT`, `CONFIG`, `ARCHIVE`, `DERIVED`, `MODELS`, `USER_ZONE`, `SECRET`. Роль одновременно отвечает на три вопроса: попадает ли компонент в резервную копию, что с ним делать при восстановлении (замена/слияние/игнор) и создаётся ли он при старте (D-PORTABLE-ROLES).
+
+### Манифест профиля (Workspace manifest)
+
+Файл `workspace-manifest.json` в корне архива профиля: формат `remembrancer-profile/1`, время создания, версия приложения, `schemaVersion` и `flywayVersion`, компоненты с SHA-256 и размером, список плагинов и флаги включения. Все пути в нём workspace-относительные (I-48, D-PORTABLE-MANIFEST-VERSIONS).
+
+### Восстановление в две фазы (Two-phase restore)
+
+Подготовка на работающем приложении (`RestoreService`: проверка архива, распаковка в `.restore/staged`, `plan.json`, затем штатное завершение) и применение при следующем старте (`RestoreApplier` до открытия соединений: резервная копия текущей БД, замена/слияние компонентов). Заменить `remembrancer.db` под открытыми соединениями нельзя (I-50, D-PORTABLE-TWO-PHASE-RESTORE).
 
 ### Внешний инструмент (External tool)
 

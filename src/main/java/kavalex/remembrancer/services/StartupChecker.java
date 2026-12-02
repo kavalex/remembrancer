@@ -5,6 +5,7 @@ import kavalex.remembrancer.properties.RemembrancerProperties;
 import kavalex.remembrancer.storage.SessionRepository;
 import kavalex.remembrancer.storage.SqliteHealthProbe;
 import kavalex.remembrancer.storage.WorkspaceInitializer;
+import kavalex.remembrancer.storage.WorkspaceLayout;
 import kavalex.remembrancer.llm.OllamaTags;
 import kavalex.remembrancer.llm.OllamaTagsClient;
 import lombok.RequiredArgsConstructor;
@@ -49,6 +50,7 @@ public class StartupChecker {
     public static final String EXTERNAL_CLI = "external-cli";
     public static final String CRASH_SESSION = "crash-session";
     public static final String FREE_DISK = "free-disk";
+    public static final String RESTORE = "restore";
 
     private static final long MIN_FREE_BYTES = 1024L * 1024 * 1024; // 1 GB
 
@@ -80,7 +82,7 @@ public class StartupChecker {
      * <p>Используется splash'ем как знаменатель прогресса: ручная копия числа разъезжалась
      * с реализацией при добавлении проверки, и полоса тихо не доходила до 100%.
      */
-    public static final int CHECKS = 12;
+    public static final int CHECKS = 13;
 
     private final SqliteHealthProbe sqliteHealthProbe;
     private final WorkspaceInitializer workspaceInitializer;
@@ -124,6 +126,7 @@ public class StartupChecker {
         add(items, listener, checkExternalTools());
         add(items, listener, checkCrashSession());
         add(items, listener, checkFreeDisk());
+        add(items, listener, checkRestore());
 
         List<String> failedCritical = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
@@ -476,6 +479,31 @@ public class StartupChecker {
         } catch (Exception e) {
             return new CheckItem(FREE_DISK, CheckCategory.WARNING, CheckStatus.WARN,
                     "free disk: не удалось определить (" + e.getMessage() + ")");
+        }
+    }
+
+    /**
+     * Проверяет, что подготовленное восстановление профиля не осталось неприменённым.
+     *
+     * <p>Каталог {@code .restore/} применяется в {@code WorkspaceInitializer} до открытия
+     * соединений, то есть раньше этой проверки. Если он всё ещё на месте — применение
+     * упало, и следующий старт снова попробует заменить БД. Молча продолжать нельзя:
+     * пользователь должен увидеть, что его данные не восстановлены.
+     */
+    private CheckItem checkRestore() {
+        try {
+            Path restoreDir = WorkspaceLayout.restoreDirectory(workspaceInitializer.getWorkspaceRoot());
+            if (!Files.exists(restoreDir)) {
+                return new CheckItem(RESTORE, CheckCategory.WARNING, CheckStatus.OK,
+                        "restore: незавершённых восстановлений нет");
+            }
+            return new CheckItem(RESTORE, CheckCategory.WARNING, CheckStatus.WARN,
+                    "restore: подготовленное восстановление не применилось (" + restoreDir + ")",
+                    "Проверьте журнал запуска; при повторном сбое удалите каталог "
+                            + "«" + restoreDir + "» и восстановите профиль заново");
+        } catch (RuntimeException e) {
+            return new CheckItem(RESTORE, CheckCategory.WARNING, CheckStatus.WARN,
+                    "restore: не удалось проверить (" + e.getMessage() + ")");
         }
     }
 }

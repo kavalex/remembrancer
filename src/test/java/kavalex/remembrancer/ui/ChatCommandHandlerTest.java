@@ -96,6 +96,9 @@ class ChatCommandHandlerTest {
     private EditCoordinator editCoordinator;
 
     @Mock
+    private PortabilityCommandHandler portabilityCommandHandler;
+
+    @Mock
     private TaskExecutor executor;
 
     private ChatCommandHandler handler;
@@ -105,7 +108,7 @@ class ChatCommandHandlerTest {
         handler = new ChatCommandHandler(
                 sessionService, searchService, reindexService, topicUiService,
                 sessionLifecycle, topicPresenter, chatView, i18n, knowledgeCommandHandler,
-                pendingCommandHandler, editCoordinator, executor);
+                pendingCommandHandler, editCoordinator, portabilityCommandHandler, executor);
     }
 
     /** Выполняет задачу executor синхронно и дожидается завершения runLater-обновлений. */

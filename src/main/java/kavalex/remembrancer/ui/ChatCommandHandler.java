@@ -55,6 +55,9 @@ public class ChatCommandHandler {
     private static final String PENDING_COMMAND = "/pending";
     private static final String RETRY_COMMAND = "/retry";
     private static final String CANCEL_COMMAND = "/cancel";
+    private static final String BACKUP_COMMAND = "/backup";
+    private static final String RESTORE_COMMAND = "/restore";
+    private static final String PROFILE_COMMAND = "/profile";
 
     /**
      * Справка по командам: команда → ключ описания в i18n-бандле (D-G4, Phase 0).
@@ -76,7 +79,10 @@ public class ChatCommandHandler {
             new HelpEntry("/knowledge", "help.cmd.knowledge"),
             new HelpEntry("/pending", "help.cmd.pending"),
             new HelpEntry("/retry", "help.cmd.retry"),
-            new HelpEntry("/cancel", "help.cmd.cancel"));
+            new HelpEntry("/cancel", "help.cmd.cancel"),
+            new HelpEntry("/backup", "help.cmd.backup"),
+            new HelpEntry("/restore", "help.cmd.restore"),
+            new HelpEntry("/profile", "help.cmd.profile"));
 
     /** Одна строка справки: команда и ключ её описания в i18n-бандле. */
     private record HelpEntry(String command, String descriptionKey) {
@@ -97,6 +103,7 @@ public class ChatCommandHandler {
     private final KnowledgeCommandHandler knowledgeCommandHandler;
     private final PendingCommandHandler pendingCommandHandler;
     private final EditCoordinator editCoordinator;
+    private final PortabilityCommandHandler portabilityCommandHandler;
 
     @Qualifier("chatExecutor")
     private final TaskExecutor executor;
@@ -142,6 +149,10 @@ public class ChatCommandHandler {
         }
         if (PENDING_COMMAND.equals(cmd) || RETRY_COMMAND.equals(cmd) || CANCEL_COMMAND.equals(cmd)) {
             return pendingCommandHandler.handle(parts);
+        }
+        if (BACKUP_COMMAND.equals(cmd) || RESTORE_COMMAND.equals(cmd)
+                || PROFILE_COMMAND.equals(cmd)) {
+            return portabilityCommandHandler.handle(parts);
         }
         if (EDIT_COMMAND.equals(cmd)) {
             handleEditCommand(parts);

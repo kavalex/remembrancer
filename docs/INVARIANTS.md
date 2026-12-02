@@ -314,6 +314,32 @@ CHECK (level != 'L3' OR session_id IS NULL)
 **Уровень:** E2, E3.
 **Реализация:** проверка `sessions.archive_path IS NOT NULL` перед архивацией; проверка `summary_id` по `(session_id, content_hash)` c `superseded_by IS NULL` перед вставкой — `SummaryRepository.findBySessionAndHash`.
 
+### I-48. Пути в БД и манифесте — относительные
+
+**Формулировка:** всё, что хранится в БД или в манифесте профиля как путь (`sessions.archive_path`, компоненты `workspace-manifest.json`, `plan.json`), задаётся относительно корня рабочей директории. Абсолютные пути, `..` и буквы дисков запрещены.
+
+**Источник:** `D-PORTABLE-RELATIVE-PATHS`.
+**Уровень:** E2, E3.
+**Реализация:** `WorkspaceLayout.isPortablePath()` — единая проверка; `resolvePortable()` не выпускает путь за корень (защита от zip-slip).
+**Тест:** `WorkspaceLayoutTest.absoluteAndParentPathsAreNotPortable`, `RestoreServiceTest.unsafeEntryNameIsRejected`.
+
+### I-49. Снимок БД для резервной копии — согласованный
+
+**Формулировка:** резервная копия содержит БД, снятую `VACUUM INTO` на writer-соединении под `ConcurrencyGuard.withWriteLock`, а не копию файла: копирование файла на живой базе в режиме WAL даёт несогласованный снимок.
+
+**Источник:** `D-PORTABLE-VACUUM-SNAPSHOT`.
+**Уровень:** E2, E3.
+**Тест:** `BackupServiceTest.snapshotIsValidSqliteWithData`, `snapshotRefusesExistingTarget`.
+
+### I-50. Восстановление профиля двухфазное
+
+**Формулировка:** замена `remembrancer.db` выполняется только при старте, до открытия первого соединения (`WorkspaceInitializer.initialize()` → `RestoreApplier.applyIfPending()`). На работающем приложении разрешена только подготовка в `.restore/`, после которой приложение обязано завершиться; команда запрещена при активной сессии и непустой очереди операций.
+
+**Источник:** `D-PORTABLE-TWO-PHASE-RESTORE`.
+**Уровень:** E2, E3, E5.
+**Реализация:** `RestoreService.prepare()` (фаза A) + `RestoreApplier` (фаза B); текущая БД перед заменой копируется в `backups/workspace-backup-<timestamp>/` вместе с `-wal`/`-shm`.
+**Тест:** `RestoreApplierTest.currentDatabaseIsBackedUpBeforeReplacement`, `PortabilityCommandHandlerTest.successfulPrepareEndsTheSession`, `restoreIsRefusedWhileSessionIsActive`.
+
 ---
 
 ## 5. Инварианты безопасности
@@ -595,13 +621,16 @@ CHECK (level != 'L3' OR session_id IS NULL)
 | I-45 | Отклонённый запрос не сохраняется как ответ | D-GUARDRAILS-IN-CHAIN | E2, E3 |
 | I-46 | Низкая уверенность не удаляет ответ | D-GUARDRAILS-IN-CHAIN | E2, E3 |
 | I-47 | Судья вне собственных guardrails | D-GUARDRAILS-IN-CHAIN | E3 |
+| I-48 | Пути в БД и манифесте относительные | D-PORTABLE-RELATIVE-PATHS | E2, E3 |
+| I-49 | Снимок БД согласованный (`VACUUM INTO`) | D-PORTABLE-VACUUM-SNAPSHOT | E2, E3 |
+| I-50 | Восстановление профиля двухфазное | D-PORTABLE-TWO-PHASE-RESTORE | E2, E3, E5 |
 
-**Итого:** 47 инвариантов.
+**Итого:** 50 инвариантов.
 - E1 (schema): 10.
-- E2 (application): 19.
-- E3 (test): 20.
+- E2 (application): 21.
+- E3 (test): 22.
 - E4 (script): 9.
-- E5 (review): 3.
+- E5 (review): 4.
 
 ---
 
@@ -619,6 +648,9 @@ CHECK (level != 'L3' OR session_id IS NULL)
 - `D-LOCAL-PATH-VALIDATOR` → I-29.
 - `D-DIALOG-NO-QUEUE` → I-22.
 - `D-GUARDRAILS-IN-CHAIN` → I-44, I-45, I-46, I-47.
+- `D-PORTABLE-RELATIVE-PATHS` → I-48.
+- `D-PORTABLE-VACUUM-SNAPSHOT` → I-49.
+- `D-PORTABLE-TWO-PHASE-RESTORE` → I-50.
 - `D-COMMIT-HASH-NULLABLE` → I-8.
 - `D-CHAT-MEMORY-SCHEMA-LOCK` → I-15 (через тест).
 - `D-VEC-UNIQUE-LOGICAL-KEY` → I-13.

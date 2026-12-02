@@ -282,7 +282,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 12-01 | `step-01-schema-migrations.md` | Flyway-миграции; **единственная версия схемы — таблица `schema_version`** (D-ALL-IN-SQLITE, не `db_schema_version`); бэкап `remembrancer.db`; dry-run; откат. **Миграция `chat_memory` проверяется интеграционным тестом** (D-CHAT-MEMORY-SCHEMA-LOCK). Закладка для плагинов: таблица `plugins(...)` и каталог `workspace/plugins/` без загрузчика | высокая | обязательный |
+| ⬜ 12-01 | `step-01-schema-migrations.md` | Flyway-миграции; **единственная версия схемы — таблица `schema_version`** (D-ALL-IN-SQLITE, не `db_schema_version`); бэкап `remembrancer.db`; dry-run; откат. **Миграция `chat_memory` проверяется интеграционным тестом** (D-CHAT-MEMORY-SCHEMA-LOCK). Закладка для плагинов: таблица `plugins(...)` и каталог `workspace/plugins/` без загрузчика. **Фундамент переносимости уже готов:** роли `WorkspaceLayout`, манифест, `VACUUM INTO`-снимок и двухфазное восстановление реализованы (I-48…I-50) — шаг должен сохранить контракт `schema_version` и не ломать манифест | высокая | обязательный |
 | ⬜ 12-02 | `step-02-vec0-migration.md` | Миграция `vec_embeddings` (D-VEC0-ALTER-DESTRUCTIVE): `DROP` → `CREATE` → re-embed; **только при явной смене модели эмбеддингов**; опциональная команда `/migrate` | средняя | обязательный |
 
 **Критерий завершения:** миграции работают с dry-run и бэкапом; при явной смене модели эмбеддингов выполняется `DROP`/`CREATE`/re-embed; миграция `chat_memory` проверяется тестом.
@@ -298,7 +298,7 @@
 | ⬜ 13-01 | `step-01-jpackage-linux.md` | `.deb` (Linux); JRE включён; не требует установки JVM (D-A2) | средняя | обязательный |
 | ⬜ 13-02 | `step-02-jpackage-macos.md` | `.dmg` (macOS) | средняя | обязательный |
 | ⬜ 13-03 | `step-03-jpackage-windows.md` | `.exe` (Windows) | средняя | обязательный |
-| ⬜ 13-04 | `step-04-native-libs.md` | Native-библиотеки в `app/native/`: `sqlite-vec`, Whisper (`System.load()`), ONNX Runtime; модели (NLI, Whisper, Voices); PlantUML+ELK, JFreeChart (**SVG через JFreeSVG**, D-MERMAID-REPLACED-ADDENDUM). Закладка для плагинов: в образ включены контракты `plugin-api`/`plugin-api-ui` и внешняя папка `plugins/` рядом с workspace | высокая | обязательный |
+| ⬜ 13-04 | `step-04-native-libs.md` | Native-библиотеки в `app/native/`: `sqlite-vec`, Whisper (`System.load()`), ONNX Runtime; модели (NLI, Whisper, Voices); PlantUML+ELK, JFreeChart (**SVG через JFreeSVG**, D-MERMAID-REPLACED-ADDENDUM). Закладка для плагинов: в образ включены контракты `plugin-api`/`plugin-api-ui` и внешняя папка `plugins/` рядом с workspace. **При упаковке учесть переносимость:** `remembrancer.db`, `config/` и `prompts/` не должны попадать в образ приложения; `models/` остаётся вне профиля | высокая | обязательный |
 | ⬜ **13-05** | `step-05-jpackage-whisper.md` | **Smoke-тест Whisper в упакованном образе**: проверка загрузки Whisper native lib (`System.load()`) и работоспособности STT в собранном jpackage-образе. Ранее был в Phase 18 (`18-07`); перенесён сюда, т.к. упаковка — часть Phase 13 (D-WHISPER-JPACKAGE) | средняя | обязательный |
 
 **Критерий завершения:** приложение упаковано для трёх платформ; запуск без JVM; native-библиотеки загружаются; `sqlite-vec` работает в упакованном приложении; **Whisper native lib загружается и STT работает в упакованном образе**.

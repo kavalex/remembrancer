@@ -30,6 +30,7 @@ spring-boot-starter-flyway     = { module = "org.springframework.boot:spring-boo
 spring-boot-starter-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }
 spring-boot-starter-test       = { module = "org.springframework.boot:spring-boot-starter-test" }
 jackson-databind               = { module = "com.fasterxml.jackson.core:jackson-databind" }
+jackson-dataformat-yaml        = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml" }
 
 # --- Test ---
 archunit-junit5                = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
