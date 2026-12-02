@@ -1581,3 +1581,70 @@ Spring-тестах без FX-тулкита.
 
 **Проверка:** `./gradlew test` — SUCCESS, **701 тест в 87 классах, 0 провалов**
 (было 677/83). ArchUnit зелёный, включая канарейку для нового правила.
+
+## plugin-foundation — архитектурный фундамент будущей системы плагинов
+
+**Дата:** 2026-12-02
+**Тип:** architectural
+**Причина:** пользователь просил заложить фундамент так, чтобы через 20 фаз систему
+плагинов можно было добавить как естественное развитие, а не переделку. Шагов в
+`INDEX.md` не добавлялось — правки касаются описаний существующих шагов и нормативных
+документов.
+
+**Что изменено (только документация, кода нет):**
+
+1. **Направление зависимостей.** `plugin → plugin-api → core`. Два контрактных слоя:
+   `plugin-api` (чистый Java) и `plugin-api-ui` (JavaFX). Плагин — POJO, находимый
+   `java.util.ServiceLoader` в отдельном `URLClassLoader`; **не** Spring-бин и не
+   дочерний контекст (D-PLUGIN-POJO, D-PLUGIN-API-LAYERS).
+
+2. **Инструменты.** `ChatClientConfig` сейчас строит `.defaultTools(Object[])`, что
+   фиксирует набор при сборке клиента. Решение: один `ToolCallbackProvider`-адаптер
+   над `ToolRegistry`, который на каждый `getToolCallbacks()` собирает **новый**
+   `MethodToolCallbackProvider` (он фиксирует `toolObjects` в конструкторе). Spring AI
+   опрашивает провайдер на каждый запрос, поэтому включение инструмента плагина
+   действует со следующего запроса (D-PLUGIN-TOOLCALLBACK).
+
+3. **Активация.** Конец `StartupInitializer.run()`: после миграций и recovery, до
+   `BackgroundJobsStarter.start()`; `@PreDestroy` закрывает classloader'ы. Ошибка
+   плагина — ERROR и отключение, приложение живёт (D-PLUGIN-ACTIVATION). Это тот же
+   вывод, что в аудите фазы 06: `@PostConstruct`/`SmartLifecycle` не годятся.
+
+4. **Команды и NL.** `CommandDefinition` — единые метаданные для `/help`,
+   автодополнения и NL-маппинга (D-PLUGIN-COMMAND-REGISTRY). Внедрение поэтапное:
+   F3a — метаданные, F3b — делегирование в `SlashCommandHandler` с сохранением
+   поведения существующих обработчиков.
+
+5. **i18n и UI.** Базовый `ResourceBundle` остаётся первым звеном; строки плагинов —
+   отдельные бандлы с префиксом `plugin.<id>.`. `UiExtension`/`UiSlot`
+   (`MENU`, `SETTINGS_TAB`, `STATUS_ITEM`) позволяют добавить вкладку без правки
+   `MainWindow`/`SettingsView` (D-PLUGIN-I18N-CHAIN).
+
+6. **Хранилище и бэкап.** Зарезервированы каталоги `workspace/plugins/`,
+   `plugins/data/` и таблица `plugins` (`id`, `version`, `api_version`, `enabled`,
+   `manifest_sha256`, `settings_json`). Манифест бэкапа должен содержать версии
+   плагинов, только workspace-относительные пути, без секретов в ZIP
+   (D-PLUGIN-BACKUP-MANIFEST).
+
+7. **Безопасность.** `I-28` и `NFR-S-03` дополнены: подписанный плагин с явными
+   `Permission` и согласием пользователя — отдельная категория доверия, whitelist и
+   защита ядра не снимаются; недоверенный код — отдельным процессом по контракту
+   result-marker фазы 15 (D-PLUGIN-SECURITY).
+
+8. **ArchUnit.** Обновление матрицы слоёв (`layersRule`) входит в шаг F1 вместе с
+   пакетами `plugin.api..`: `ensureAllClassesAreContainedInArchitectureIgnoring`
+   иначе сразу уронит `layersFollowDependencyMatrix`. F6 оставляет только канарейку.
+
+**Изменённые документы:** `docs/ARCHITECTURE.md §27`, `docs/INVARIANTS.md` (I-28),
+`docs/REQUIREMENTS.md` (NFR-S-03), `docs/DATA_MODEL.md` (§2, §3.19, §10),
+`docs/GLOSSARY.md` (4 термина), `docs/DECISIONS.md §10d` (8 решений `D-PLUGIN-*`),
+`docs/INDEX.md` и `docs/ROADMAP.md` (12-01, 13-04, 14-01…14-03, 15-01/15-02/15-05,
+19-01/19-02, 20-04), `ralph/STATE.md` (история).
+
+**Не сделано намеренно:** загрузчик JAR, магазин, подписи, согласия пользователя,
+бекап/восстановление с плагинами, PF4J, разбиение на Gradle-модули. Всё это —
+отдельная инициатива после фаз 0–20; текущие правки только убирают места, где
+пришлось бы переписывать ядро.
+
+**Проверка:** код и тесты не менялись; `./gradlew test` остаётся 701 тест / 87 классов /
+0 провалов. Документы проверены на отсутствие посторонних символов.

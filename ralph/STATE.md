@@ -104,3 +104,12 @@
   `PendingOperationsRepositoryIT` и end-to-end сценарий повтора саммари. Решения —
   `ralph/DECISIONS.md` § «Аудит 2026-12-02»
 - 2026-12-02 — итог: `./gradlew test` — SUCCESS, **701 тест в 87 классах, 0 провалов**
+- 2026-12-02 — заложен фундамент будущей системы плагинов **на уровне архитектуры и
+  документации**, без кода: направления зависимостей `plugin → plugin-api → core`,
+  `ToolCallbackProvider` вместо статического `.defaultTools`, активация в
+  `StartupInitializer`, `CommandRegistry`, слоты `UiExtension`, цепочка i18n-бандлов,
+  резерв `plugins/` и таблицы `plugins`. Правки внесены в `docs/ARCHITECTURE.md §27`,
+  `docs/INVARIANTS.md` (I-28), `docs/REQUIREMENTS.md` (NFR-S-03), `docs/DATA_MODEL.md`,
+  `docs/GLOSSARY.md`, `docs/DECISIONS.md §10d`, а также в описания шагов
+  `docs/INDEX.md`/`docs/ROADMAP.md` (12-01, 13-04, 14-01, 14-02, 14-03, 15-01, 15-02,
+  15-05, 19-01, 19-02, 20-04). Новых шагов в план не добавлено; STATUS фазы 06 не менялся

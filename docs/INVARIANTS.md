@@ -320,9 +320,9 @@ CHECK (level != 'L3' OR session_id IS NULL)
 
 ### I-28. Внешние инструменты — только из whitelist
 
-**Формулировка:** `ExternalToolService` не запускает инструменты вне `remembrancer.external-tools.allowed`. Интерпретаторы (`sh`, `bash`, `python`, `node`) в whitelist запрещены.
+**Формулировка:** `ExternalToolService` не запускает инструменты вне `remembrancer.external-tools.allowed`. Произвольные команды и интерпретаторы (`sh`, `bash`, `python`, `node`) в whitelist запрещены. Подписанный плагин с явно выданными разрешениями (`Permission`) и согласием пользователя — отдельная категория; он **не снимает** защиту ядра и не отменяет whitelist. Недоверенный код выполняется в отдельном процессе по контракту result-marker фазы 15 (D-PLUGIN-SECURITY, `ARCHITECTURE §15`, `WORKFLOWS WF-16`).
 
-**Источник:** `FR-EXT-01`, `D-E9`, `WORKFLOWS WF-16`.
+**Источник:** `FR-EXT-01`, `D-E9`, `NFR-S-03`, `D-PLUGIN-SECURITY`, `WORKFLOWS WF-16`.
 **Уровень:** E2, E3, E5.
 
 ### I-29. Локальные пути — только через FileAccessValidator
@@ -575,7 +575,7 @@ CHECK (level != 'L3' OR session_id IS NULL)
 | I-25 | `attempts` с 1 | D-E8 | E2, E3 |
 | I-26 | Backoff соблюдается | D-E8 | E2, E3 |
 | I-27 | WF-8 идемпотентен | D-E11 | E2, E3 |
-| I-28 | Внешние инструменты из whitelist | FR-EXT-01 | E2, E3, E5 |
+| I-28 | Whitelist; интерпретаторы запрещены; плагины — отдельная категория | FR-EXT-01, D-PLUGIN-SECURITY | E2, E3, E5 |
 | I-29 | Локальные пути через FileAccessValidator | D-LOCAL-PATH-VALIDATOR | E2, E3 |
 | I-30 | URL через MediaFetcher | D-SSRF-SPRING-AI | E2, E3 |
 | I-31 | Аудит внешних вызовов | FR-EXT-04 | E2, E3 |
@@ -625,3 +625,4 @@ CHECK (level != 'L3' OR session_id IS NULL)
 - `D-CALENDAR-VALIDATION` → I-7.
 - `D-REFLECTION-NON-BLOCKING-UI` → I-23.
 - `D-SPIKE-EXTERNAL-DEPS` → (Phase 0, не инвариант).
+- `D-PLUGIN-SECURITY` → I-28.

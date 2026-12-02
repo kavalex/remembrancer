@@ -271,6 +271,26 @@ ONNX-модель для TTS. Работает через ONNX Runtime лока�
 
 JavaFX-компонент диалогового окна редактирования Markdown. Редактор — RichTextFX, парсер — commonmark, live-превью — WebView. Используется для души, профиля, знаний, артефактов и саммари (включая L3).
 
+### Plugin (плагин)
+
+Подготавливаемая единица расширения: POJO, обнаруживаемый через `ServiceLoader`, **не Spring-бин** и не дочерний `ApplicationContext`. Зависит только от `plugin-api`; не импортирует внутренние `services/`, `storage/`, `ui/`, `llm/`. Взаимодействие с ядром — через реестры `core` (`ARCHITECTURE §27`, D-PLUGIN-POJO).
+
+### Plugin API
+
+Два контрактных слоя для будущих плагинов. `plugin-api` — чистый Java без Spring и JavaFX (`Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `ToolContribution`, `CommandContribution`, `I18nContribution`). `plugin-api-ui` — UI-контракты (`UiExtension`, `UiSlot`), зависит только от `plugin-api`. Направление зависимостей: `plugin → plugin-api → core` (D-PLUGIN-API-LAYERS).
+
+### ToolDescriptor
+
+Описание инструмента, которое плагин передаёт через `ToolContribution`. Реестр `ToolRegistry` собирает такие описания и отдаёт их `ChatClient` через `ToolCallbackProvider`: Spring AI вызывает `getToolCallbacks()` на каждый запрос (D-PLUGIN-TOOLCALLBACK).
+
+### UiExtension
+
+UI-вклад плагина в слот `UiSlot`: `MENU`, `SETTINGS_TAB`, `STATUS_ITEM`. Регистрируется в `UiExtensionRegistry`, не обращается к внутреннему `ui` напрямую (`ARCHITECTURE §27`).
+
+### Permission
+
+Явно выдаваемое плагину разрешение из `plugin-api`. Подписанный плагин получает только перечисленные разрешения и требует согласия пользователя; это отдельная категория, не снимающая whitelist и защиту ядра (I-28, D-PLUGIN-SECURITY).
+
 ---
 
 ## 4. Операции

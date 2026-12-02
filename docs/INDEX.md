@@ -282,7 +282,7 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 12-01 | `step-01-schema-migrations.md` | Flyway-миграции; **единственная версия схемы — таблица `schema_version`** (D-ALL-IN-SQLITE, не `db_schema_version`); бэкап `remembrancer.db`; dry-run; откат. **Миграция `chat_memory` проверяется интеграционным тестом** (D-CHAT-MEMORY-SCHEMA-LOCK) | высокая | обязательный |
+| ⬜ 12-01 | `step-01-schema-migrations.md` | Flyway-миграции; **единственная версия схемы — таблица `schema_version`** (D-ALL-IN-SQLITE, не `db_schema_version`); бэкап `remembrancer.db`; dry-run; откат. **Миграция `chat_memory` проверяется интеграционным тестом** (D-CHAT-MEMORY-SCHEMA-LOCK). Закладка для плагинов: таблица `plugins(...)` и каталог `workspace/plugins/` без загрузчика | высокая | обязательный |
 | ⬜ 12-02 | `step-02-vec0-migration.md` | Миграция `vec_embeddings` (D-VEC0-ALTER-DESTRUCTIVE): `DROP` → `CREATE` → re-embed; **только при явной смене модели эмбеддингов**; опциональная команда `/migrate` | средняя | обязательный |
 
 **Критерий завершения:** миграции работают с dry-run и бэкапом; при явной смене модели эмбеддингов выполняется `DROP`/`CREATE`/re-embed; миграция `chat_memory` проверяется тестом.
@@ -298,7 +298,7 @@
 | ⬜ 13-01 | `step-01-jpackage-linux.md` | `.deb` (Linux); JRE включён; не требует установки JVM (D-A2) | средняя | обязательный |
 | ⬜ 13-02 | `step-02-jpackage-macos.md` | `.dmg` (macOS) | средняя | обязательный |
 | ⬜ 13-03 | `step-03-jpackage-windows.md` | `.exe` (Windows) | средняя | обязательный |
-| ⬜ 13-04 | `step-04-native-libs.md` | Native-библиотеки в `app/native/`: `sqlite-vec`, Whisper (`System.load()`), ONNX Runtime; модели (NLI, Whisper, Voices); PlantUML+ELK, JFreeChart (**SVG через JFreeSVG**, D-MERMAID-REPLACED-ADDENDUM) | высокая | обязательный |
+| ⬜ 13-04 | `step-04-native-libs.md` | Native-библиотеки в `app/native/`: `sqlite-vec`, Whisper (`System.load()`), ONNX Runtime; модели (NLI, Whisper, Voices); PlantUML+ELK, JFreeChart (**SVG через JFreeSVG**, D-MERMAID-REPLACED-ADDENDUM). Закладка для плагинов: в образ включены контракты `plugin-api`/`plugin-api-ui` и внешняя папка `plugins/` рядом с workspace | высокая | обязательный |
 | ⬜ **13-05** | `step-05-jpackage-whisper.md` | **Smoke-тест Whisper в упакованном образе**: проверка загрузки Whisper native lib (`System.load()`) и работоспособности STT в собранном jpackage-образе. Ранее был в Phase 18 (`18-07`); перенесён сюда, т.к. упаковка — часть Phase 13 (D-WHISPER-JPACKAGE) | средняя | обязательный |
 
 **Критерий завершения:** приложение упаковано для трёх платформ; запуск без JVM; native-библиотеки загружаются; `sqlite-vec` работает в упакованном приложении; **Whisper native lib загружается и STT работает в упакованном образе**.
@@ -311,9 +311,9 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 14-01 | `step-01-shortcuts-autocomplete.md` | Горячие клавиши; Tab-автодополнение команд | средняя | обязательный |
-| ⬜ 14-02 | `step-02-i18n-polish.md` | **Полировка** `messages_ru.properties` / `messages_en.properties`; переключение языка. Закладка i18n — Phase 0 (`00-06`, FR-I18N-01); здесь — доведение до полного покрытия (FR-I18N-02, FR-I18N-03) | средняя | обязательный |
-| ⬜ 14-03 | `step-03-settings.md` | Настройки: голос, язык, провайдер LLM | средняя | обязательный |
+| ⬜ 14-01 | `step-01-shortcuts-autocomplete.md` | Горячие клавиши; Tab-автодополнение команд. **Этап F3a**: реестр `CommandDefinition` для `/help` и автодополнения (без изменения dispatch) | средняя | обязательный |
+| ⬜ 14-02 | `step-02-i18n-polish.md` | **Полировка** `messages_ru.properties` / `messages_en.properties`; переключение языка. Закладка i18n — Phase 0 (`00-06`, FR-I18N-01); здесь — доведение до полного покрытия (FR-I18N-02, FR-I18N-03). **Закладка F4**: цепочка бандлов с префиксом `plugin.<id>.`; существующий `ResourceBundle` остаётся базовым | средняя | обязательный |
+| ⬜ 14-03 | `step-03-settings.md` | Настройки: голос, язык, провайдер LLM. **Закладка**: слоты `UiExtension` для будущих вкладок плагинов | средняя | обязательный |
 
 **Критерий завершения:** все UI-строки в `ResourceBundle`; переключение языка без перезапуска; автодополнение работает.
 
@@ -325,11 +325,11 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 15-01 | `step-01-external-service.md` | `ExternalToolService` + whitelist (I-28); cwd/env/stdout-лимит 1 МБ (D-E9) | средняя | обязательный |
-| ⬜ 15-02 | `step-02-external-tools.md` | `@Tool runExternalAgent(name, task, cwd?, timeout?)` | средняя | обязательный |
+| ⬜ 15-01 | `step-01-external-service.md` | `ExternalToolService` + whitelist (I-28); cwd/env/stdout-лимит 1 МБ (D-E9). **Закладка**: запись инструмента описывается `ToolDescriptor` (id, версия, источник, права, включён), а не сырой строкой whitelist | средняя | обязательный |
+| ⬜ 15-02 | `step-02-external-tools.md` | `@Tool runExternalAgent(name, task, cwd?, timeout?)`. **Закладка**: инструмент регистрируется в `ToolRegistry` и доступен будущим плагинам по тому же контракту | средняя | обязательный |
 | ⬜ 15-03 | `step-03-external-logging.md` | Логи в `logs/external/`; аудит `audit.jsonl` (I-31) | низкая | обязательный |
 | ⬜ 15-04 | `step-04-external-safety.md` | Таймауты; валидация; **запрет интерпретаторов** (`sh`, `bash`, `python`, `node`, NFR-S-03) | средняя | обязательный |
-| ⬜ 15-05 | `step-05-external-ui.md` | Команды `/tools`, `/run`, `/logs` | средняя | обязательный |
+| ⬜ 15-05 | `step-05-external-ui.md` | Команды `/tools`, `/run`, `/logs`. **Закладка**: команды регистрируются через `CommandRegistry` (F3b), не хардкодятся | средняя | обязательный |
 | ⬜ 15-06 | `step-06-result-marker.md` | Result-marker `<result path="..." type="..."/>`. **Проверка path:** URL → `MediaFetcher` (I-30); **локальный файл → `FileAccessValidator`** (D-LOCAL-PATH-VALIDATOR, I-29) | средняя | обязательный |
 
 **Критерий завершения:** инструменты запускаются; cwd/env/stdout-лимит работают; result-marker парсится с корректной проверкой path (URL vs локальный файл); логи и аудит сохраняются.
@@ -388,8 +388,8 @@
 
 | Шаг | Файл | Что делает | Сложность | Обязательность |
 |---|---|---|---|---|
-| ⬜ 19-01 | `step-01-spring-ai-advisors.md` | Spring AI: `ToolSearchToolCallingAdvisor` (tool selection), `ToolCallingAdvisor` + `ToolExecutionEligibilityChecker` (gate tool calls) | средняя | обязательный |
-| ⬜ 19-02 | `step-02-main-llm-decisions.md` | Основная LLM: model router (`@Tool selectModel`), judge, RAG post-processor (+ RRF/cosine) | средняя | обязательный |
+| ⬜ 19-01 | `step-01-spring-ai-advisors.md` | Spring AI: `ToolSearchToolCallingAdvisor` (tool selection), `ToolCallingAdvisor` + `ToolExecutionEligibilityChecker` (gate tool calls). **Закладка**: selection и gate работают по `ToolDescriptor`, инструменты плагинов проходят те же правила | средняя | обязательный |
+| ⬜ 19-02 | `step-02-main-llm-decisions.md` | Основная LLM: model router (`@Tool selectModel`), judge, RAG post-processor (+ RRF/cosine). **Закладка**: список инструментов для LLM приходит из `ToolRegistry` через `ToolCallbackProvider`, а не собирается при старте | средняя | обязательный |
 | ⬜ 19-03 | `step-03-rules.md` | Правила: queue prioritization, reflection check (без ML) | низкая | обязательный |
 | ⬜ 19-04 | `step-04-integration.md` | Интеграция всех 10 точек; регрессия. Fallback не используется (D-FAIL-FAST) | средняя | обязательный |
 
@@ -406,7 +406,7 @@
 | ⬜ 20-01 | `step-01-nl-group1.md` | Группа 1 (reflection/brief/topic/session): `runReflection`, `getBrief`, `switchTopic`, `endSession`, `startNewSession`, `listTopics` | средняя | обязательный |
 | ⬜ 20-02 | `step-02-nl-group2.md` | Группа 2 (profile/soul): `getProfile`, `getSoul`, `listSoulProposals`, `applySoulProposal`, `rejectSoulProposal`, `editSoul` (открывает UI-редактор, D-SOUL-EDIT-COMMAND) | средняя | обязательный |
 | ⬜ 20-03 | `step-03-nl-group3.md` | Группа 3 (tools/knowledge/migration): `listTools`, `listPending`, `listArtifacts`, `listKnowledgeCategories`, `startMigration`, `applyMigration`, `runExternal`, `searchMemory` | средняя | обязательный |
-| ⬜ 20-04 | `step-04-integrate-dialog.md` | Подключение к `dialogChatClient`; регрессия слэш-команд | средняя | обязательный |
+| ⬜ 20-04 | `step-04-integrate-dialog.md` | Подключение к `dialogChatClient`; регрессия слэш-команд. **Закладка**: NL-намерения мапятся в `CommandRegistry.id`, одна логика на слэш и NL | средняя | обязательный |
 
 **Критерий завершения:** все команды из FR-D-05 имеют NL-аналог; «отредактируй душу» → открытие `MarkdownEditorDialog`; слэш-команды продолжают работать.
 

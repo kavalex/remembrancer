@@ -92,6 +92,10 @@ UI вызывает оркестратор напрямую через Java-ме
 | `ImageMessage` | Компонент `VBox` для отображения изображений |
 | `MarkdownEditorDialog` | Диалоговое окно редактирования Markdown с live-превью |
 | `OverlayBlocker` | Оверлей «Идёт обработка…», блокирует UI **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23) |
+| `UiExtensionRegistry` | Реестр UI-расширений плагинов по слотам `UiSlot` (`MENU`, `SETTINGS_TAB`, `STATUS_ITEM`) (подготовка, §27) |
+| `PluginMenuItems` | Пункты меню из `UiExtension` плагинов (слот `MENU`) (подготовка, §27) |
+| `PluginSettingsTabs` | Вкладки настроек плагинов (слот `SETTINGS_TAB`) (подготовка, §27) |
+| `PluginStatusItems` | Элементы статус-бара плагинов (слот `STATUS_ITEM`) (подготовка, §27) |
 
 **Ключевые решения:**
 
@@ -921,7 +925,40 @@ OLLAMA_MAX_LOADED_MODELS=3
 
 ---
 
-## 27. Связанные документы
+## 27. Plugin seams (фундамент будущих плагинов)
+
+> **Статус: подготовка.** Раздел резервирует архитектурные швы для будущей системы плагинов. Плагины, API-модули и реестры **не реализованы**; поведение приложения и шаги в `INDEX.md` этим разделом не меняются.
+
+**Направление зависимостей:** `plugin → plugin-api → core`. Плагин видит только контракты `plugin-api`; `core` — сторона, которая подключает API, держит реестры и выполняет активацию. Обратная зависимость (`core → plugin`) и прямой импорт плагином внутренних пакетов `services/`, `storage/`, `ui/`, `llm/` запрещены (D-PLUGIN-POJO).
+
+**Модель плагина:** POJO, обнаруживаемый через `java.util.ServiceLoader` (запись в `META-INF/services/`), **не Spring-бин** и не дочерний `ApplicationContext`. Всё взаимодействие с ядром — через контракты API и реестры (D-PLUGIN-POJO).
+
+**Два API-слоя:**
+
+| Слой | Типы | Назначение |
+|---|---|---|
+| `plugin-api` | `Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `ToolContribution`, `CommandContribution`, `I18nContribution` | Чистый Java, без Spring и JavaFX: контракты, метаданные, разрешения, вклады в инструменты, команды и переводы |
+| `plugin-api-ui` | `UiExtension`, `UiSlot` (`MENU`, `SETTINGS_TAB`, `STATUS_ITEM`) | UI-контракты; зависит от `plugin-api`, не от внутреннего `ui` |
+
+**Реестры в `core`:**
+
+| Реестр | Что хранит |
+|---|---|
+| `CommandRegistry` | `CommandContribution` плагинов |
+| `ToolRegistry` | `ToolContribution` плагинов |
+| `UiExtensionRegistry` | `UiExtension` по слотам `UiSlot` |
+
+**Инструменты.** Вместо статического `.defaultTools(Object[])` конфигурация `ChatClient` должна получать инструменты через `ToolCallbackProvider`: Spring AI вызывает `getToolCallbacks()` **на каждый запрос**, поэтому набор инструментов может меняться без пересборки клиента. Это позволяет `ToolRegistry` подключать инструменты плагинов к задаче `dialog` (D-PLUGIN-TOOLCALLBACK).
+
+**Активация.** Плагины активируются в конце `StartupInitializer.run()` — **после** Flyway-миграций и recovery (`pending_operations`, аварийная сессия), **до** `BackgroundJobsStarter.start()`. Метод `@PreDestroy` вызывает `plugin.stop()` и закрывает classloader'ы. Сбой плагина — ERROR и отключение этого плагина; ядро продолжает работу, `D-FAIL-FAST` на сторонний код не распространяется (D-PLUGIN-ACTIVATION).
+
+**Границы безопасности.** Произвольные команды и интерпретаторы (`sh`, `bash`, `python`, `node`) остаются запрещёнными. Подписанный плагин с явно выданными разрешениями и согласием пользователя — отдельная категория; он **не снимает** защиту ядра и не отменяет whitelist. Недоверенный код выполняется в отдельном процессе по контракту result-marker фазы 15 (I-28, D-PLUGIN-SECURITY).
+
+**Связь с хранилищем:** зарезервированные каталоги `plugins/`, `plugins/data/` и таблица `plugins` описаны в `DATA_MODEL §2`, `DATA_MODEL §3.19`. Нормативный поток UI → оркестратор → задачи → сервисы → репозитории → SQLite (§2) не меняется.
+
+---
+
+## 28. Связанные документы
 
 - `CONCEPT.md` — общее видение и принципы.
 - `INVARIANTS.md` — инварианты проекта (I-*).
