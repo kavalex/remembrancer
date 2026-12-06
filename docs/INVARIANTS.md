@@ -342,11 +342,55 @@ CHECK (level != 'L3' OR session_id IS NULL)
 
 ---
 
+### I-51. Движок речи не открывает аудиоустройства
+
+**Формулировка:** микрофон и динамики открывает только ядро (`AudioService`, `javax.sound.sampled`). `SpeechToTextEngine` получает `AudioClip` и возвращает `Transcript`; `TextToSpeechEngine` получает текст и возвращает `AudioClip`. Плагин не имеет доступа к `javax.sound.sampled`, `javax.sound.midi` и не может читать чужой аудиопоток.
+
+**Источник:** `D-PLUGIN-AUDIO-IN-CORE`, `FR-VO-07`.
+**Уровень:** E2, E3, E5.
+**Реализация:** контракты `plugin.api` не содержат ссылок на `javax.sound.*`; `AudioService` живёт в `services/voice/`.
+**Тест:** канарейка ArchUnit — `plugin.api` не зависит от `javax.sound..`; `AudioServiceTest` — захват и воспроизведение только в ядре.
+
+### I-52. Контракты `plugin.api` без вендорных типов
+
+**Формулировка:** в `kavalex.remembrancer.plugin.api` и `...plugin.api.ui` нет типов Spring, Spring AI, ONNX, Whisper JNI, Jackson и внутренних пакетов приложения. Разрешены только JDK и сам `plugin.api`. Фильтрующий `PluginClassLoader` реализует то же правило во время выполнения.
+
+**Источник:** `D-PLUGIN-NO-VENDOR-IN-API`.
+**Уровень:** E2, E3, E4.
+**Реализация:** `PluginClassLoader` пускает только `java.*`, `javax.swing..`-исключения нет, `javafx.*` для `plugin.api.ui` и `kavalex.remembrancer.plugin.api..`.
+**Тест:** канарейка ArchUnit `pluginApiHasNoVendorTypes` + фикстурный плагин, который пытается импортировать `org.springframework.ai..` → `NoClassDefFoundError`.
+
+### I-53. Вклады плагинов резолвятся в момент вызова
+
+**Формулировка:** `ToolRegistry`, `CommandRegistry`, `UiExtensionRegistry` и `SpeechEngineRegistry` возвращают вклады по запросу, а не удерживают объекты плагина в постоянных ссылках ядра. Ключ адресации — `{pluginId, generation}`; при выключении плагина все его вклады исчезают из реестра без перезапуска.
+
+**Источник:** `D-PLUGIN-RESTART-FOR-CODE`, `FR-PLG-06`.
+**Уровень:** E2, E3.
+**Реализация:** `PluginToolCallbackProvider.getToolCallbacks()` собирает свежий `MethodToolCallbackProvider` на каждый вызов.
+**Тест:** `PluginToolCallbackProviderTest` — выключение между двумя запросами меняет набор инструментов.
+
+### I-54. Замена кода плагина требует перезапуска
+
+**Формулировка:** установка, обновление JAR и смена `ApiVersion` помечаются как «требуется перезапуск» и не применяются на работающем приложении. Класслоадер плагина не выгружается. Включение и выключение установленного плагина перезапуска не требуют.
+
+**Источник:** `D-PLUGIN-RESTART-FOR-CODE`, `FR-PLG-05`.
+**Уровень:** E2, E5.
+**Реализация:** стейджинг `plugins/.pending/` + `plugins.pending_update`; применение — в `StartupInitializer.run()` перед активацией плагинов.
+**Тест:** `PluginInstallServiceTest` — после установки `pending_update = 1` и статус «перезапуск»; до перезапуска реестр не меняется.
+
+---
+
 ## 5. Инварианты безопасности
 
 ### I-28. Внешние инструменты — только из whitelist
 
-**Формулировка:** `ExternalToolService` не запускает инструменты вне `remembrancer.external-tools.allowed`. Произвольные команды и интерпретаторы (`sh`, `bash`, `python`, `node`) в whitelist запрещены. Подписанный плагин с явно выданными разрешениями (`Permission`) и согласием пользователя — отдельная категория; он **не снимает** защиту ядра и не отменяет whitelist. Недоверенный код выполняется в отдельном процессе по контракту result-marker фазы 15 (D-PLUGIN-SECURITY, `ARCHITECTURE §15`, `WORKFLOWS WF-16`).
+**Формулировка:** `ExternalToolService` не запускает инструменты вне `remembrancer.external-tools.allowed`. Произвольные команды и интерпретаторы (`sh`, `bash`, `python`, `node`) в whitelist запрещены.
+
+Код делится на **три категории доверия**, и правило у каждой своё:
+
+1. **Ядро приложения** — полное доверие, ограничения whitelist и `FileAccessValidator` остаются в силе.
+2. **Подписанный плагин с явно выданными разрешениями и согласием пользователя** — работает в процессе ядра, но в фильтрующем `PluginClassLoader` (I-52) и только в пределах объявленных `Permission`. Плагин **не снимает** защиту ядра и не отменяет whitelist внешних инструментов.
+3. **Недоверенный код без подписи** — только в отдельном процессе по контракту result-marker фазы 15 (D-PLUGIN-SECURITY, `ARCHITECTURE §15`, `WORKFLOWS WF-16`). В процессе ядра не исполняется.
 
 **Источник:** `FR-EXT-01`, `D-E9`, `NFR-S-03`, `D-PLUGIN-SECURITY`, `WORKFLOWS WF-16`.
 **Уровень:** E2, E3, E5.
@@ -601,7 +645,7 @@ CHECK (level != 'L3' OR session_id IS NULL)
 | I-25 | `attempts` с 1 | D-E8 | E2, E3 |
 | I-26 | Backoff соблюдается | D-E8 | E2, E3 |
 | I-27 | WF-8 идемпотентен | D-E11 | E2, E3 |
-| I-28 | Whitelist; интерпретаторы запрещены; плагины — отдельная категория | FR-EXT-01, D-PLUGIN-SECURITY | E2, E3, E5 |
+| I-28 | Whitelist; интерпретаторы запрещены; три категории доверия (ядро / подписанный плагин / недоверенный процесс) | FR-EXT-01, D-PLUGIN-SECURITY | E2, E3, E5 |
 | I-29 | Локальные пути через FileAccessValidator | D-LOCAL-PATH-VALIDATOR | E2, E3 |
 | I-30 | URL через MediaFetcher | D-SSRF-SPRING-AI | E2, E3 |
 | I-31 | Аудит внешних вызовов | FR-EXT-04 | E2, E3 |
@@ -624,13 +668,19 @@ CHECK (level != 'L3' OR session_id IS NULL)
 | I-48 | Пути в БД и манифесте относительные | D-PORTABLE-RELATIVE-PATHS | E2, E3 |
 | I-49 | Снимок БД согласованный (`VACUUM INTO`) | D-PORTABLE-VACUUM-SNAPSHOT | E2, E3 |
 | I-50 | Восстановление профиля двухфазное | D-PORTABLE-TWO-PHASE-RESTORE | E2, E3, E5 |
+| I-51 | Движок речи не открывает аудиоустройства | D-PLUGIN-AUDIO-IN-CORE | E2, E3, E5 |
+| I-52 | `plugin.api` без вендорных типов | D-PLUGIN-NO-VENDOR-IN-API | E2, E3, E4 |
+| I-53 | Вклады плагинов резолвятся в момент вызова | D-PLUGIN-RESTART-FOR-CODE | E2, E3 |
+| I-54 | Замена кода плагина требует перезапуска | D-PLUGIN-RESTART-FOR-CODE | E2, E5 |
 
-**Итого:** 50 инвариантов.
-- E1 (schema): 10.
-- E2 (application): 21.
-- E3 (test): 22.
+**Итого:** 54 инварианта.
+- E1 (schema): 12.
+- E2 (application): 35.
+- E3 (test): 30.
 - E4 (script): 9.
-- E5 (review): 4.
+- E5 (review): 5.
+
+Один инвариант может относиться к нескольким уровням, поэтому сумма по уровням больше числа инвариантов.
 
 ---
 
@@ -658,3 +708,6 @@ CHECK (level != 'L3' OR session_id IS NULL)
 - `D-REFLECTION-NON-BLOCKING-UI` → I-23.
 - `D-SPIKE-EXTERNAL-DEPS` → (Phase 0, не инвариант).
 - `D-PLUGIN-SECURITY` → I-28.
+- `D-PLUGIN-AUDIO-IN-CORE` → I-51.
+- `D-PLUGIN-NO-VENDOR-IN-API` → I-52.
+- `D-PLUGIN-RESTART-FOR-CODE` → I-53, I-54.

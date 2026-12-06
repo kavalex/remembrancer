@@ -429,21 +429,41 @@
 
 ---
 
-## 21. Фаза 18: Голос (STT/TTS)
+## 21. Фаза 18: Голос (STT/TTS) как плагины
 
-**Цель:** голосовой ввод и озвучка **в dev-режиме**.
+**Цель:** голосовой ввод и озвучка **в dev-режиме**, реализованные через систему плагинов: пользователь подключает свои региональные модели и движки, встроенные Whisper/Voices — первый потребитель того же SPI.
 
-**Содержание (D-WHISPER-JPACKAGE, D-VOICE-INDICATORS-ORDER):**
-- STT: Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`).
-- TTS: Voices (ONNX Runtime).
-- `AudioService` (`javax.sound.sampled`).
-- UI: «🎤» push-to-talk, «🔊» на репликах; индикаторы **«Слушаю…» → «Распознаю…» → «Думаю…» → «Говорю…»** (D-VOICE-INDICATORS-ORDER).
-- Настройки: голос, язык, скорость.
-- LLM не участвует в STT/TTS.
-- Windows: предупреждение о AVX2/FMA/F16C.
+**Содержание (D-WHISPER-JPACKAGE, D-VOICE-INDICATORS-ORDER, D-PLUGIN-*):**
+
+*Границы и API:*
+- Аудиоустройства — только в ядре (`AudioService`, `javax.sound.sampled`); движок — чистая функция «байты → байты» (D-PLUGIN-AUDIO-IN-CORE).
+- `plugin.api` — **пакет**, не отдельный Gradle-модуль (NFR-P-08): `Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `PluginContext`, `ToolContribution` без вендорных типов, `CommandContribution`, `I18nContribution`.
+- Speech SPI: `SpeechToTextEngine` и `TextToSpeechEngine` раздельно (`availableVoices()` есть только у TTS); `AudioClip` — read-only `ByteBuffer` с `sampleRate`/`channels`/`sampleFormat`; `CancellationToken` для отмены.
+
+*Рантайм:*
+- Discovery через `ServiceLoader` из `plugins/*.jar` с фильтрующим `PluginClassLoader` (видит только JDK + `plugin.api`).
+- `plugins/data/<id>/` — состояние плагина; `plugins/native/<id>/` — извлечённые нативные библиотеки (роль `DERIVED`, в профиль не входят); `plugins/.pending/` — стейджинг установки.
+- Роли `WorkspaceLayout`: `plugins/` и `plugins/data/` → `PLUGIN(true, MERGE, true)`; `plugins/native/`, `plugins/.pending/` → `DERIVED`.
+- Enable/disable — без перезапуска и без выгрузки класслоадера; замена JAR и смена `ApiVersion` — только перезапуск (D-PLUGIN-RESTART-FOR-CODE).
+
+*Движки:*
+- STT: Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`) как `BUILTIN`.
+- TTS: Voices (ONNX Runtime) как `BUILTIN`.
+- Выбор движка: явный выбор пользователя → единственный поддерживающий язык → встроенный → понятный отказ с инструкцией.
+- Региональные модели: файл в `models/stt/<engine>/` или `models/tts/<engine>/`, каталог создаётся по требованию, не при старте.
+
+*UI и настройки:*
+- «🎤» push-to-talk, «🔊» на репликах; индикаторы **«Слушаю…» → «Распознаю…» → «Думаю…» → «Говорю…»** (D-VOICE-INDICATORS-ORDER).
+- `/plugins`, вкладка через `UiExtension.SETTINGS_TAB`, диалог согласия с перечнем разрешений, i18n-цепочка `plugin.<id>.`.
+- Настройки: движок, модель, язык, голос, скорость; предупреждение AVX2 на Windows.
+- Кэш синтеза в `generated/tts/` (роль `DERIVED`).
+- Манифест профиля заполняет `plugins[]` и список ожидаемых моделей — `/profile` сообщает о нехватке после переноса.
+
+**Не делается:** выгрузка класслоадера и hot code reload, магазин плагинов, подписи JAR, песочница, стриминговая синтезация. `/plugins install` недоступен через natural language (20-04).
+
 - **Native-библиотеки Whisper размещаются в `app/native/`** (подготовка к Phase 13). **Smoke-тест загрузки в упакованном jpackage-образе — Phase 13 (`13-05`)**, не здесь.
 
-**Критерий:** «🎤» → распознанный текст в поле ввода; «🔊» → воспроизведение; настройки доступны; на Windows — предупреждение при несовместимом CPU. **Работа в dev-режиме** (`./gradlew run`).
+**Критерий:** «🎤» → распознанный текст в поле ввода; «🔊» → воспроизведение; настройки доступны; на Windows — предупреждение при несовместимом CPU; сторонний JAR после согласия даёт свой движок; региональная модель работает без плагина; падающий `init()` не мешает старту; инструменты плагина не попадают в клиентов судьи. **Работа в dev-режиме** (`./gradlew run`).
 
 ---
 

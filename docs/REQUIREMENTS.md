@@ -252,11 +252,12 @@
 ### 2.22 Голос
 
 **FR-VO-01.** Push-to-talk (кнопка «🎤»).
-**FR-VO-02.** STT — Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`).
-**FR-VO-03.** TTS — Voices (ONNX), кнопка «🔊» на репликах.
+**FR-VO-02.** STT-движок по умолчанию — Whisper JNI (`GiviMAD/whisper-jni`, `ggml-base`), зарегистрированный через Speech SPI как `BUILTIN` (D-PLUGIN-BUILTIN-SOURCE). Пользователь может выбрать другой движок, установленный плагином.
+**FR-VO-03.** TTS-движок по умолчанию — Voices (ONNX), кнопка «🔊» на репликах; сторонний движок подключается тем же SPI.
 **FR-VO-04.** Индикаторы: **«Слушаю…» → «Распознаю…» → «Думаю…» → «Говорю…»** (D-VOICE-INDICATORS-ORDER).
-**FR-VO-05.** Настройки голоса/языка/скорости.
+**FR-VO-05.** Настройки: движок, модель (включая региональную), язык, голос, скорость.
 **FR-VO-06.** **jpackage:** native-библиотеки Whisper извлекаются из JAR при сборке, упаковываются в `app/native/`, загрузка через `System.load()` (D-WHISPER-JPACKAGE).
+**FR-VO-07.** Аудиоустройства открывает только ядро (`AudioService`): движок получает и возвращает байты, микрофон и колонки ему недоступны (D-PLUGIN-AUDIO-IN-CORE).
 
 ### 2.23 Decision-слой
 
@@ -293,6 +294,18 @@
 **FR-CONC-03.** UI блокируется оверлеем **только при `processing.step ∈ {archive, summarize, persist}`** (D-REFLECTION-NON-BLOCKING-UI, I-23). Во время рефлексии UI не блокируется.
 **FR-CONC-04.** Retry-операции не блокируют UI, но сериализуют запись через writer-pool.
 
+### 2.26 Плагины
+
+**FR-PLG-01.** `plugin.api` — пакет внутри единственного Gradle-модуля (NFR-P-08): `Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `PluginContext`, `ToolContribution`, `CommandContribution`, `I18nContribution`. Вендорных типов (Spring AI, ONNX, JavaFX) в контрактах нет (D-PLUGIN-NO-VENDOR-IN-API).
+**FR-PLG-02.** Плагин — POJO, обнаруживаемый через `ServiceLoader` из `plugins/*.jar`; не Spring-бин и не дочерний контекст (D-PLUGIN-POJO). Класслоадер фильтрующий: видит только JDK и `plugin.api`.
+**FR-PLG-03.** Включение плагина требует явного согласия пользователя с перечнем разрешений; согласие хранится в `plugins.consent_at`. Плагин без `Permission.NATIVE_LIB` не может загрузить нативную библиотеку.
+**FR-PLG-04.** Сбой плагина изолирован: ERROR в журнал, `plugins.last_error`, плагин отключается, ядро продолжает работу (исключение из `NFR-R-04`).
+**FR-PLG-05.** Включение и выключение установленного плагина применяются без перезапуска и без выгрузки класслоадера; замена JAR, установка нового плагина и смена `ApiVersion` требуют перезапуска, о чём UI сообщает причиной (D-PLUGIN-RESTART-FOR-CODE).
+**FR-PLG-06.** Реестры вкладов адресуются по `{pluginId, generation}` и резолвятся в момент вызова, без кэшированных ссылок (I-53, I-54).
+**FR-PLG-07.** Каталоги `plugins/` и `plugins/data/` входят в профиль (`PLUGIN`, `MERGE`); `plugins/native/` и `plugins/.pending/` — `DERIVED` и в профиль не входят.
+**FR-PLG-08.** Установка и обновление идут через стейджинг `plugins/.pending/` с проверкой `manifest_sha256` и `ApiVersion`; `/plugins install` недоступен через natural language (D-PLUGIN-NO-NL-INSTALL).
+**FR-PLG-09.** Инструменты плагинов подключаются только к диалоговому `ChatClient`; клиенты судьи и задач получают статический набор (D-PLUGIN-DIALOG-TOOLS-ONLY).
+
 ---
 
 ## 3. Нефункциональные требования
@@ -301,7 +314,7 @@
 
 **NFR-L-01.** По умолчанию — без облаков. Облачные LLM, Web Search — опционально.
 **NFR-L-02.** Смена LLM-провайдера — одной конфигурационной настройкой, без смены стартера.
-**NFR-L-03.** NLI, Whisper, Voices — всегда локальные.
+**NFR-L-03.** Встроенные движки NLI, Whisper и Voices — всегда локальные и сети не используют. Сторонний плагинный движок обязан объявить `Permission.NETWORK`, если обращается в сеть; это разрешение показывается в диалоге согласия (D-PLUGIN-SECURITY).
 **NFR-L-04.** Эмбеддинги всегда локальные: модель `nomic-embed-text`, размерность 768 (D-EMBEDDINGS-LOCAL-ONLY, I-14). Облачные LLM используются только для генерации текста и не влияют на векторный индекс.
 **NFR-L-05.** Данные — в SQLite (`remembrancer.db`).
 
@@ -369,7 +382,7 @@
 **NFR-C-01.** Масштаб: до 50 тем, 5000 саммари, 1000 знаний.
 **NFR-C-02.** Один пользователь.
 **NFR-C-03.** Потери при kill — только tool-calls и thinking.
-**NFR-C-04.** Windows: Whisper требует AVX2/FMA/F16C. macOS и Linux — без ограничений.
+**NFR-C-04.** Windows: встроенный Whisper требует AVX2/FMA/F16C. macOS и Linux — без ограничений. Требования стороннего движка объявляет сам плагин в `capabilities()`.
 
 ---
 

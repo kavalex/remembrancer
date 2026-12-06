@@ -277,11 +277,44 @@ JavaFX-компонент диалогового окна редактирова
 
 ### Plugin API
 
-Два контрактных слоя для будущих плагинов. `plugin-api` — чистый Java без Spring и JavaFX (`Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `ToolContribution`, `CommandContribution`, `I18nContribution`). `plugin-api-ui` — UI-контракты (`UiExtension`, `UiSlot`), зависит только от `plugin-api`. Направление зависимостей: `plugin → plugin-api → core` (D-PLUGIN-API-LAYERS).
+Два контрактных слоя для будущих плагинов — **пакеты**, не Gradle-модули (`NFR-P-08`,
+D-PLUGIN-API-AS-PACKAGES). `kavalex.remembrancer.plugin.api` — чистый Java без Spring и
+JavaFX (`Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `ToolContribution`,
+`CommandContribution`, `I18nContribution`). `kavalex.remembrancer.plugin.api.ui` — UI-контракты
+(`UiExtension`, `UiSlot`), зависит только от `plugin.api`. Направление зависимостей:
+`plugin → plugin-api → core` (D-PLUGIN-API-LAYERS). Загрузчик плагина отдаёт классам
+плагина только JDK и `plugin.api` (I-52).
+
+### Движок речи (Speech engine)
+
+Реализация распознавания (`SpeechToText`) или синтеза (`TextToSpeech`), подключённая к
+`SpeechEngineRegistry`. Встроенные Whisper и Voices регистрируются тем же SPI с
+`source = BUILTIN` (D-PLUGIN-BUILTIN-SOURCE); сторонние поставляются плагином. Движок —
+чистая функция «байты → байты»: микрофон и динамики открывает только ядро
+(D-PLUGIN-AUDIO-IN-CORE, I-51).
+
+### Региональная модель (Regional model)
+
+Файл модели распознавания или синтеза в `models/stt/<engine>/` или `models/tts/<engine>/`.
+Роль `MODELS`: в профиль не входит, при восстановлении не трогается, при старте не
+создаётся; скачивается по требованию. В отличие от движка (JAR плагина) модель — данные,
+а не код (D-PLUGIN-MODELS-AS-DATA).
+
+### AudioClip
+
+Неизменяемый фрагмент PCM-аудио, передаваемый между ядром и движком речи: буфер только
+для чтения (read-only `ByteBuffer`), частота дискретизации, число каналов, формат.
+Не содержит ссылок на устройства и файлы — ресемплинг и ввод-вывод выполняет ядро.
+
 
 ### ToolDescriptor
 
-Описание инструмента, которое плагин передаёт через `ToolContribution`. Реестр `ToolRegistry` собирает такие описания и отдаёт их `ChatClient` через `ToolCallbackProvider`: Spring AI вызывает `getToolCallbacks()` на каждый запрос (D-PLUGIN-TOOLCALLBACK).
+Описание инструмента, которое плагин передаёт через `ToolContribution`: `name`,
+`description`, `inputSchema`, `invoke(Map)`. Вендорных типов (Spring AI `@Tool`) в
+описании нет (I-52, D-PLUGIN-NO-VENDOR-IN-API): адаптер в ядре превращает описание в
+`ToolCallback`. Реестр `ToolRegistry` собирает такие описания и отдаёт их диалоговому
+`ChatClient` через `ToolCallbackProvider`: Spring AI вызывает `getToolCallbacks()` на
+каждый запрос (D-PLUGIN-TOOLCALLBACK).
 
 ### UiExtension
 

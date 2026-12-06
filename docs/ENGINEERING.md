@@ -29,12 +29,15 @@ ui → core / tasks → services → storage → SQLite
 
 | Слой | Может зависеть от |
 |---|---|
-| `ui` | `core`, `tasks`, `services`, `i18n` |
+| `ui` | `core`, `tasks`, `services`, `i18n`, `plugin.api.ui` |
 | `core` | `tasks`, `services`, `llm`, `nli`, `media`, `voice`, `external` |
 | `tasks` | `services`, `llm`, `nli`, `media`, `voice`, `external` |
-| `services` | `storage`, `llm`, `nli`, `media`, `voice`, `external` |
+| `services` | `storage`, `llm`, `nli`, `media`, `voice`, `external`, `plugin.api` |
 | `storage` | JDBC/драйверы SQLite, `properties`, `config` |
 | `llm` / `nli` / `media` / `voice` / `external` | внешние библиотеки, `properties`, `config` |
+| `plugin` | `plugin.api`, `plugin.api.ui`, `services`, `core`, `properties`, `config`, `i18n` |
+| `plugin.api` | JDK, `plugin.api.voice` (ничего из ядра) |
+| `plugin.api.ui` | `plugin.api`, JavaFX |
 | `config`, `i18n`, `properties` | — (инфраструктурные, без бизнес-логики) |
 
 **Действующая матрица** (реализованные пакеты на 2026-11-10):
@@ -50,6 +53,8 @@ ui → core / tasks → services → storage → SQLite
 | `properties`, `i18n` | — | — |
 
 Пакетов `tasks`, `nli`, `media`, `voice`, `external` пока нет — они появятся в фазах 7+.
+Пакетов `plugin`, `plugin/api`, `plugin/api/ui` тоже нет: они появляются в фазе 18 (шаги 18-01…18-03),
+и тогда же в матрицу ArchUnit добавляются слои `PluginApi`, `PluginApiUi` и `Voice`.
 Пакета `web` больше нет: `OllamaTags`/`OllamaTagsClient` — клиент здоровья Ollama,
 перенесён в `llm` (это не web-search).
 
@@ -89,7 +94,10 @@ ui → core / tasks → services → storage → SQLite
 | `llm/` | LLM-клиент (`ChatClient`, `ChatClientConfig`). |
 | `nli/` | ONNX Runtime (NLI). |
 | `media/` | PlantUML, JFreeChart, изображения. |
-| `voice/` | Whisper, Voices. |
+| `voice/` | `SpeechEngineRegistry`, `AudioService` (устройства), встроенные движки Whisper/Voices (`BUILTIN`). |
+| `plugin/` | Рантайм плагинов: `ServiceLoader`, фильтрующий загрузчик, реестры (`CommandRegistry`, `ToolRegistry`, `UiExtensionRegistry`, `SpeechEngineRegistry`). |
+| `plugin/api/` | Контракты плагинов — чистый Java, без Spring и JavaFX (I-52). Загрузчик отдаёт плагину только JDK и этот пакет. |
+| `plugin/api/ui/` | UI-контракты плагинов (`UiExtension`, `UiSlot`); зависит только от `plugin/api`. |
 | `web/` | Web Search, URL Fetch, MediaFetcher. |
 | `external/` | Внешние CLI-инструменты. |
 | `scheduler/` | Spring Scheduler. |

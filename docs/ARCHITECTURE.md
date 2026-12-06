@@ -41,9 +41,10 @@
    - **NLI (ONNX Runtime)** — детекция противоречий.
    - **Decision** — встроенные Spring AI advisors + правила + основная LLM (D-DECISION-SCOPE).
    - **Media** — PlantUML (диаграммы), JFreeChart (графики), изображения.
-   - **Voice** — STT (Whisper), TTS (Voices).
+   - **Voice** — STT/TTS через `SpeechEngineRegistry`; Whisper и Voices — встроенные движки (`BUILTIN`), сторонние подключаются плагином.
    - **Web** — Web Search, URL Fetch (нативно на Java).
    - **External** — запуск CLI-инструментов.
+   - **Plugin** — рантайм расширений и контракты `plugin.api` (`§27`).
 
 **Поток управления:**
 
@@ -185,8 +186,8 @@ public class ChatClientConfig {
 | `knowledge-check` | `review_after`, `commit_hash` | `reviews[]`, `self_stale[]` | — (без LLM) |
 | `diagram-render` | PlantUML-код | SVG → `ImageMessage` | PlantUML (Java) |
 | `chart-render` | JFreeChart-спецификация | SVG/PNG → `ImageMessage` | JFreeChart (Java) |
-| `voice-stt` | Аудио | Текст | Whisper JNI |
-| `voice-tts` | Текст | Аудио | Voices (ONNX) |
+| `voice-stt` | Аудио | Текст | `SpeechToTextEngine` (Whisper BUILTIN) |
+| `voice-tts` | Текст | Аудио | `TextToSpeechEngine` (Voices BUILTIN) |
 
 **Особенности:**
 - Задачи не хранят состояние — оно в сервисах и репозиториях.
@@ -258,7 +259,7 @@ public class ChatClientConfig {
 - **JudgeService** — единая точка вызова модели-судьи: input guardrail и confidence gating.
 - **DiagramService** — PlantUML → SVG (ELK layout, встроенный, D-PLANTUML-ELK).
 - **ChartService** — JFreeChart → SVG (через JFreeSVG) / PNG.
-- **VoiceService** — Whisper JNI (STT), Voices (TTS).
+- **VoiceService** — распознавание и синтез через `SpeechEngineRegistry`; открывает аудиоустройства только `AudioService` (D-PLUGIN-AUDIO-IN-CORE, I-51).
 - **ImageService** — валидация: whitelist директорий/расширений, лимит 10 МБ. **Использует `FileAccessValidator`** (D-LOCAL-PATH-VALIDATOR, I-29).
 - **ExternalEditorService** — открытие файлов в системном редакторе.
 - **ConcurrencyGuard** — захват writer-lock, управление `processing` (D-CONCURRENCY).
@@ -448,16 +449,35 @@ public class ChatClientConfig {
 
 ## 13. Voice-слой
 
-**STT:** Whisper JNI (`GiviMAD/whisper-jni`, модель `ggml-base`). Локально, без Python.
+**Принцип: движок — расширение, звук — ядро.** Распознавание и синтез подключены через
+`SpeechEngineRegistry` (`services/voice/`), а не напрямую к библиотекам. Встроенные Whisper и
+Voices регистрируются тем же SPI с `source = BUILTIN` (D-PLUGIN-BUILTIN-SOURCE), поэтому
+сторонний движок не создаёт второй ветки поведения.
 
-**TTS:** Voices (ONNX Runtime). Локально.
+**Границы** (D-PLUGIN-AUDIO-IN-CORE, I-51):
+- `AudioService` (`javax.sound.sampled`) — единственное место, где открываются микрофон и
+  динамики: захват 16 кГц моно, воспроизведение, ресемплинг, таймаут, отмена.
+- Движок получает `AudioClip` (read-only `ByteBuffer` + параметры формата) и возвращает
+  `Transcript` (STT) либо `AudioClip` (TTS). Ни устройств, ни файловых путей в контракте нет.
+- Два интерфейса, а не один: `availableVoices()` есть только у синтеза; общим остаётся
+  `supportedLanguages()`.
 
-**Аудио:** `javax.sound.sampled`.
+**Встроенные движки:**
+- STT — Whisper JNI (`GiviMAD/whisper-jni`, модель `ggml-base`).
+- TTS — Voices (ONNX Runtime).
+
+**Региональные модели — данные, не код** (D-PLUGIN-MODELS-AS-DATA): файлы в
+`models/stt/<engine>/` и `models/tts/<engine>/`, роль `MODELS` — в профиль не входят, при старте
+не создаются, скачиваются по требованию. Свой движок ставится плагином (JAR в `plugins/`).
+Разрешение движка: выбранный в настройках → встроенный по умолчанию → ошибка с инструкцией.
 
 **UI:**
 - «🎤» — push-to-talk (удержание).
-- «🔊» — озвучка реплики.
+- «🔊» — озвучка реплики; кэш синтеза — `generated/tts/` (роль `DERIVED`).
 - Индикаторы: «Слушаю…» → «Распознаю…» → «Думаю…» → «Говорю…» (D-VOICE-INDICATORS-ORDER).
+
+**Настройки** (`remembrancer.voice.*`, `workspace/config/remembrancer.yml`): движок, модель
+(включая региональную), язык, голос, скорость.
 
 **jpackage** (D-WHISPER-JPACKAGE):
 - Native-библиотеки извлекаются из JAR при сборке, упаковываются в `app/native/`.
@@ -467,7 +487,8 @@ public class ChatClientConfig {
 - **Smoke-тест упакованного образа** (проверка загрузки Whisper native lib в jpackage-сборке) выполняется в **Phase 13 (`13-05`)**, не в Phase 18. Phase 18 завершается работающим Whisper в dev-режиме; Phase 13 упаковывает и верифицирует упакованный образ. Зависимость Phase 13 → Phase 18 — односторонняя.
 
 **Совместимость:**
-- **Windows:** бинарник требует AVX2/FMA/F16C.
+- **Windows:** встроенный Whisper требует AVX2/FMA/F16C; требования стороннего движка
+  объявляет сам плагин в `EngineCapabilities` (NFR-C-04).
 - **macOS (ARM/Intel) и Linux:** без ограничений.
 
 **LLM не участвует в STT/TTS** — это отдельные модели.
@@ -586,8 +607,8 @@ public class ChatClientConfig {
 | soul-reflection | qwen2.5:14b-instruct | gpt-4o | 0.3 |
 | **embed** | **nomic-embed-text (всегда)** | — | — |
 | NLI | rubert-base-cased-nli | — | ONNX |
-| STT | Whisper ggml-base | — | JNI |
-| TTS | Voices | — | ONNX |
+| STT | Whisper ggml-base (BUILTIN) | — | JNI |
+| TTS | Voices (BUILTIN) | — | ONNX |
 
 **Правило** (D-EMBEDDINGS-LOCAL-ONLY, I-14, I-41): модель эмбеддингов **всегда локальная** (`nomic-embed-text`, 768). Облачные эмбеддинги (`text-embedding-3-small`) не используются — они несовместимы с `vec_embeddings float[768]` без разрушительной миграции (D-VEC0-ALTER-DESTRUCTIVE).
 
@@ -699,7 +720,10 @@ remembrancer/
 │   ├── llm/                # LLM: ChatClient-бины, стрим, судья, промпты, health
 │   ├── nli/                # ONNX Runtime (NLI)
 │   ├── media/              # PlantUML, JFreeChart, Images
-│   ├── voice/              # Whisper, Voices
+│   ├── voice/              # SpeechEngineRegistry, AudioService, встроенные движки
+│   ├── plugin/             # рантайм плагинов (загрузчик, реестры) — фаза 18
+│   ├── plugin/api/         # контракты плагинов (чистый Java, без Spring и JavaFX)
+│   ├── plugin/api/ui/      # UI-контракты плагинов (только JavaFX)
 │   ├── external/           # внешние инструменты
 │   ├── scheduler/          # Spring Scheduler
 │   ├── config/             # @Configuration-классы (конфигурация, раннеры, пулы)
@@ -807,7 +831,7 @@ remembrancer/
 | `remembrancer.diagram` | PlantUML: enabled, output |
 | `remembrancer.charts` | JFreeChart: enabled, output |
 | `remembrancer.images` | Whitelist директорий/расширений, лимит |
-| `remembrancer.voice` | STT / TTS / push-to-talk |
+| `remembrancer.voice` | Движки STT/TTS, модель (включая региональную), язык, голос, скорость, push-to-talk; `workspace/config/remembrancer.yml` переопределяет умолчания |
 | `remembrancer.tasks` | Модели и параметры по задачам |
 | `spring.datasource.hikari` | Writer-pool: `maximumPoolSize=1`; read-pool: 4–8 |
 | `spring.flyway` | `locations: classpath:db/migration` |
@@ -925,36 +949,51 @@ OLLAMA_MAX_LOADED_MODELS=3
 
 ---
 
-## 27. Plugin seams (фундамент будущих плагинов)
+## 27. Plugin seams (система плагинов)
 
-> **Статус: подготовка.** Раздел резервирует архитектурные швы для будущей системы плагинов. Плагины, API-модули и реестры **не реализованы**; поведение приложения и шаги в `INDEX.md` этим разделом не меняются.
+> **Статус: закладка.** Швы зафиксированы и обязательны к соблюдению при разработке фаз 12–20. Реализация — фазы 14, 15 и 18 (`INDEX.md`). До реализации поведение приложения этим разделом не меняется.
 
-**Направление зависимостей:** `plugin → plugin-api → core`. Плагин видит только контракты `plugin-api`; `core` — сторона, которая подключает API, держит реестры и выполняет активацию. Обратная зависимость (`core → plugin`) и прямой импорт плагином внутренних пакетов `services/`, `storage/`, `ui/`, `llm/` запрещены (D-PLUGIN-POJO).
+**Направление зависимостей:** `plugin → plugin-api → core`. Плагин видит только контракты `plugin.api`; `core` — сторона, которая подключает API, держит реестры и выполняет активацию. Обратная зависимость (`core → plugin`) и прямой импорт плагином внутренних пакетов `services/`, `storage/`, `ui/`, `llm/` запрещены (D-PLUGIN-POJO).
 
 **Модель плагина:** POJO, обнаруживаемый через `java.util.ServiceLoader` (запись в `META-INF/services/`), **не Spring-бин** и не дочерний `ApplicationContext`. Всё взаимодействие с ядром — через контракты API и реестры (D-PLUGIN-POJO).
 
-**Два API-слоя:**
+**API — пакеты, не модули** (D-PLUGIN-API-AS-PACKAGES). `NFR-P-08` («один Gradle-модуль») остаётся в силе, поэтому два API-слоя — это пакеты `kavalex.remembrancer.plugin.api` и `kavalex.remembrancer.plugin.api.ui`, а не отдельные артефакты. Следствие принимается осознанно: автор плагина компилируется против артефакта приложения целиком. Если понадобится тонкий артефакт для сторонних авторов — это `maven-publish` фильтрованного `-api` из того же модуля, а не разбиение сборки.
 
 | Слой | Типы | Назначение |
 |---|---|---|
-| `plugin-api` | `Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `ToolContribution`, `CommandContribution`, `I18nContribution` | Чистый Java, без Spring и JavaFX: контракты, метаданные, разрешения, вклады в инструменты, команды и переводы |
-| `plugin-api-ui` | `UiExtension`, `UiSlot` (`MENU`, `SETTINGS_TAB`, `STATUS_ITEM`) | UI-контракты; зависит от `plugin-api`, не от внутреннего `ui` |
+| `plugin.api` | `Plugin`, `PluginDescriptor`, `ApiVersion`, `Permission`, `PluginContext`, `ToolContribution`, `CommandContribution`, `I18nContribution` | Чистый Java, без Spring и JavaFX |
+| `plugin.api.voice` | `SpeechToTextEngine`, `TextToSpeechEngine`, `AudioClip`, `Transcript`, `VoiceSpec`, `CancellationToken`, `EngineCapabilities` | Контракты движков речи |
+| `plugin.api.ui` | `UiExtension`, `UiSlot` (`MENU`, `SETTINGS_TAB`, `STATUS_ITEM`) | UI-контракты; зависит от `plugin.api`, не от внутреннего `ui` |
+
+**Без вендорных типов** (D-PLUGIN-NO-VENDOR-IN-API). В контрактах нет Spring, Spring AI, ONNX Runtime, Whisper JNI, Jackson и внутренних пакетов. `ToolContribution` описывается как `name` + `description` + `inputSchema` + `invoke(Map<String,Object>)`; адаптация к `ToolCallback` Spring AI делается в ядре. Причина не в чистоте ради чистоты: фильтрующий `PluginClassLoader` пускает только JDK и `plugin.api`, и любой вендорный тип в контракте сделал бы такую фильтрацию невозможной.
 
 **Реестры в `core`:**
 
 | Реестр | Что хранит |
 |---|---|
-| `CommandRegistry` | `CommandContribution` плагинов |
-| `ToolRegistry` | `ToolContribution` плагинов |
+| `CommandRegistry` | `CommandContribution` плагинов и встроенные команды |
+| `ToolRegistry` | `ToolContribution` плагинов и встроенные инструменты |
 | `UiExtensionRegistry` | `UiExtension` по слотам `UiSlot` |
+| `SpeechEngineRegistry` | `SpeechToTextEngine` / `TextToSpeechEngine`, включая `BUILTIN` |
 
-**Инструменты.** Вместо статического `.defaultTools(Object[])` конфигурация `ChatClient` должна получать инструменты через `ToolCallbackProvider`: Spring AI вызывает `getToolCallbacks()` **на каждый запрос**, поэтому набор инструментов может меняться без пересборки клиента. Это позволяет `ToolRegistry` подключать инструменты плагинов к задаче `dialog` (D-PLUGIN-TOOLCALLBACK).
+**Инструменты.** Вместо статического `.defaultTools(Object[])` конфигурация `ChatClient` должна получать инструменты через `ToolCallbackProvider`: Spring AI вызывает `getToolCallbacks()` **на каждый запрос**, поэтому набор инструментов может меняться без пересборки клиента. Провайдер обязан собирать свежий `MethodToolCallbackProvider` из включённых записей `ToolRegistry` при каждом вызове — иначе включение/выключение между запросами не сработает (I-53).
 
-**Активация.** Плагины активируются в конце `StartupInitializer.run()` — **после** Flyway-миграций и recovery (`pending_operations`, аварийная сессия), **до** `BackgroundJobsStarter.start()`. Метод `@PreDestroy` вызывает `plugin.stop()` и закрывает classloader'ы. Сбой плагина — ERROR и отключение этого плагина; ядро продолжает работу, `D-FAIL-FAST` на сторонний код не распространяется (D-PLUGIN-ACTIVATION).
+Провайдер подключается **только к диалоговому клиенту**. `ChatClientConfig` создаёт четыре клиента (диалог, судья входа, судья ответа, задачи); инструменты плагинов в клиентах судьи создали бы поверхность prompt injection в проверяющем контуре (D-PLUGIN-DIALOG-TOOLS-ONLY, FR-PLG-09).
 
-**Границы безопасности.** Произвольные команды и интерпретаторы (`sh`, `bash`, `python`, `node`) остаются запрещёнными. Подписанный плагин с явно выданными разрешениями и согласием пользователя — отдельная категория; он **не снимает** защиту ядра и не отменяет whitelist. Недоверенный код выполняется в отдельном процессе по контракту result-marker фазы 15 (I-28, D-PLUGIN-SECURITY).
+**Активация.** Плагины активируются в конце `StartupInitializer.run()` — **после** Flyway-миграций, recovery (`pending_operations`, аварийная сессия) и применения `plugins/.pending/`, **до** `BackgroundJobsStarter.start()`. `@PreDestroy` вызывает `plugin.stop()` и закрывает classloader'ы. Сбой плагина — ERROR и отключение этого плагина; ядро продолжает работу, `D-FAIL-FAST` на сторонний код не распространяется (D-PLUGIN-ACTIVATION).
 
-**Связь с хранилищем:** зарезервированные каталоги `plugins/`, `plugins/data/` и таблица `plugins` описаны в `DATA_MODEL §2`, `DATA_MODEL §3.19`. Нормативный поток UI → оркестратор → задачи → сервисы → репозитории → SQLite (§2) не меняется.
+**Жизненный цикл и перезапуск** (D-PLUGIN-RESTART-FOR-CODE). Класслоадер плагина не выгружается никогда. Из этого следуют ровно два правила, которые нужно соблюсти сейчас:
+
+1. Реестры адресуются парой `{pluginId, generation}`, а не голым идентификатором.
+2. Вклады резолвятся из реестра в момент вызова — ядро не держит ссылок на объекты плагина.
+
+Тогда включение и выключение установленного плагина не требуют перезапуска (меняется содержимое реестров, а не загруженные классы). Установка, замена JAR и смена `ApiVersion` перезапуск требуют. Плагин с `Permission.NATIVE_LIB` требует перезапуска всегда после смены версии: `System.load` необратим. Открытая, но не запертая дверь: горячая замена кода станет возможна позже без ломки этих двух правил — понадобится выгрузка класслоадера, аренда ссылок и «тихий» период, и это аддитивная работа.
+
+**Изоляция аудио** (D-PLUGIN-AUDIO-IN-CORE). Микрофон и динамики открывает только ядро. Движок речи получает `AudioClip` (read-only `ByteBuffer` + параметры формата) и возвращает результат; ресемплинг, таймаут и отмена — в ядре. Плагин, которому нужен микрофон, спроектирован неверно: разрешение `Permission.AUDIO_DEVICE` выдаётся только ядру.
+
+**Границы безопасности.** Код делится на три категории: ядро приложения (полное доверие, whitelist и `FileAccessValidator` действуют); подписанный плагин с явными разрешениями и согласием пользователя (в процессе ядра, в фильтрующем класслоадере, только в пределах `Permission`, whitelist не отменяет); недоверенный код без подписи (только отдельный процесс по контракту result-marker фазы 15). Произвольные команды и интерпретаторы (`sh`, `bash`, `python`, `node`) остаются запрещёнными (I-28, D-PLUGIN-SECURITY).
+
+**Хранилище.** Каталоги `plugins/`, `plugins/data/` (роль `PLUGIN`, в профиле, `MERGE`), `plugins/native/` и `plugins/.pending/` (роль `DERIVED`, вне профиля) и таблица `plugins` — `DATA_MODEL §2`, `DATA_MODEL §3.19`. Плагин не приносит миграций: его состояние живёт в `plugins/data/<id>/` и `settings_json`. Нормативный поток UI → оркестратор → задачи → сервисы → репозитории → SQLite (§2) не меняется.
 
 ---
 
@@ -970,16 +1009,17 @@ OLLAMA_MAX_LOADED_MODELS=3
 | `USER_INPUT` | `prompts/`, `knowledge/` | да | слияние без перезаписи | да |
 | `CONFIG` | `config/remembrancer.yml` | да | замена | да |
 | `ARCHIVE` | `archives/` | да | слияние без перезаписи | да |
-| `DERIVED` | `generated/`, `logs/`, `backups/` | нет | не восстанавливается | да |
+| `PLUGIN` | `plugins/`, `plugins/data/` | да | слияние без перезаписи | да |
+| `DERIVED` | `generated/`, `logs/`, `backups/`, `plugins/native/`, `plugins/.pending/` | нет | не восстанавливается | да |
 | `MODELS` | `models/` | нет | не восстанавливается | нет |
 | `USER_ZONE` | `scratch/` | нет | не восстанавливается | да |
 | `SECRET` | всё неизвестное, ключи | нет | не восстанавливается | нет |
 
-Неизвестный путь трактуется как `SECRET`: по умолчанию ничего не утекает в архив и не затирается при восстановлении. `models/` намеренно не создаётся при старте — это большие скачиваемые артефакты, а не данные приложения.
+Неизвестный путь трактуется как `SECRET`: по умолчанию ничего не утекает в архив и не затирается при восстановлении. `models/` намеренно не создаётся при старте — это большие скачиваемые артефакты, а не данные приложения. С появлением плагинов речи внутри `models/` живут региональные модели: `models/nli/`, `models/stt/<engine>/`, `models/tts/<engine>/` — все остаются ролью `MODELS` и скачиваются по требованию (D-PLUGIN-MODELS-AS-DATA).
 
 **Снимок БД.** Резервная копия снимается `VACUUM INTO` на writer-соединении внутри `ConcurrencyGuard.withWriteLock`, а не копированием файла: в режиме WAL копия файла на живой базе несогласована. Цель `VACUUM INTO` обязана не существовать — staging-путь очищается до снимка.
 
-**Манифест.** `workspace-manifest.json` лежит в корне архива: формат (`remembrancer-profile/1`), время создания, версия приложения, **две** версии схемы (`schemaVersion` из `schema_version` и `flywayVersion` из `flyway_schema_history`), компоненты с SHA-256 и размером, список плагинов `(id, version)` и флаги включения (`includesArchives`, `includesModels`, `includesScratch`). Профиль новее текущей схемы отклоняется до распаковки.
+**Манифест.** `workspace-manifest.json` лежит в корне архива: формат (`remembrancer-profile/1`), время создания, версия приложения, **две** версии схемы (`schemaVersion` из `schema_version` и `flywayVersion` из `flyway_schema_history`), компоненты с SHA-256 и размером, список плагинов `(id, version, apiVersion, hotReloadable)`, список ожидаемых моделей `(kind, engine, file)` и флаги включения (`includesArchives`, `includesModels`, `includesScratch`). Профиль новее текущей схемы отклоняется до распаковки. Плагины и модели перечислены ради диагностики: после переноса `/profile` показывает, каких JAR и каких моделей не хватает (`DATA_MODEL §8a`).
 
 **Восстановление — две фазы.** Заменить `remembrancer.db` под открытыми соединениями нельзя, поэтому:
 

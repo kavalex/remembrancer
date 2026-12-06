@@ -121,3 +121,16 @@
   `/restore`, `/profile`, проверка `restore` в pre-flight. Инварианты I-48…I-50,
   решения `D-PORTABLE-*`, `ARCHITECTURE §28`, `DATA_MODEL §8a`. Итог: **745 тестов в
   93 классах, 0 провалов**. Решения — `ralph/DECISIONS.md` § «portability-foundation»
+- 2026-12-03 — фаза 18 переработана: голос (STT/TTS) стал **первым реальным потребителем
+  системы плагинов**, а не двумя встроенными движками. Шесть шагов заменены десятью
+  (18-01…18-10): контракты `plugin.api` и слои ArchUnit, рантайм плагинов с фильтрующим
+  загрузчиком, SPI движков речи и `SpeechEngineRegistry`, Whisper и Voices как `BUILTIN`,
+  `AudioService` с устройствами только в ядре, голосовой UI с кэшем в `generated/tts`,
+  `/plugins` и слот `SETTINGS_TAB`, настройки с региональными моделями, установка и
+  обновление со перезапуском. Правки: `INDEX.md` (10 шагов, зависимость от 12/13/14-01/15-02),
+  `ROADMAP.md §21`, `REQUIREMENTS.md` (FR-VO-01…07, новый §2.26 FR-PLG-01…09, NFR-L-03,
+  NFR-C-04), `INVARIANTS.md` (I-51…I-54, переписана I-28, исправлен итог уровней),
+  `DATA_MODEL.md` (роли `PLUGIN`, дерево `plugins/` и `models/`, реальная таблица `plugins`
+  с `V3__plugins.sql`, манифест `plugins[]`/`models[]`), `GLOSSARY.md`, `DECISIONS.md §10f`
+  (8 решений `D-PLUGIN-*`), `ARCHITECTURE.md §27/§28`. Код не менялся: **745 тестов
+  в 93 классах** остаются зелёными. Решения — `ralph/DECISIONS.md` § «voice-plugins»
